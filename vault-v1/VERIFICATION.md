@@ -383,8 +383,13 @@ operational provenance proofs.
 `MachinePdaLocalRegisters` proves from the optimized local register transfer
 that the initial Squads namespace register is `stackPtr - 392` and the Vault
 namespace register is `stackPtr - 264` at their PDA calls. It also checks the
-corresponding register facts at the earlier descriptor-store sites. Connecting
-those stores to the live descriptor words remains open.
+corresponding register facts at the earlier descriptor-store sites.
+`MachinePdaLocalPointerWords` combines those register facts with actual
+eight-byte stack stores and a sound pointer-word transfer rule. Its checked
+reached-site theorems prove both initial Squads pointer words and the Vault
+namespace pointer word hold the expected live stack addresses. The first
+custody descriptor carried across the initial Squads PDA and other earlier
+descriptor pointers still require operational provenance proofs.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory
