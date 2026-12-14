@@ -7,6 +7,7 @@ open ArtifactMachine MachineScalarFacts MachineScalarCertificate
 def required : Stmt → List Formula
   | .syscall _ "sol_try_find_program_address" args =>
     if args == #[503,323,445,505,501] then [.imm 514 .add64 172 96]
+    else if args == #[503,258,445,505,501] then [.imm 520 .add64 172 8]
     else if args == #[534,209,212,535,536] then [.imm 530 .add64 171 8]
     else []
   | .call _ "fn_5_" _ => [.imm 600 .add64 0 96]

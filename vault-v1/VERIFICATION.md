@@ -395,6 +395,11 @@ register 497 across the first Squads PDA and proves the custody prefix pointer
 word at the second PDA call is `stackPtr - 384`. This uses the actual store in
 the second PDA block and retains arbitrary normal return values from the
 earlier host call.
+`MachineScalarCertificate`, `MachineScalarSites` and
+`MachinePdaPointerRegisters` now also carry the custody multisig-key pointer
+relation across the parser helper: register 520 equals the authenticated
+multisig-data pointer plus eight bytes at the second PDA call. The descriptor
+word written from that register still needs its live memory proof.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory

@@ -140,6 +140,18 @@ theorem multisig_register {x : LowerObservation.Input} {f fc depth saved ir env 
   change ir.vregs 514 = ir.vregs 172 + 96 at fact
   exact fact
 
+theorem custody_key_register {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
+    ir.vregs 520 = ir.vregs 172 + 8 := by
+  have zero := (MachineReach.syscall_entry reach).2.2.1
+  subst depth
+  have fact := MachineScalarSites.reached reach
+    (.imm 520 .add64 172 8) (by simp [MachineScalarSites.required])
+  change ir.vregs 520 = ir.vregs 172 + 8 at fact
+  exact fact
+
 theorem vault_register {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
     (reach : Reach program entryCert helperCerts x f fc depth saved
       (.stmts (.syscall dst "sol_try_find_program_address"
