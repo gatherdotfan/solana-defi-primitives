@@ -1,0 +1,11 @@
+{
+  "base_revision": "45d738cfaafb16bf3f74604a7d660484d5b3a554",
+  "checkout": "/tmp/lean-svm-vault",
+  "patch_sha256": "2f6d1a6d5079492395ff5525c4a7672f2bcc55c5fd7a967f0632405dc39a5e85",
+  "files": {
+    "LeanSVM/Compiler/LowerABIEndToEnd.lean": "dfd80e35c0bc0720cba388f32c6c77768741cd3c9d7d224fd8b253d7b9a681ee",
+    "LeanSVM/Compiler/LowerStackAlloc.lean": "1b32079943c5b9e0c4a24b9db349cda8c6f6c658c7a251cbe65b4b0e6f2bd98e",
+    "LeanSVM/Compiler/LowerTrace.lean": "927acc1593a01a6854f136a47a165bd34ae58707646b0f9d2b9e6a19e67975e7",
+    "LeanSVM/Compiler/VaultCursorRegression.lean": "b3abd1489952c1f615293d7dae3e82b6877424c718b8f15168d02b8bc1ee1bac"
+  }
+}
