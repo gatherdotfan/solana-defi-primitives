@@ -390,6 +390,11 @@ reached-site theorems prove both initial Squads pointer words and the Vault
 namespace pointer word hold the expected live stack addresses. The first
 custody descriptor carried across the initial Squads PDA and other earlier
 descriptor pointers still require operational provenance proofs.
+`MachinePdaCrossBlockPointerWord` extends the checked register dataflow with
+register 497 across the first Squads PDA and proves the custody prefix pointer
+word at the second PDA call is `stackPtr - 384`. This uses the actual store in
+the second PDA block and retains arbitrary normal return values from the
+earlier host call.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory

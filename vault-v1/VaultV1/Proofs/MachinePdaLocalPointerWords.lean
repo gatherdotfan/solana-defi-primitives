@@ -187,7 +187,7 @@ def scanSites (off targetOff : Int16) (start : List NarrowFact × Bool) :
   | s :: rest => (s,start) :: scanSites off targetOff
       (transferNarrowStmt start.1 s, stepPointer off targetOff start.1 start.2 s) rest
 
-private theorem scanSites_prefix (off targetOff : Int16)
+theorem scanSites_prefix (off targetOff : Int16)
     (start : List NarrowFact × Bool) (pre : List Stmt) (s : Stmt) (rest : List Stmt) :
     (s, pre.foldl (fun (fs,known) t =>
       (transferNarrowStmt fs t, stepPointer off targetOff fs known t)) start) ∈

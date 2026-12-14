@@ -161,6 +161,7 @@ import VaultV1.Proofs.MachinePdaDescriptorCarry
 import VaultV1.Proofs.MachinePdaLocalLengths
 import VaultV1.Proofs.MachinePdaLocalRegisters
 import VaultV1.Proofs.MachinePdaLocalPointerWords
+import VaultV1.Proofs.MachinePdaCrossBlockPointerWord
 import VaultV1.Proofs.MachineVaultPdaSeedSource
 import VaultV1.Proofs.MachineSquadsPdaSeedSource
 import VaultV1.Proofs.SourceCreationAccountStep

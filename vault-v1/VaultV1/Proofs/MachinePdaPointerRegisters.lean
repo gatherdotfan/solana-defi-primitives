@@ -61,7 +61,8 @@ def custodyCheck (s : Stmt) (facts : List NarrowFact) : Bool :=
   match s with
   | .syscall _ "sol_try_find_program_address" args =>
       if args == #[503,258,445,505,501] then
-        facts.contains (.stackBase 499 (-376))
+        facts.contains (.stackBase 499 (-376)) &&
+        facts.contains (.stackBase 497 (-384))
       else true
   | _ => true
 
@@ -91,12 +92,40 @@ theorem custody_register {x : LowerObservation.Input} {f fc depth saved ir env d
     rw [← equation] at atSite
     have checkBlock := List.all_eq_true.mp checked b member
     have checkSite := List.all_eq_true.mp checkBlock _ atSite
-    change (blockTransfer (atBlock table b.id) pre).contains
-      (.stackBase 499 (-376)) = true at checkSite
-    have fact := sound (.stackBase 499 (-376)) (List.contains_iff_mem.mp checkSite)
+    have pair : (blockTransfer (atBlock table b.id) pre).contains
+        (.stackBase 499 (-376)) = true ∧
+        (blockTransfer (atBlock table b.id) pre).contains
+        (.stackBase 497 (-384)) = true := by
+      simpa [custodyCheck] using checkSite
+    have fact := sound (.stackBase 499 (-376)) (List.contains_iff_mem.mp pair.1)
     change ir.vregs 499 = ir.stackPtr + signExt16 (-376) at fact
     rw [(MachineReach.syscall_entry reach).2.2.2.2] at fact
     simpa only [show signExt16 (-376) = -(376 : UInt64) by decide,
+      UInt64.add_neg_eq_sub] using fact
+
+theorem custody_prefix_register {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
+    ir.vregs 497 = x.initStackSp - 384 := by
+  have zero := (MachineReach.syscall_entry reach).2.2.1
+  have invariant := MachineRegisterCertificate.reached MachineRegisterTable.checked reach
+  rcases invariant with nonzero | ⟨b, member, pre, equation, sound⟩
+  · exact False.elim (nonzero zero)
+  · have atSite := scan_prefix (atBlock table b.id) pre
+      (.syscall dst "sol_try_find_program_address" #[503,258,445,505,501]) rest
+    rw [← equation] at atSite
+    have checkBlock := List.all_eq_true.mp checked b member
+    have checkSite := List.all_eq_true.mp checkBlock _ atSite
+    have pair : (blockTransfer (atBlock table b.id) pre).contains
+        (.stackBase 499 (-376)) = true ∧
+        (blockTransfer (atBlock table b.id) pre).contains
+        (.stackBase 497 (-384)) = true := by
+      simpa [custodyCheck] using checkSite
+    have fact := sound (.stackBase 497 (-384)) (List.contains_iff_mem.mp pair.2)
+    change ir.vregs 497 = ir.stackPtr + signExt16 (-384) at fact
+    rw [(MachineReach.syscall_entry reach).2.2.2.2] at fact
+    simpa only [show signExt16 (-384) = -(384 : UInt64) by decide,
       UInt64.add_neg_eq_sub] using fact
 
 theorem multisig_register {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
