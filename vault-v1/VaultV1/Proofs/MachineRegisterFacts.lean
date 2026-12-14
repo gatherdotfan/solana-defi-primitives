@@ -6,7 +6,7 @@ namespace VaultV1.Proofs.MachineRegisterFacts
 
 /-- Only constants and stack-relative addresses needed by actual PDA/CPI calls
 are retained. The transfer semantics reuse the SDK's proved NarrowFact rules. -/
-def tracked : List VReg := [17,323,258,209,445,503,505,501,534,535,536,557,570,561,
+def tracked : List VReg := [17,323,258,209,445,503,505,501,499,534,535,536,557,570,561,
   317,601]
 def selected : NarrowFact → Bool
   | .reg (.eqImm r _) | .stackBase r _ => tracked.contains r

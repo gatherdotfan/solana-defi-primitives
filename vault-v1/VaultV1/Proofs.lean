@@ -152,7 +152,11 @@ import VaultV1.Proofs.MachineWriteInfoHelper
 import VaultV1.Proofs.MachineProgramPointerReach
 import VaultV1.Proofs.MachineProgramKeyGeometry
 import VaultV1.Proofs.MachinePdaDescriptors
-import VaultV1.Proofs.MachinePdaFirstPredecessor
+import VaultV1.Proofs.MachinePdaLastStores
+import VaultV1.Proofs.MachinePdaPointerWrites
+import VaultV1.Proofs.MachinePdaPointerRegisters
+import VaultV1.Proofs.MachinePdaCustodyFinalSeed
+import VaultV1.Proofs.MachinePdaFinalSeedVisibility
 import VaultV1.Proofs.MachineVaultPdaSeedSource
 import VaultV1.Proofs.MachineSquadsPdaSeedSource
 import VaultV1.Proofs.SourceCreationAccountStep

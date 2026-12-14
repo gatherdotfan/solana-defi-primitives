@@ -27,7 +27,7 @@ def Formula.Holds (f : Formula) (ir : IRState) : Prop := match f with
 def FactsHold (fs : List Formula) (ir : IRState) : Prop := ∀ f ∈ fs, f.Holds ir
 
 def tracked : List VReg := [309,328,347,261,263,264,265,270,271,272,273,275,277,287,421,450,453,454,461,522,
-  600,602,603,604,606,228,229,231,530,99,100,103,105,106,108,111,595,520,543,293,300,307,281,285,463,465,82]
+  600,602,603,604,606,228,229,231,514,530,99,100,103,105,106,108,111,595,520,543,293,300,307,281,285,463,465,82]
 
 def generated : Stmt → List Formula
   | .binImm op dst src imm => if tracked.contains dst && dst != src then [.imm dst op src imm] else []

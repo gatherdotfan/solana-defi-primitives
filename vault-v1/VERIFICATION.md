@@ -5,13 +5,13 @@ This work is not complete and must not be deployed as fully verified.
 ## Verification record
 
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
-compiler/regressions, every shipped Lean module (1,117 build jobs), Rust formatting,
+compiler/regressions, every shipped Lean module (1,125 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,330 theorem declarations, including
+integrated namespace audit checked 5,426 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261214-first-pda-live.log`.
+`/tmp/vault-source-gate-20261214-final-seeds.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -361,11 +361,17 @@ visibility for all three reached PDA calls. `MachinePdaDescriptors` proves
 all descriptor words lie in the actual 448-byte workspace and composes them
 with the reached PDA host frame. The referenced seed-byte visibility remains
 an explicit premise requiring live pointer provenance.
-`MachinePdaFirstPredecessor.reached_last_seed_length` proves from actual
-optimized reachability that the first Squads PDA call sees the third seed
-descriptor's 32-byte length written immediately before the syscall. The
-other live descriptor words and seed pointers still require operational
-provenance proofs.
+`MachinePdaLastStores.reached_last_length` proves from actual optimized
+reachability that each of the three PDA calls sees its final seed descriptor
+length written immediately before the syscall (32, 1 and 32 bytes). The
+`MachinePdaPointerWrites` proves each final seed descriptor pointer equals
+the live register written immediately before that length. The register and
+slot certificates in `MachinePdaPointerRegisters`, together with
+`MachinePdaCustodyFinalSeed` and `MachinePdaFinalSeedVisibility`, prove the
+final seed byte window at all three PDA calls lies outside compiler spill
+memory: multisig account data, the custody-index workspace byte, and the
+recipient account key. Earlier descriptor words and seed pointers still
+require operational provenance proofs.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory

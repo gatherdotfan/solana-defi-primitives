@@ -46,6 +46,7 @@ def facts (bid : BlockId) : List Formula :=
   if bid = 57 then [.imm 100 .add64 35 8]
   else if bid = 166 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [formula 281]
   else if bid = 264 || bid = 266 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [formula 463, formula 465]
+  else if bid = 298 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [.imm 530 .add64 171 8]
   else (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula
 
 noncomputable def checkBlock (b : Block) : Bool :=
