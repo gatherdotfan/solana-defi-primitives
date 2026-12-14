@@ -380,6 +380,11 @@ seeds, and the Vault namespace. Its reached-site theorem yields their exact
 live values at the PDA host calls. The first custody descriptor carried across
 the initial Squads PDA and earlier descriptor pointers still require
 operational provenance proofs.
+`MachinePdaLocalRegisters` proves from the optimized local register transfer
+that the initial Squads namespace register is `stackPtr - 392` and the Vault
+namespace register is `stackPtr - 264` at their PDA calls. It also checks the
+corresponding register facts at the earlier descriptor-store sites. Connecting
+those stores to the live descriptor words remains open.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory
