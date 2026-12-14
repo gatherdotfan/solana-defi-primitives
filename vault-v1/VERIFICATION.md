@@ -373,8 +373,13 @@ memory: multisig account data, the custody-index workspace byte, and the
 recipient account key. `MachinePdaDescriptorCarry` proves the first Squads
 PDA syscall preserves its entire 48-byte descriptor table, including every
 eight-byte word, despite writing its separate output and bump locations.
-Earlier descriptor writes and seed pointers still require operational
-provenance proofs.
+`MachinePdaLocalLengths` follows actual optimized statement prefixes with a
+sound eight-byte stack-memory transfer rule and kernel-checks six earlier
+descriptor lengths: both initial Squads seeds, the three newly written custody
+seeds, and the Vault namespace. Its reached-site theorem yields their exact
+live values at the PDA host calls. The first custody descriptor carried across
+the initial Squads PDA and earlier descriptor pointers still require
+operational provenance proofs.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory

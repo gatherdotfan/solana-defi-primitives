@@ -158,6 +158,7 @@ import VaultV1.Proofs.MachinePdaPointerRegisters
 import VaultV1.Proofs.MachinePdaCustodyFinalSeed
 import VaultV1.Proofs.MachinePdaFinalSeedVisibility
 import VaultV1.Proofs.MachinePdaDescriptorCarry
+import VaultV1.Proofs.MachinePdaLocalLengths
 import VaultV1.Proofs.MachineVaultPdaSeedSource
 import VaultV1.Proofs.MachineSquadsPdaSeedSource
 import VaultV1.Proofs.SourceCreationAccountStep
