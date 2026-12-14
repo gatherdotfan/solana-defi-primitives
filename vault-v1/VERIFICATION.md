@@ -7,11 +7,11 @@ This work is not complete and must not be deployed as fully verified.
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
 compiler/regressions, every shipped Lean module (1,115 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,302 theorem declarations, including
+integrated namespace audit checked 5,305 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261214-postcommit.log`.
+`/tmp/vault-source-gate-20261214-native-iff.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -137,7 +137,13 @@ and it does not rerun the separately recorded runtime/fuzz suites below.
   `MachineAuthenticHost.default_native_host` proves the top-level default
   SDK input starts with the native CPI host configuration; preserving that
   configuration through reached execution and establishing source/IR memory
-  correspondence at the CPI sites remain open. The three member-key pair
+  correspondence at the CPI sites remain open.
+  `MachineAuthenticHost.native_iff_default` proves the initial native CPI
+  premise holds exactly when the modeled handler is the default handler and
+  the linked-callee list is empty. The linked-CPI proof path therefore needs
+  its own host-frame argument for installed handlers; the native System CPI
+  frame theorem cannot be applied there without further restrictions.
+  The three member-key pair
   shapes each occur at two sites.
   `MachineZeroWordsShape` kernel-checks the sole zeroing call, its exact
   creation-block argument vector and helper signature, including at a reached
