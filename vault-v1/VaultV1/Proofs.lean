@@ -236,6 +236,7 @@ import VaultV1.Proofs.MachineLinkedAccessComplete
 import VaultV1.Proofs.MachineLinkedRuntimeBase
 import VaultV1.Proofs.MachineLinkedHostFrontier
 import VaultV1.Proofs.MachineLinkedRuntimeFrontier
+import VaultV1.Proofs.MachineAuthenticHost
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
