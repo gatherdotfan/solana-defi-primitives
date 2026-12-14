@@ -370,8 +370,11 @@ slot certificates in `MachinePdaPointerRegisters`, together with
 `MachinePdaCustodyFinalSeed` and `MachinePdaFinalSeedVisibility`, prove the
 final seed byte window at all three PDA calls lies outside compiler spill
 memory: multisig account data, the custody-index workspace byte, and the
-recipient account key. Earlier descriptor words and seed pointers still
-require operational provenance proofs.
+recipient account key. `MachinePdaDescriptorCarry` proves the first Squads
+PDA syscall preserves its entire 48-byte descriptor table, including every
+eight-byte word, despite writing its separate output and bump locations.
+Earlier descriptor writes and seed pointers still require operational
+provenance proofs.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory
