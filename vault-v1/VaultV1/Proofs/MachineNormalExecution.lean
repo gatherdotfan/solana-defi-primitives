@@ -50,4 +50,35 @@ theorem normal (c : Chain) (metas : List TxAccMeta) (signers : List Pubkey)
     rcases covered with impossible | privateByte
     · exact impossible
     · exact admissible.account_visible a above privateByte)).symm
+/-- A successful public handler call has a matching certified machine execution,
+subject only to the three literal static checks. -/
+theorem successful (c : Chain) (metas : List TxAccMeta) (signers : List Pubkey)
+    (ix : ByteArray) (programId : Pubkey)
+    (bounds : AgaveTxBounds c metas signers ix) (bounded : ChainDataBounded c)
+    (lowerCheck : LowerABIEndToEnd.validateLowerProgramABI
+      ArtifactFrontier.source ArtifactFrontier.rodata ArtifactFrontier.target
+      ArtifactFrontier.certificate .allocationCursor = true)
+    (optimizerCert : OptimizeProofs.OptProgramCert)
+    (optimizerCheck : OptimizeProofs.validateOptProgram ArtifactFrontier.target
+      program optimizerCert = true)
+    (machineCheck : LeanSVM.Compiler.ProgramEndToEnd.validateMachineProgram
+      program entryCert helperCerts = true)
+    (post : SvmState)
+    (run : entrypoint ACC_MEM_LO (SourceLinkedCpiInput.adjusted c metas signers ix programId
+      defaultCpiHandler []) = .ok () post) :
+    ∃ machine, MachineHalts (certifiedInsns program entryCert helperCerts) program.rodata
+      (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []) machine ∧
+      machine.retCode = 0 ∧ observeHost machine.finalHost = observeHost post.toMeta ∧
+      (∀ a, ACC_MEM_LO.toNat ≤ a.toNat → machine.finalMem a = post.mem a) := by
+  obtain ⟨source,halt,representation⟩ := SourceLinkedCpiInput.bounded_successful c metas signers ix
+    programId defaultCpiHandler [] bounds post run
+  obtain ⟨machine,executed,code,host,memory⟩ :=
+    normal c metas signers ix programId bounds bounded lowerCheck optimizerCert
+      optimizerCheck machineCheck source halt
+  have admissible := MachineDefaultCpiFrontier.authentic c metas signers ix programId bounds bounded
+  refine ⟨machine,executed,code.trans representation.1,
+    host.trans (congrArg observeHost representation.2.1),?_⟩
+  intro a above
+  exact (memory a above).trans (representation.2.2 a (admissible.account_visible a above))
+
 end VaultV1.Proofs.MachineNormalExecution
