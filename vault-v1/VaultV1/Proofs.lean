@@ -283,6 +283,7 @@ import VaultV1.Proofs.MachineHelperBodies
 import VaultV1.Proofs.MachineHelperRefinement
 import VaultV1.Proofs.MachineHelperIdentity
 import VaultV1.Proofs.MachineEntryIdentity
+import VaultV1.Proofs.MachineEntryRefinement
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
