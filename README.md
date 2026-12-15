@@ -24,6 +24,41 @@ that the project is fully proved, independently audited, or ready for real capit
 See [Vault V1 verification status](vault-v1/VERIFICATION.md) for precise evidence and
 remaining work. This README and the primitive index will grow with each new primitive.
 
+## Vault V1 handoff snapshot (15 December 2026)
+
+**Completed so far**
+
+- Implemented the one-vault, fixed-Squads-recipient SOL program, its instruction
+  specification, and source-level proofs for creation, authorization, exact-amount
+  withdrawal, destination binding, reserve preservation, and rejection paths.
+- Built a strict-certified sBPF artifact from the pinned, locally patched
+  `lean-svm` toolchain. The Vault ELF is SHA-256
+  `49fe8f6977bfbb1fae6d865c9ad295cfdfb3faa347a46d8d9550b634ba37c2a8`.
+  The latest source gate passed 1,177 build jobs and audited 5,992 Lean
+  declarations with zero warnings or errors. These are checked local results,
+  not an end-to-end artifact correctness theorem.
+- Passed 19 compiled-contract fixture/property tests and one integration test
+  using the real pinned Squads V4 program. A 64-seed fuzz campaign passed
+  1,360,128 generated transactions with no reported invariant failure.
+- Recorded the test inputs, hashes, proof boundaries, toolchain patch, and
+  independent local reviews under [`vault-v1/`](vault-v1/README.md).
+
+**Still required before a fully proved release**
+
+1. Prove the live native CPI privilege, write-window and input relations at
+   both reached creation calls, including the source-to-machine memory link,
+   and compose runtime admissibility with the exact ELF refinement theorem.
+2. Close the authentic creation-host trap branch and compose inbound CPI
+   traces with creation, deposits, repeated withdrawals and unrelated calls.
+3. State and verify external signer, crypto, Agave and production Squads
+   assumptions against pinned artifacts and on-chain deployment state.
+4. Repeat independent review of the completed chain and verify immutable
+   release/deployment authority. No production deployment has occurred.
+
+The detailed, current checklist is [VERIFICATION.md](vault-v1/VERIFICATION.md).
+The release gate remains closed; the repository snapshot is for continued proof
+work and independent review.
+
 ## Primitive index
 
 | Primitive | Purpose | Status | Details |
