@@ -1574,6 +1574,8 @@ import VaultV1.Proofs.MachineLowerCursorNode1386
 import VaultV1.Proofs.MachineLowerCursorNode1391
 import VaultV1.Proofs.MachineLowerCursorNode1403
 import VaultV1.Proofs.MachineLowerCursorNode1405
+import VaultV1.Proofs.MachineLowerCursorNode107
+import VaultV1.Proofs.MachineLowerCursorNode109
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
