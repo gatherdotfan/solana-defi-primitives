@@ -44,6 +44,26 @@ theorem copy_key (sp : UInt64) (room : 568 ≤ sp.toNat)
   rw [desc, out] at inside
   omega
 
+/-- Every upper-workspace store after the final bump descriptor has been
+written is disjoint from the 48-byte descriptor table. -/
+theorem upper_store (sp : UInt64) (room : 568 ≤ sp.toNat)
+    (mem : UInt64 → UInt8) (d : Nat) (sz : LeanSVM.SBPF.MemSize)
+    (value : UInt64) (a : UInt64) (inside : Buffer (sp - 256) 48 a)
+    (lower : 8 ≤ d) (upper : d ≤ 168) (width : memSizeNat sz ≤ 8) :
+    storeBytes mem (sp - UInt64.ofNat d) sz value a = mem a := by
+  apply storeBytes_eq_outside
+  intro k hk same
+  have dBase : (sp - 256).toNat = sp.toNat - 256 := by
+    have h := MachineWriteInfoExecution.stack_byte_nat sp room 256 0 (by decide) (by decide)
+    simpa using h
+  have addr := MachineWriteInfoExecution.stack_byte_nat sp room d k (by omega) (by omega)
+  change (sp - UInt64.ofNat d + UInt64.ofNat k).toNat = sp.toNat - d + k at addr
+  rw [same] at inside
+  change (sp - 256).toNat ≤ (sp - UInt64.ofNat d + UInt64.ofNat k).toNat ∧
+    (sp - UInt64.ofNat d + UInt64.ofNat k).toNat < (sp - 256).toNat + 48 at inside
+  rw [dBase, addr] at inside
+  omega
+
 /-- The actual reached account-info helper return preserves every descriptor
 byte, regardless of the account's contents or aliasing. -/
 theorem reached_write_info {x : LowerObservation.Input} {f fc saved ir env dst args rest}

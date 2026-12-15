@@ -385,7 +385,8 @@ trace and the preceding PDA/native CPI host effects.
 `reached_copy_key` prove that the two actual compiled marshalling helpers
 preserve all 48 descriptor bytes at their reached calls, including helper
 source/destination aliasing. Transport through the native Allocate host
-effect and remaining stack writes remains open.
+effect remains open. `MachineCpiDescriptorHelperFrame.upper_store` proves
+the later upper-workspace writes are disjoint from all descriptor bytes.
 `MachinePdaDescriptorCarry.vault_prefix_descriptors_preserved` now proves the
 Vault PDA host effect preserves the first four descriptor words before either
 native CPI, including a failed bump search; the final two descriptor words
