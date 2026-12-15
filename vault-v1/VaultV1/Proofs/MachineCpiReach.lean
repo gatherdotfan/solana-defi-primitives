@@ -1,12 +1,31 @@
 import VaultV1.Proofs.MachinePdaCpiArgs
 import VaultV1.Proofs.MachineCpiSite
 import VaultV1.Proofs.MachineCpiHost
+import VaultV1.Proofs.MachinePdaLocalLengths
 
 open LeanSVM LeanSVM.Compiler
 open ProgramRefinement ProgramBlockRefinement ProgramCallRefinement
 open CompileProofs LowerProofs CertifiedAdmissibility
+open LeanSVM.Compiler.Proofs
 namespace VaultV1.Proofs.MachineCpiReach
 open ArtifactMachine MachineFrameGeometry
+
+/-- Both reached native CPI sites marshal exactly one account-info record in
+the instruction header. This word is written after the helper call, so its
+value follows from the executed optimized instructions themselves. -/
+theorem reached_instruction_account_count {x : LowerObservation.Input}
+    {f : Func} {fc : FuncCert} {depth : Nat}
+    {saved : List (UInt64 × Nat × Nat)} {ir : IRState}
+    {env : SvmMeta} {dst : Option VReg} {rest : List Stmt}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_invoke_signed_c" #[557,570,17,561,17] :: rest)) ir env) :
+    loadBytes ir.mem (x.initStackSp - 152) .b8 = 1 := by
+  have checked : MachinePdaLocalLengths.certified (-152)
+      "sol_invoke_signed_c" #[557,570,17,561,17] 1 = true := by
+    decide +kernel
+  have h := MachinePdaLocalLengths.reached_site checked reach
+  simpa only [show signExt16 (-152) = -(152 : UInt64) by decide,
+    UInt64.add_neg_eq_sub] using h
 
 /-- At either reached native CPI site, the exact instruction record and sole
 AccountInfo descriptor lie in the actual 448-byte source workspace. Their
