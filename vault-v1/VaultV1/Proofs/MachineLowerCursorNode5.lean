@@ -1,6 +1,6 @@
 import VaultV1.Proofs.ArtifactFrontier
 open LeanSVM.Compiler LeanSVM.Compiler.LowerABIEndToEnd LeanSVM.Compiler.LowerRegFacts
-open LeanSVM.Compiler.LowerCertificate LeanSVM.Compiler.LowerStackAlloc
+open LeanSVM.Compiler.LowerCertificate LeanSVM.Compiler.LowerStackAlloc LeanSVM.Compiler.LowerNarrowMask
 open VaultV1.Proofs.ArtifactFrontier
 set_option maxRecDepth 8192
 set_option maxHeartbeats 2000000
@@ -33,5 +33,13 @@ private theorem node5_alloc_computed : Cursor.checkAllocCert (computeRegFacts ta
   simpa only [show context.target = target by rfl, facts_same] using he
 theorem checked : Cursor.checkNodeCert (computeRegFacts target) context n5 = true := by
   simp [Cursor.checkNodeCert, Cursor.checkNodeOrdinaryCert, node5_alloc_computed]
+
+private theorem pending : pendingNotAt context n5.kont.site n5.irLoc = true := by decide +kernel
+
+/-- The actual allocation node passes the release-relevant cursor ABI checker. -/
+theorem checked_abi : checkCursorNodeABICert (computeRegFacts target)
+    (computeNarrowFacts target) context n5 = true := by
+  unfold checkCursorNodeABICert checkAllocABICert
+  simp [node5_alloc_computed, pending]
 
 end VaultV1.Proofs.MachineLowerCursorNode5
