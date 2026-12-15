@@ -1,4 +1,5 @@
 import VaultV1.Proofs.MachineCpiRouteCertificate
+import VaultV1.Proofs.MachineCpiDescriptorNative
 
 open LeanSVM LeanSVM.Compiler LeanSVM.Compiler.Proofs
 open LeanSVM.Compiler.ProgramRefinement LeanSVM.Compiler.CompileProofs
@@ -7,6 +8,36 @@ open LeanSVM.Compiler.LowerSyscallFraming
 namespace VaultV1.Proofs.MachineCpiBlockExecution
 set_option maxRecDepth 1024
 open ArtifactMachine MachineCpiDescriptorHelperFrame MachineCpiRouteCertificate
+
+/-- At the reached first native CPI, a source-built Allocate image gives the
+exact 48-byte descriptor frame for every returning runtime result. The
+source/IR image identification is stated explicitly. -/
+theorem reached_allocate_return_frame {x : LowerObservation.Input}
+    {f fc depth saved ir env rest rv post env'}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall (some 576) "sol_invoke_signed_c"
+        #[557,570,17,561,17] :: rest)) ir env)
+    (s u : SvmState) (vault system seeds : UInt64)
+    (g : MachineCpiInputs.Geometry x.initStackSp
+      (x.initStackSp - 448 + 280) vault system)
+    (pin : Create.SystemKey s system)
+    (image : u = Create.allocationState s system vault seeds
+      (x.initStackSp - 448 + 280))
+    (siteMem : ir.mem = u.mem) (siteMeta : env = u.toMeta)
+    (native : u.cpiHandler = defaultCpiHandler)
+    (baseline : u.cpiBaselineMem = none)
+    (linked : u.linkedCalleeProgs = [])
+    (run : solanaSyscallSem.call "sol_invoke_signed_c"
+      (evalCallArgs ir #[557,570,17,561,17]) ir.mem env =
+      some (rv,post,env')) :
+    ∀ a, Buffer (x.initStackSp - 256) 48 a → post a = ir.mem a := by
+  have argsEq := MachinePdaCpiArgs.reached_cpi_source_args reach
+  rw [argsEq, siteMem, siteMeta] at run
+  have frame := MachineCpiDescriptorNative.allocation_call_preserves
+    x.initStackSp (x.initStackSp - 448 + 280) vault system seeds
+    s u g pin image native baseline linked rv post env' run
+  intro a inside
+  exact (frame a inside).trans (congrFun siteMem.symm a)
 
 /-- Executing only the ordinary prefix reaches its next instruction and
 preserves every descriptor byte, independently of any later CPI outcome. -/

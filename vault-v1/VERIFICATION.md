@@ -406,6 +406,11 @@ descriptor frames with the exact remaining compiled instruction suffix.
 bytes from each actual helper through the ordinary instruction tail to its
 native CPI, without assuming the CPI outcome. `assign_copy_reaches_info`
 connects the two Assign helpers through their actual middle stores.
+`MachineCpiBlockExecution.reached_allocate_return_frame` composes the actual
+reached first-CPI argument tuple with the native runtime descriptor frame.
+It explicitly requires identification of reached IR memory and metadata with
+the source-built Allocate image; proving that identification remains the
+next central machine/source correspondence obligation.
 `MachineCpiDescriptorNative.allocation_inputs` establishes a second native
 input geometry for the actual source-built Allocate image, with the descriptor
 table protected; `allocation_call_preserves` proves the runtime syscall leaves
