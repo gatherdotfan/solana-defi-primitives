@@ -379,6 +379,7 @@ import VaultV1.Proofs.SourceCreationPreflight
 import VaultV1.Proofs.SourceCreationModelAfterPreflight
 import VaultV1.Proofs.MachineLabelRelocation
 import VaultV1.Proofs.MachineHelperLocalLabels
+import VaultV1.Proofs.MachineFunctionPrefixes
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
