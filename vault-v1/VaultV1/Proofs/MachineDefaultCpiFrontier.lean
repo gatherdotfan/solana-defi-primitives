@@ -1,4 +1,5 @@
 import VaultV1.Proofs.MachineNativeMeta
+import VaultV1.Proofs.MachineCpiNativeInputsReach
 import VaultV1.Proofs.MachineCpiReach
 import VaultV1.Proofs.MachineLinkedRuntimeFrontier
 
@@ -57,5 +58,63 @@ theorem of_inner (c : Chain) (metas : List TxAccMeta)
     mem rv mem' md'
     (by simpa [x, SourceLinkedCpiInput.observed, Input.ofSvmState] using agree)
   simpa [x, SourceLinkedCpiInput.observed, Input.ofSvmState] using frame
+
+/-- Reduced live frontier: Allocate's native-input relation is proved. Both
+calls still need nested privilege/window visibility; Assign additionally needs
+its native-input relation, including the post-Allocate data-length bound. -/
+def Remaining (x : Input) (dst : Option VReg) (ir : IRState) (md : SvmMeta) : Prop :=
+  let s := SvmState.ofMemMeta ir.mem md
+  let buffer := x.initStackSp - 448 + 280
+  CompilerCpiPrivileges.Visible (privateRegion x.initStackSp) s (Create.invocation s buffer) ∧
+    CompilerCpiWindows.Visible (privateRegion x.initStackSp) (Create.invocation s buffer) ∧
+    (dst = some 591 → CompilerNativeCpi.Inputs (privateRegion x.initStackSp)
+      (privateRegion x.initStackSp) s (Create.invocation s buffer))
+
+/-- The actual Allocate host input obligation is discharged before invoking the
+existing full runtime-admissibility composition. Remaining premises are stated
+explicitly and contain no desired Vault postcondition. -/
+theorem of_remaining (c : Chain) (metas : List TxAccMeta)
+    (signers : List Pubkey) (ix : ByteArray) (programId : Pubkey)
+    (bounds : AgaveTxBounds c metas signers ix) (bounded : ChainDataBounded c)
+    (pending : ∀ f fc d saved dst args ss ir md,
+      Reach program entryCert helperCerts
+        (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler [])
+        f fc d saved (.stmts (.syscall dst "sol_invoke_signed_c" args :: ss)) ir md →
+      Remaining (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler [])
+        dst ir md) :
+    RuntimeAdmissibility program entryCert helperCerts
+      (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []) := by
+  apply of_inner c metas signers ix programId bounds bounded
+  intro f fc d saved dst args ss ir md reach
+  let x := SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []
+  obtain ⟨privileges,windows,assign⟩ := pending f fc d saved dst args ss ir md reach
+  refine ⟨privileges,windows,?_⟩
+  rcases MachineCpiPrefixReach.cpi_origin reach with ⟨_,_,allocate,_,_,_⟩ | ⟨_,_,assignment,_,_,_⟩
+  · subst dst
+    have original := serializeTxWithLinkedCpi_valid_input_of_bounds c metas signers
+      ix programId defaultCpiHandler [] bounds
+    have adjusted := Create.serialized_stack_update
+      (sp := LeanSVM.Compiler.LowerStackAlloc.framePointer) original
+    have layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr
+        (txAccSpecs c metas signers) (UInt64.ofNat ix.size) :=
+      validSerializedInput_of_mem_eq
+        (s0 := SourceLinkedCpiInput.adjusted c metas signers ix programId defaultCpiHandler [])
+        (s1 := ({mem := x.initMem} : SvmState)) (by rfl) adjusted
+    have count : metas.length ≤ MAX_TX_ACCOUNTS := by
+      simpa only [show MAX_TX_ACCOUNTS = 255 by rfl] using bounds.1
+    have headroom := MachineWideHeadroom.authentic c metas signers bounded count
+    have room : 568 ≤ x.initStackSp.toNat := by
+      change 568 ≤ LeanSVM.Compiler.LowerStackAlloc.framePointer.toNat
+      have g := MachineRuntimeFrame.authentic_stack_geometry
+      omega
+    have below : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat :=
+      MachineRuntimeFrame.authentic_stack_geometry.2.2.2.2.1
+    have inputs := MachineCpiNativeInputsReach.allocate_inputs layout headroom room below reach
+    have address : x.initStackSp - 448 + 280 = x.initStackSp - 168 := by
+      simp only [UInt64.sub_eq_add_neg, UInt64.add_assoc]
+      rfl
+    rw [← address] at inputs
+    exact inputs
+  · exact assign assignment
 
 end VaultV1.Proofs.MachineDefaultCpiFrontier
