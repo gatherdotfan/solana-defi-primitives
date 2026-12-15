@@ -288,6 +288,7 @@ import VaultV1.Proofs.MachineEntryRefinement
 import VaultV1.Proofs.MachineProgramRefinement
 import VaultV1.Proofs.MachineEntryPlacement
 import VaultV1.Proofs.MachineEntryPrologueMove
+import VaultV1.Proofs.MachineEntryPrologueComposition
 import VaultV1.Proofs.MachineLowerRoot
 import VaultV1.Proofs.MachineLowerLinks
 import VaultV1.Proofs.MachineLowerStatic
