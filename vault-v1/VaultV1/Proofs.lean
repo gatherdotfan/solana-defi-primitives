@@ -383,6 +383,7 @@ import VaultV1.Proofs.MachineFunctionPrefixes
 import VaultV1.Proofs.MachineTrapBoundary
 import VaultV1.Proofs.MachineLowerCursorNode5
 import VaultV1.Proofs.MachineLowerCursorFirstFour
+import VaultV1.Proofs.MachineLowerCursorFirstFive
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
