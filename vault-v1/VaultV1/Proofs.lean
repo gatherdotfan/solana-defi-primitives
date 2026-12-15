@@ -286,6 +286,7 @@ import VaultV1.Proofs.MachineEntryIdentity
 import VaultV1.Proofs.MachineEntryRefinement
 import VaultV1.Proofs.MachineProgramRefinement
 import VaultV1.Proofs.MachineEntryPlacement
+import VaultV1.Proofs.MachineLowerRoot
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
