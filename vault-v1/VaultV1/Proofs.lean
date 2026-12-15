@@ -323,6 +323,7 @@ import VaultV1.Proofs.MachineOrderedBlockChunk160
 import VaultV1.Proofs.MachineOrderedBlocksAll
 import VaultV1.Proofs.MachineEntryFunctionComposition
 import VaultV1.Proofs.MachineEntryEdgeDataLocal
+import VaultV1.Proofs.MachineEntryEdgeTargets
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
