@@ -333,6 +333,7 @@ import VaultV1.Proofs.MachineOptimizerEntryCleanup2
 import VaultV1.Proofs.MachineOptimizerEntryCleanup5
 import VaultV1.Proofs.MachineOptimizerEntryDce4
 import VaultV1.Proofs.MachineOptimizerEntryDce1
+import VaultV1.Proofs.MachineOptimizerEntryForward3
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
