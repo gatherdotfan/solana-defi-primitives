@@ -138,6 +138,9 @@ import VaultV1.Proofs.MachineSdkInput
 import VaultV1.Proofs.SourceCreationFrontStep
 import VaultV1.Proofs.SourceInstructionsKeyStep
 import VaultV1.Proofs.MachineCpiReach
+import VaultV1.Proofs.MachineCpiInstructionDataLength
+import VaultV1.Proofs.MachineWriteInfoExecution
+import VaultV1.Proofs.MachinePubkeyCopyExecution
 import VaultV1.Proofs.MachineCursorChain
 import VaultV1.Proofs.MachineHelperBounds
 import VaultV1.Proofs.MachineSlotAccess

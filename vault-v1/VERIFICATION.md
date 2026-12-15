@@ -352,6 +352,21 @@ from their live argument registers and workspace geometry. Its live-frame
 theorem reduces the remaining host proof to the nested privilege and write
 windows, native input relation, and live host provenance. `MachineNativeMeta`
 discharges live host provenance for the default top-level SDK transaction.
+`MachineCpiReach.reached_instruction_account_count_any` proves the optimized
+instruction header declares exactly one account at every reached native CPI.
+`MachineCpiInstructionDataLength.reached_any` proves its payload length is
+either 12 or 36 bytes, matching the Allocate and Assign encodings; these
+theorems do not yet identify the nested data pointer or preserve its contents
+across the preceding helper calls.
+`MachineWriteInfoExecution` additionally checks the exact optimized
+`writeAccountInfo` helper against the compiled helper list and proves that
+every successful execution produces the source helper's exact memory image,
+with unchanged host metadata. Its reached-call theorem supplies the live
+workspace and authenticated account pointers from operational reachability.
+It also proves that the helper preserves both signer-group header words.
+`MachinePubkeyCopyExecution` checks and executes the exact optimized pubkey
+copy helper, including overlapping source/destination behavior, and proves
+the reached workspace copy preserves the same header words.
 The source-site
 frame theorem is still conditional on reached IR/source memory and metadata
 equality; that state correspondence remains open.

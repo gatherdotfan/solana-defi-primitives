@@ -27,6 +27,24 @@ theorem reached_instruction_account_count {x : LowerObservation.Input}
   simpa only [show signExt16 (-152) = -(152 : UInt64) by decide,
     UInt64.add_neg_eq_sub] using h
 
+theorem reached_instruction_account_count_any {x : LowerObservation.Input}
+    {f : Func} {fc : FuncCert} {depth : Nat}
+    {saved : List (UInt64 × Nat × Nat)} {ir : IRState}
+    {env : SvmMeta} {dst : Option VReg} {args : Array VReg} {rest : List Stmt}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_invoke_signed_c" args :: rest)) ir env) :
+    loadBytes ir.mem (x.initStackSp - 152) .b8 = 1 := by
+  obtain ⟨needs, req, _⟩ := MachineRegisterSites.reached_requirements reach
+  change (if args == #[557,570,17,561,17] then some
+    [.stackBase 557 (-168), .stackBase 570 (-112), .reg (.eqImm 17 1),
+      .stackBase 561 (-16)] else none) = some needs at req
+  split at req
+  · rename_i same
+    have argsEq : args = #[557,570,17,561,17] := eq_of_beq same
+    subst args
+    exact reached_instruction_account_count reach
+  · cases req
+
 /-- At either reached native CPI site, the exact instruction record and sole
 AccountInfo descriptor lie in the actual 448-byte source workspace. Their
 visibility follows from live call arguments and does not assume source/IR
