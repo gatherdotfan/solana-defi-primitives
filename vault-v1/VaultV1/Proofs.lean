@@ -318,6 +318,7 @@ import VaultV1.Proofs.MachineEntryBlocksAll
 import VaultV1.Proofs.MachineOrderedBlockChunk
 import VaultV1.Proofs.MachineOrderedBlockChunk40
 import VaultV1.Proofs.MachineOrderedBlockChunk80
+import VaultV1.Proofs.MachineOrderedBlockChunk120
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
