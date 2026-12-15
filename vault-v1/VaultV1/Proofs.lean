@@ -295,6 +295,7 @@ import VaultV1.Proofs.MachineLowerEntryIds
 import VaultV1.Proofs.MachineLowerEntrySSA
 import VaultV1.Proofs.MachineLowerEntryBlocks
 import VaultV1.Proofs.MachineLowerEntryABI
+import VaultV1.Proofs.MachineLowerCertificate
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
