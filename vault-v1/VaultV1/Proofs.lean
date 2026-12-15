@@ -311,6 +311,7 @@ import VaultV1.Proofs.MachineLowerABIComposition
 import VaultV1.Proofs.MachineValidatorComposition
 import VaultV1.Proofs.MachineEntryBlockChunk
 import VaultV1.Proofs.MachineEntryBlockChunk40
+import VaultV1.Proofs.MachineEntryBlockChunk80
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
