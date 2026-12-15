@@ -49,4 +49,28 @@ theorem actual_helpers :
     all_placed (generateFuncCodeWithAlloc program.entry entryCert.alloc)
       ((List.zip helperCerts program.helpers.toList).map
         (fun (hc, hf) => generateFuncCodeWithAlloc hf hc.alloc))
+
+private theorem paired_codes_eq (certs : List FuncCert) (funcs : List Func)
+    (matched : certs.map FuncCert.func = funcs) :
+    (List.zip certs funcs).map (fun (hc, hf) => generateFuncCodeWithAlloc hf hc.alloc) =
+    (List.zip certs funcs).map (fun (hc, _hf) => generateFuncCodeWithAlloc hc.func hc.alloc) := by
+  induction certs generalizing funcs with
+  | nil => cases funcs <;> simp at matched ⊢
+  | cons hc rest ih =>
+    cases funcs with
+    | nil => simp at matched
+    | cons hf fs =>
+      have head : hc.func = hf := by simpa using congrArg List.head? matched
+      have tail : rest.map FuncCert.func = fs := by simpa using congrArg List.tail matched
+      subst hf
+      simp only [List.zip_cons_cons, List.map_cons, ih fs tail]
+
+theorem checked :
+    let codes := (List.zip helperCerts program.helpers.toList).map
+      (fun (hc, _hf) => generateFuncCodeWithAlloc hc.func hc.alloc)
+    checkPlacedCodes (certifiedInsns program entryCert helperCerts) codes
+      (generateFuncCodeWithAlloc program.entry entryCert.alloc).size = true := by
+  rw [← paired_codes_eq helperCerts program.helpers.toList helper_functions]
+  exact actual_helpers
+
 end VaultV1.Proofs.MachineHelperPlacement
