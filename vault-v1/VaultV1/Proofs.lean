@@ -308,6 +308,7 @@ import VaultV1.Proofs.MachineOptimizerShape
 import VaultV1.Proofs.MachineOptimizerPruning
 import VaultV1.Proofs.MachineLowerNoScratch
 import VaultV1.Proofs.MachineLowerABIComposition
+import VaultV1.Proofs.MachineValidatorComposition
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
