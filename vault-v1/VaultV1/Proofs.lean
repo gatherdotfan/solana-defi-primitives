@@ -278,6 +278,7 @@ import VaultV1.Proofs.MachineNormalExecution
 import VaultV1.Proofs.MachineEmissionCheck
 import VaultV1.Proofs.MachineParameterCheck
 import VaultV1.Proofs.MachineHelperParameters
+import VaultV1.Proofs.MachineHelperPrologues
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
