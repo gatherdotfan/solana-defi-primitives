@@ -6,17 +6,13 @@ specification, implementation, proofs and tests. The project uses Lean 4 and
 lean-svm to connect program behavior with machine-checked proofs, supported by
 runtime tests against compiled sBPF programs.
 
-**Under development.** Vault V1 is the first implementation. Complete proof
-composition and release review are still in progress; there is no production
-Vault deployment. See the [verification record](vault-v1/VERIFICATION.md) for
-current evidence and remaining obligations.
+Experimental software. Not approved for production use.
 
 ## Primitives
 
-| Primitive | Purpose | Status |
-| --- | --- | --- |
-| [Vault V1](vault-v1/README.md) | SOL custody with three fixed authorization keys and one fixed Squads recipient | Implemented; proof closure and review in progress |
-| Loan, Exchange, TimeLock, Distribution, Subscription, Forward and Options | Further financial agreement primitives, including selected V2 variants | Specified in the local whitepaper; not implemented here |
+| Primitive | Purpose |
+| --- | --- |
+| [Vault V1](vault-v1/README.md) | SOL custody with three fixed authorization keys and one fixed Squads recipient |
 
 ## Vault V1 overview
 
@@ -38,11 +34,8 @@ Any depositor → Vault → Fixed Squads custody address → Squads-governed spe
 
 Read the **[Vault V1 technical overview and setup guide](vault-v1/README.md)** for
 implementation details and commands. The [specification](vault-v1/SPEC.md) defines
-its exact behavior, and [verification status](vault-v1/VERIFICATION.md) separates
-proved properties from remaining runtime and dependency assumptions.
-
-The rollout order is local validator, then devnet testing and fixes, then final
-immutability. Local tests retain upgrade authority.
+its exact behavior, and [verification guide](vault-v1/VERIFICATION.md) describes the checks and
+their scope.
 
 ## Design principles
 
@@ -56,27 +49,12 @@ immutability. Local tests retain upgrade authority.
 - Compose functionality without granting unrestricted authority over other capital.
 - Preserve agreement guarantees when financial rights are transferable.
 
-The locally maintained `docs/DeFi_Infrastructure_Whitepaper.pdf` is the design
-source of truth and is excluded from Git. Any design change must update it.
-Published implementation details live in each primitive's specification.
-
-## Repository guide
-
-- [`vault-v1/`](vault-v1/README.md): contract source, proofs, runtime tests, toolchain
-  pins, verification commands and review records for the first primitive.
-- `docs/`: local whitepaper and supporting design material, excluded from Git.
-- `reviews/`: local audit reports and evidence, excluded from Git.
-
-Each future implementation will have its own top-level directory. External SDK
-checkouts, downloaded tools and build outputs stay outside version control.
-
 ## Contributing
 
-Start with the relevant specification and verification record. Keep behavior,
+Start with the relevant specification and verification guide. Keep behavior,
 proof claims, runtime assumptions and deployment facts distinct. Update the
-whitepaper for design changes and include focused proofs and runtime regressions
-with fixes. Independent reports belong under local `reviews/` and should identify
-the reviewed revision, artifact hashes, executed checks and unresolved findings.
+specification for behavior changes and include focused proofs and runtime
+regressions with fixes.
 
 ## License
 

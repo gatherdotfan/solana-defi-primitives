@@ -1,4 +1,4 @@
-# Reviewed external lean-svm extension
+# Pinned lean-svm toolchain
 
 Base: `45d738cfaafb16bf3f74604a7d660484d5b3a554`.
 The SDK remains outside this repository. The exact local extension is
@@ -31,7 +31,27 @@ Reproduce in an external scratch directory:
 
 The manifest check rejects unexpected tracked or untracked SDK source changes.
 This extension is local and is not represented as an accepted upstream release.
-A passing compiler certificate has semantic premises that must be discharged
-separately. The actual extraction's allocation-frontier readiness is now proved
-in `ArtifactFrontier.lean`. Full source correspondence, machine spill admissibility
-and final protocol/artifact composition remain open.
+A compiler certificate has semantic premises that must be discharged separately.
+Its scope is distinct from protocol properties and deployed program identity.
+
+## Squads runtime dependency
+
+The runtime harness expects Squads V4 source revision
+`3a39735d0c56249bf2ce4b16b3229d7be87ad55f`, built with the production defaults
+(`custom-heap`, `default`) and without the `testing` feature.
+
+Build configuration: cargo-build-sbf 4.1.0, platform-tools 1.54 and Solana Rust
+1.89.0. Keep the upstream lockfile unchanged. From the Squads checkout, with that
+Rust toolchain on `PATH`:
+
+```sh
+cargo-build-sbf --no-rustup-override \
+  --manifest-path programs/squads_multisig_program/Cargo.toml \
+  --sbf-out-dir /absolute/path/to/artifacts -- --locked
+```
+
+The harness requires ELF SHA-256
+`26e2ba150db168da272b350b01aac45f20d2f3443fa4cebb9a0eb406c49b4769`.
+Set `SQUADS_V4_ELF` to that file. A matching source revision alone does not
+establish binary identity; toolchain and feature selection also matter.
+This dependency pin describes the test artifact, not a deployed-cluster guarantee.

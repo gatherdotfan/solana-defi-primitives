@@ -1,24 +1,14 @@
 # Vault V1
 
-Work in progress. This is not a deployable or fully verified program yet.
+Native SOL custody with three fixed authorization keys and a permanently fixed
+Squads recipient. Experimental software; not approved for production use.
 
-See [the exact ABI](SPEC.md), [verification status and commands](VERIFICATION.md),
-and [the independent review](audits/independent-review-2026-12-14.md).
-The [fuzz-testing guide](FUZZING.md) documents the reproducible compiled-contract campaigns.
-The [local-validator guide](local-validator/README.md) runs actual signed lifecycle
-and inbound-CPI transactions on a disposable Agave validator. The
-[external assumption ledger](EXTERNAL_ASSUMPTIONS.md) separates verified local
-facts, the Squads deployment snapshot, and remaining proof/runtime boundaries.
-The release command treats every compiler/proof gap as a failing gate.
-
-The source of truth is the locally maintained whitepaper at
-`../docs/DeFi_Infrastructure_Whitepaper.pdf`, excluded from Git. The repository's
-[specification](SPEC.md) documents the implemented behavior.
-Each primitive has its own directory. All Vault code, proofs, tests, build
-instructions and audit records belong here. The lean-svm source stays outside
-the project. Its revision and local proof extension are pinned in
-[the toolchain manifest](toolchain/lean-svm.json). Follow the
-[toolchain instructions](toolchain/README.md) to configure your checkout.
+- [Specification](SPEC.md): instructions, accounts and exact behavior.
+- [Verification](VERIFICATION.md): proof, build and test commands.
+- [Fuzz testing](FUZZING.md): campaigns, checks and replay.
+- [Local validator](local-validator/README.md): signed lifecycle and nested CPI tests.
+- [Runtime assumptions](EXTERNAL_ASSUMPTIONS.md): trust boundaries and deployment requirements.
+- [Toolchain](toolchain/README.md): pinned compiler and dependencies.
 
 ## Technical overview
 
@@ -42,9 +32,8 @@ in fixture runtimes and on a real local Agave validator.
 
 The proof chain has distinct layers: handler properties, extracted-source
 correspondence, reached machine-state obligations, compiler certification, and
-transaction/runtime composition. [VERIFICATION.md](VERIFICATION.md) records which
-links are established and which remain conditional; test success alone does not
-complete that chain.
+transaction/runtime composition. The [verification guide](VERIFICATION.md)
+explains how to run the checks and interpret their scope.
 
 ## Accepted behavior
 
@@ -58,26 +47,6 @@ complete that chain.
 - Current Squads account eligibility is checked. Historical spending limits and
   approvals are outside the Vault's guarantees; recipient-wallet policy is external.
 - Production upgrade authority must be permanently revoked.
-
-The rollout order is local validator, devnet testing and fixes, then final
-immutability. Local tests retain upgrade authority and verify the loaded bytes;
-no external deployment or authority revocation has been performed.
-
-## Completion gates
-
-Every gate remains open until its concrete evidence is recorded. In particular,
-compiling a model does not establish a theorem about the emitted program.
-
-1. Reviewed, complete instruction and account specification reflected in the whitepaper.
-2. Real creation and withdrawal handlers, with malformed-input rejection.
-3. Kernel proofs for validation, authorization, exact destination/balance effects,
-   reserve handling, immutable state, unique identity and repeated transaction traces.
-4. Constructive successful execution and rejection witnesses; no circular assumptions.
-5. Axiom census and proof hygiene: no admitted goals or custom axioms.
-6. Certified exact ELF, source correspondence and named remaining runtime boundaries.
-7. Local runtime tests against that ELF, including actual Squads account integration.
-8. Repeated read-only reviews, fixes, and regression evidence for every finding.
-9. Reproducible build and release checks. No production deployment is authorized here.
 
 
 ## Build and verification
@@ -115,8 +84,8 @@ lake env "$LEAN_SVM_DIR/.lake/build/bin/lean-svm" build \
 ```
 
 The full runtime suite requires a production-feature Squads ELF built from the
-pinned source revision. Its provenance and build command are recorded in the
-[implementation review](audits/independent-review-2026-12-14.md).
+pinned source revision. Use the dependency version and build configuration in the
+[toolchain guide](toolchain/README.md#squads-runtime-dependency).
 
 ```sh
 SQUADS_V4_ELF=/absolute/path/to/squads_multisig_program.so ./scripts/verify.sh runtime
@@ -130,12 +99,7 @@ systematic boundary and permission-mask cases. Consult [FUZZING.md](FUZZING.md)
 for the exact checks and limitations; the configured case count is not a claim
 that every possible input is covered.
 
-The first full campaign passed all 1,360,128 generated transactions, including
-1,307,667 transactions that invoked Vault, with no invariant failures. Its
-[recorded evidence](audits/fuzz-2026-12-14/report.json) identifies the exact
-tested artifact, inputs and seeds. Full formal-proof closure is still in progress.
-
-`scripts/verify.sh release` runs source checks, a strict artifact build, fixture
-runtime tests and the local-validator scenario, then currently fails while the
-documented proof obligations remain open. Run the full fuzz campaign separately
-as shown above. No command here deploys a program to an external cluster.
+The release command runs source checks, a strict artifact build, fixture runtime
+tests and the local-validator scenario. It exits nonzero and does not authorize
+publication. Run the full fuzz campaign separately. These commands use local
+execution environments; they do not deploy to an external cluster.

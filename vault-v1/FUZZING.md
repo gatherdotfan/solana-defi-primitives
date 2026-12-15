@@ -1,13 +1,5 @@
 # Compiled-contract fuzz testing
 
-The recorded 2026-12-14 campaign **passed 1,360,128 generated transactions**:
-365,393 expected successes and 994,735 expected rejections. Of those transactions,
-1,307,667 invoked Vault; the rest were native deposits whose resulting custody
-invariants were checked. All 320 unique campaign/seed combinations completed,
-with no compiler warnings, skipped campaigns or invariant failures.
-See the [hash-bound report](audits/fuzz-2026-12-14/report.json) and
-[complete run log](audits/fuzz-2026-12-14/run.log).
-
 Run `python3 scripts/fuzz.py` from this directory. The default campaign executes
 1,360,128 generated transactions across 64 reproducible seeds against the exact
 on-disk `build/vault-v1.so`. It uses randomized and systematic property tests in
@@ -75,8 +67,4 @@ python3 scripts/fuzz.py --seeds 2 --steps 256 --mutations 256
 These campaigns use the pinned LiteSVM default rent policy. Zero-rent behavior
 is covered by a separate regression test. They do not establish coverage of every
 future runtime feature, rent policy, nested CPI path, or deployed Squads revision.
-Larger test counts do not replace the remaining source-to-artifact proof obligations.
-
-The recorded run took 973.34 seconds. Its maximum observed transaction compute
-usage was 24,882 units; this is a measured maximum for the tested cases, not a
-universal proved compute bound.
+Test counts do not establish universal correctness or replace formal proof.
