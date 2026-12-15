@@ -381,6 +381,7 @@ import VaultV1.Proofs.MachineLabelRelocation
 import VaultV1.Proofs.MachineHelperLocalLabels
 import VaultV1.Proofs.MachineFunctionPrefixes
 import VaultV1.Proofs.MachineTrapBoundary
+import VaultV1.Proofs.MachineLowerCursorNode5
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
