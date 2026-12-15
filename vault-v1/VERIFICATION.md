@@ -367,6 +367,9 @@ It also proves that the helper preserves both signer-group header words.
 `MachinePubkeyCopyExecution` checks and executes the exact optimized pubkey
 copy helper, including overlapping source/destination behavior, and proves
 the reached workspace copy preserves the same header words.
+`MachineCpiSignerGroupCount.reached_any` composes those helper frames with
+operational reachability and the intervening stack writes to prove that every
+reached native CPI sees exactly three seed descriptors in its signer group.
 The source-site
 frame theorem is still conditional on reached IR/source memory and metadata
 equality; that state correspondence remains open.
