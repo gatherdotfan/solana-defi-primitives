@@ -386,6 +386,8 @@ trace and the preceding PDA/native CPI host effects.
 preserve all 48 descriptor bytes at their reached calls, including helper
 source/destination aliasing. `MachineCpiDescriptorHelperFrame.upper_store`
 proves the later upper-workspace writes are disjoint from all descriptor bytes.
+Its two `reached_upper_store` lemmas lift that byte frame to the actual
+optimized IR store and immediate-store semantics.
 `MachineCpiDescriptorNative.allocation_inputs` establishes a second native
 input geometry for the actual source-built Allocate image, with the descriptor
 table protected; `allocation_call_preserves` proves the runtime syscall leaves

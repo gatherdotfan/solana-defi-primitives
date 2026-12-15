@@ -64,6 +64,30 @@ theorem upper_store (sp : UInt64) (room : 568 ≤ sp.toNat)
   rw [dBase, addr] at inside
   omega
 
+theorem reached_upper_store (ir post : IRState) (sz : LeanSVM.SBPF.MemSize)
+    (off : Int16) (src : VReg) (d : Nat)
+    (room : 568 ≤ ir.stackPtr.toNat) (lower : 8 ≤ d) (upper : d ≤ 168)
+    (width : memSizeNat sz ≤ 8) (offset : signExt16 off = -(UInt64.ofNat d))
+    (run : evalIRStmt (.storeStack sz off src) ir = some post) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  simp only [evalIRStmt] at run
+  cases run
+  intro a inside
+  simpa only [IRState.setMem_mem, offset, UInt64.add_neg_eq_sub] using
+    upper_store ir.stackPtr room ir.mem d sz (ir.vregs src) a inside lower upper width
+
+theorem reached_upper_store_imm (ir post : IRState) (sz : LeanSVM.SBPF.MemSize)
+    (off : Int16) (imm : Int32) (d : Nat)
+    (room : 568 ≤ ir.stackPtr.toNat) (lower : 8 ≤ d) (upper : d ≤ 168)
+    (width : memSizeNat sz ≤ 8) (offset : signExt16 off = -(UInt64.ofNat d))
+    (run : evalIRStmt (.storeStackImm sz off imm) ir = some post) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  simp only [evalIRStmt] at run
+  cases run
+  intro a inside
+  simpa only [IRState.setMem_mem, offset, UInt64.add_neg_eq_sub] using
+    upper_store ir.stackPtr room ir.mem d sz (signExt32 imm) a inside lower upper width
+
 /-- The actual reached account-info helper return preserves every descriptor
 byte, regardless of the account's contents or aliasing. -/
 theorem reached_write_info {x : LowerObservation.Input} {f fc saved ir env dst args rest}
