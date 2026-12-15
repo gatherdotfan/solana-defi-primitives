@@ -4,6 +4,7 @@ import VaultV1.Proofs.MachinePdaHost
 open LeanSVM LeanSVM.Verify LeanSVM.Compiler
 open LeanSVM.Compiler.LowerSyscallFraming
 open ProgramRefinement ProgramCallRefinement CompileProofs LowerProofs
+open LeanSVM.Compiler.Proofs
 namespace VaultV1.Proofs.MachinePdaDescriptorCarry
 open MachineFrameGeometry ArtifactMachine
 
@@ -64,6 +65,62 @@ theorem squads_descriptor_word_preserved (sp p n pid : UInt64)
   change (sp - 368).toNat ≤
     (sp - 368 + UInt64.ofNat off + UInt64.ofNat k).toNat ∧
     (sp - 368 + UInt64.ofNat off + UInt64.ofNat k).toNat < (sp - 368).toNat + 48
+  rw [UInt64.add_assoc, ← UInt64.ofNat_add]
+  rw [LeanSVM.Verify.u64_add_ofNat_toNat_noWrap (by
+    rw [base]
+    have large := sp.toNat_lt
+    omega)]
+  omega
+
+/-- The Vault PDA syscall writes its digest and bump after the first four
+eight-byte signer-seed descriptor words. It cannot change those descriptors
+on either successful or exhausted-search return. -/
+theorem vault_prefix_descriptors_preserved (sp p n pid : UInt64)
+    (room : 568 ≤ sp.toNat) (mem : Memory) (host : SvmMeta)
+    (rv : UInt64) (post : Memory) (host' : SvmMeta)
+    (run : solanaSyscallSem.call "sol_try_find_program_address"
+      (p,n,pid,sp - 208,sp - 176) mem host = some (rv,post,host')) :
+    ∀ a, Buffer (sp - 256) 32 a → post a = mem a := by
+  have d : (sp - 256).toNat = sp.toNat - 256 := by
+    simpa only [UInt64.reduceOfNat] using sub_nat sp room 256 (by decide)
+  have o : (sp - 208).toNat = sp.toNat - 208 := by
+    simpa only [UInt64.reduceOfNat] using sub_nat sp room 208 (by decide)
+  have b : (sp - 176).toNat = sp.toNat - 176 := by
+    simpa only [UInt64.reduceOfNat] using sub_nat sp room 176 (by decide)
+  have output := MachinePdaHost.vault_output sp room
+  have separate : BufferSeparated (sp - 208) 32 (Buffer (sp - 256) 32) := by
+    intro a inside contained
+    unfold Buffer at inside contained
+    rw [d] at contained
+    rw [o] at inside
+    omega
+  have bump : ¬ Buffer (sp - 256) 32 (sp - 176) := by
+    unfold Buffer
+    rw [d, b]
+    omega
+  exact CompilerSpillFrame.pda_call_protected (Buffer (sp - 256) 32)
+    p n pid (sp - 208) (sp - 176) mem host rv post host'
+    output.1 separate bump run
+
+theorem vault_prefix_word_preserved (sp p n pid : UInt64)
+    (room : 568 ≤ sp.toNat) (mem : Memory) (host : SvmMeta)
+    (rv : UInt64) (post : Memory) (host' : SvmMeta)
+    (run : solanaSyscallSem.call "sol_try_find_program_address"
+      (p,n,pid,sp - 208,sp - 176) mem host = some (rv,post,host'))
+    (off : Nat) (fits : off + 8 ≤ 32) :
+    loadBytes post (sp - 256 + UInt64.ofNat off) .b8 =
+      loadBytes mem (sp - 256 + UInt64.ofNat off) .b8 := by
+  have preserved := vault_prefix_descriptors_preserved sp p n pid
+    room mem host rv post host' run
+  have base : (sp - 256).toNat = sp.toNat - 256 := by
+    simpa only [UInt64.reduceOfNat] using sub_nat sp room 256 (by decide)
+  apply loadBytes_eq_of_mem_agree
+  intro k hk
+  change k < 8 at hk
+  apply preserved
+  change (sp - 256).toNat ≤
+    (sp - 256 + UInt64.ofNat off + UInt64.ofNat k).toNat ∧
+    (sp - 256 + UInt64.ofNat off + UInt64.ofNat k).toNat < (sp - 256).toNat + 32
   rw [UInt64.add_assoc, ← UInt64.ofNat_add]
   rw [LeanSVM.Verify.u64_add_ofNat_toNat_noWrap (by
     rw [base]

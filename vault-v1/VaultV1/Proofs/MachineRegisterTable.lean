@@ -67,6 +67,8 @@ def groups : List (List BlockId × List NarrowFact) :=
    .stackBase 535 (-208),
    .stackBase 536 (-176),
    .stackBase 557 (-168),
+   .stackBase 559 (-56),
+   .stackBase 566 (-128),
    .stackBase 570 (-112),
    .stackBase 561 (-16)])]
 

@@ -356,8 +356,10 @@ discharges live host provenance for the default top-level SDK transaction.
 instruction header declares exactly one account at every reached native CPI.
 `MachineCpiInstructionDataLength.reached_any` proves its payload length is
 either 12 or 36 bytes, matching the Allocate and Assign encodings; these
-theorems do not yet identify the nested data pointer or preserve its contents
-across the preceding helper calls.
+theorems do not yet preserve the pointed-to contents across the preceding
+helper calls. `MachineCpiInstructionPointers.reached_any` now proves that
+the live instruction record points to the exact workspace meta and data
+buffers at `stackSp - 128` and `stackSp - 56`.
 `MachineWriteInfoExecution` additionally checks the exact optimized
 `writeAccountInfo` helper against the compiled helper list and proves that
 every successful execution produces the source helper's exact memory image,
@@ -379,6 +381,10 @@ three seed descriptors and their referenced byte slices.
 Its descriptor-word theorem states that obligation as six exact live memory
 words; those values still need to be transported through the full machine
 trace and the preceding PDA/native CPI host effects.
+`MachinePdaDescriptorCarry.vault_prefix_descriptors_preserved` now proves the
+Vault PDA host effect preserves the first four descriptor words before either
+native CPI, including a failed bump search; the final two descriptor words
+are written after the PDA call.
 The source-site
 frame theorem is still conditional on reached IR/source memory and metadata
 equality; that state correspondence remains open.

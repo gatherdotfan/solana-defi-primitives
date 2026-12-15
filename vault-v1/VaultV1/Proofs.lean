@@ -139,6 +139,7 @@ import VaultV1.Proofs.SourceCreationFrontStep
 import VaultV1.Proofs.SourceInstructionsKeyStep
 import VaultV1.Proofs.MachineCpiReach
 import VaultV1.Proofs.MachineCpiInstructionDataLength
+import VaultV1.Proofs.MachineCpiInstructionPointers
 import VaultV1.Proofs.MachineWriteInfoExecution
 import VaultV1.Proofs.MachinePubkeyCopyExecution
 import VaultV1.Proofs.MachineCpiSignerGroupCount
