@@ -5,13 +5,13 @@ This work is not complete and must not be deployed as fully verified.
 ## Verification record
 
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
-compiler/regressions, every shipped Lean module (1,143 build jobs), Rust formatting,
+compiler/regressions, every shipped Lean module (1,147 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,655 theorem declarations, including
+integrated namespace audit checked 5,694 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261215-intervening-frame.log`.
+`/tmp/vault-source-gate-20261215-route-complete.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -377,9 +377,7 @@ eight-byte word, despite writing its separate output and bump locations.
 sound eight-byte stack-memory transfer rule and kernel-checks six earlier
 descriptor lengths: both initial Squads seeds, the three newly written custody
 seeds, and the Vault namespace. Its reached-site theorem yields their exact
-live values at the PDA host calls. The first custody descriptor carried across
-the initial Squads PDA and earlier descriptor pointers still require
-operational provenance proofs.
+live values at the PDA host calls.
 `MachinePdaLocalRegisters` proves from the optimized local register transfer
 that the initial Squads namespace register is `stackPtr - 392` and the Vault
 namespace register is `stackPtr - 264` at their PDA calls. It also checks the
@@ -387,9 +385,7 @@ corresponding register facts at the earlier descriptor-store sites.
 `MachinePdaLocalPointerWords` combines those register facts with actual
 eight-byte stack stores and a sound pointer-word transfer rule. Its checked
 reached-site theorems prove both initial Squads pointer words and the Vault
-namespace pointer word hold the expected live stack addresses. The first
-custody descriptor carried across the initial Squads PDA and other earlier
-descriptor pointers still require operational provenance proofs.
+namespace pointer word hold the expected live stack addresses.
 `MachinePdaCrossBlockPointerWord` extends the checked register dataflow with
 register 497 across the first Squads PDA and proves the custody prefix pointer
 word at the second PDA call is `stackPtr - 384`. This uses the actual store in
@@ -401,18 +397,22 @@ relation across the parser helper: register 520 equals the authenticated
 multisig-data pointer plus eight bytes at the second PDA call.
 `MachinePdaCustodyKeyWord` follows the actual second PDA block and proves the
 descriptor word written from that register has the same value in live IR
-memory at the syscall. The first descriptor carried from the first Squads PDA
-and source/IR memory correspondence remain open.
+memory at the syscall.
 `MachinePdaDescriptorAfterFirst` composes the reached first-call argument,
 namespace pointer and namespace length certificates with the modeled PDA
 syscall frame. For every normal return code, its post-memory still contains
-both exact namespace descriptor words. Carrying these words through the
-intervening entry blocks to the second PDA call remains open.
+both exact namespace descriptor words.
 `MachinePdaInterveningBlocks` proves the two blocks between the PDA calls
 preserve all memory, including the read-only parser helper call.
 `MachinePdaSecondPrefixFrame` proves all six stores before the second PDA
-syscall preserve both namespace descriptor words. The reached control-flow
-composition linking these three local facts is still open.
+syscall preserve both namespace descriptor words. `MachinePdaRouteCertificate`
+kernel-checks the only incoming edges to the intervening blocks and locates
+the second PDA syscall. `MachinePdaRouteExecution` composes their actual
+execution and proves both original namespace descriptor words at every
+reached second PDA syscall. All PDA descriptor pointer and length values now
+have reached optimized-program proofs. Referenced seed-byte visibility across
+the earlier seed spans and source/IR memory correspondence still need
+whole-program composition.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory

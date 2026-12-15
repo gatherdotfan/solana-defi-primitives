@@ -93,4 +93,27 @@ theorem block_prefix_preserves {b : Block} {fuel : Nat}
     simpa only [show signExt16 (-360) = -(360 : UInt64) by decide,
       UInt64.add_neg_eq_sub] using h
 
+def allowed : Stmt → Bool
+  | .syscall _ sym args =>
+      sym == "sol_try_find_program_address" && args == #[503,258,445,505,501]
+  | s => safe (-368) s && safe (-360) s
+
+theorem checked_allowed : program.entry.blocks.toList.all (fun b =>
+    if b.id == 294 then b.stmts.toList.all allowed else true) = true := by
+  decide +kernel
+
+theorem allowed_at {b : Block} (member : b ∈ program.entry.blocks.toList)
+    (id : b.id = 294) (s : Stmt) (present : s ∈ b.stmts.toList) :
+    allowed s = true := by
+  have block := List.all_eq_true.mp checked_allowed b member
+  have all : b.stmts.toList.all allowed = true := by simpa [id] using block
+  exact List.all_eq_true.mp all s present
+
+theorem allowed_plain {s : Stmt} {ir post : IRState}
+    (ok : allowed s = true) (run : evalIRStmt s ir = some post) :
+    safe (-368) s = true ∧ safe (-360) s = true := by
+  cases s <;> simp only [allowed] at ok
+  all_goals try (simp [evalIRStmt] at run)
+  all_goals exact Bool.and_eq_true_iff.mp ok
+
 end VaultV1.Proofs.MachinePdaSecondPrefixFrame
