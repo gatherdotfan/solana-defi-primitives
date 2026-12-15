@@ -5,13 +5,13 @@ This work is not complete and must not be deployed as fully verified.
 ## Verification record
 
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
-compiler/regressions, every shipped Lean module (1,149 build jobs), Rust formatting,
+compiler/regressions, every shipped Lean module (1,151 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,720 theorem declarations, including
+integrated namespace audit checked 5,723 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261215-all-pda-frames.log`.
+`/tmp/vault-source-gate-20261215-linked-pda-host.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -130,10 +130,11 @@ and it does not rerun the separately recorded runtime/fuzz suites below.
   ordinary entry/helper memory sites spill-disjoint under bounded authentic
   linked-CPI input. `MachineLinkedRuntimeBase.of_host` shows that only the
   reached syscall host-frame field remains for SDK runtime admissibility.
-  `MachineLinkedHostFrontier.reached_or_remaining` proves both Rent sites and
-  isolates three PDA calls and two native CPIs.
-  `MachineLinkedRuntimeFrontier.of_remaining` composes those five remaining
-  host frames into the full runtime admissibility contract once proved.
+  `MachineLinkedPdaHost.reached_frame` proves all three PDA host frames under
+  bounded authentic serialized transactions. `MachineLinkedHostFrontier.reached_or_remaining`
+  now proves both Rent sites and all three PDA sites, leaving two native CPIs.
+  `MachineLinkedRuntimeFrontier.of_remaining` composes those two CPI host frames
+  into the full runtime admissibility contract once proved.
   `MachineAuthenticHost.default_native_host` proves the top-level default
   SDK input starts with the native CPI host configuration; preserving that
   configuration through reached execution and establishing source/IR memory

@@ -10,7 +10,7 @@ namespace VaultV1.Proofs.MachineLinkedRuntimeFrontier
 open ArtifactMachine
 
 /-- Full optimized-program runtime admissibility follows from host frames only
-at the three PDA and two native CPI call sites. Rent, every ordinary memory
+at the two native CPI call sites. Rent, all PDA calls, every ordinary memory
 site, the stack frame and initial runtime fields are already proved. -/
 theorem of_remaining (c : Chain) (metas : List TxAccMeta)
     (signers : List Pubkey) (ix : ByteArray) (programId : Pubkey)
@@ -34,7 +34,7 @@ theorem of_remaining (c : Chain) (metas : List TxAccMeta)
   apply MachineLinkedRuntimeBase.of_host c metas signers ix programId handler linked bounds bounded
   intro f fc d saved dst sym args ss ir env reach mem rv mem' env' agree
   rcases MachineLinkedHostFrontier.reached_or_remaining c metas signers ix
-    programId handler linked reach mem rv mem' env' agree with left | safe
+    programId handler linked bounds bounded reach mem rv mem' env' agree with left | safe
   · exact pending f fc d saved dst sym args ss ir env reach left mem rv mem' env' agree
   · exact safe
 

@@ -1,4 +1,5 @@
 import VaultV1.Proofs.MachineLinkedRuntimeBase
+import VaultV1.Proofs.MachineLinkedPdaHost
 
 open LeanSVM LeanSVM.Verify LeanSVM.Compiler
 open LeanSVM.Compiler.LowerProofs LeanSVM.Compiler.ProgramCallRefinement
@@ -10,13 +11,14 @@ namespace VaultV1.Proofs.MachineLinkedHostFrontier
 open ArtifactMachine
 
 def remaining (sym : String) : Prop :=
-  sym = "sol_try_find_program_address" ∨ sym = "sol_invoke_signed_c"
+  sym = "sol_invoke_signed_c"
 
-/-- Both reached Rent calls satisfy the exact machine host frame. The only
-remaining syscall families are three PDA calls and two native CPIs. -/
+/-- Both Rent calls and all three PDA calls satisfy the exact reached machine
+host frame. Only the two native CPI calls remain. -/
 theorem reached_or_remaining (c : Chain) (metas : List TxAccMeta)
     (signers : List Pubkey) (ix : ByteArray) (programId : Pubkey)
     (handler : VerifyCpiHandler) (linked : List (List UInt8))
+    (bounds : AgaveTxBounds c metas signers ix) (bounded : ChainDataBounded c)
     {f : Func} {fc : FuncCert} {depth : Nat}
     {saved : List (UInt64 × Nat × Nat)} {ir : IRState} {env : SvmMeta}
     {dst : Option VReg} {sym : String} {args : Array VReg} {rest : List Stmt}
@@ -46,7 +48,10 @@ theorem reached_or_remaining (c : Chain) (metas : List TxAccMeta)
       machMem rv post env' (by
         simpa [x, SourceLinkedCpiInput.observed, Input.ofSvmState] using agree)
     simpa [x, SourceLinkedCpiInput.observed, Input.ofSvmState] using frame
-  · exact Or.inl (Or.inl pda)
-  · exact Or.inl (Or.inr cpi)
+  · subst sym
+    right
+    exact MachineLinkedPdaHost.reached_frame c metas signers ix programId
+      handler linked bounds bounded reach machMem rv post env' agree
+  · exact Or.inl cpi
 
 end VaultV1.Proofs.MachineLinkedHostFrontier

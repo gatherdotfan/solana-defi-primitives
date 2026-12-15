@@ -112,4 +112,17 @@ theorem reached_rent_args {x : Input} {f : Func} {fc : FuncCert} {depth : Nat}
   rcases member with h | h
   all_goals simp_all
 
+theorem reached_pda_args_shape {x : Input} {f : Func} {fc : FuncCert} {depth : Nat}
+    {saved : List (UInt64 × Nat × Nat)} {ir : IRState} {env : SvmMeta}
+    {dst : Option VReg} {args : Array VReg} {rest : List Stmt}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address" args :: rest)) ir env) :
+    args = #[503,323,445,505,501] ∨ args = #[503,258,445,505,501] ∨
+      args = #[534,209,212,535,536] := by
+  obtain ⟨bid, member⟩ := reached_in_inventory reach
+  rw [exact_sites] at member
+  simp at member
+  rcases member with h | h | h
+  all_goals simp_all
+
 end VaultV1.Proofs.MachineSyscallInventory
