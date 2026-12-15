@@ -300,6 +300,7 @@ import VaultV1.Proofs.MachineLowerProgramRoles
 import VaultV1.Proofs.MachineLowerStack
 import VaultV1.Proofs.MachineLowerCalls
 import VaultV1.Proofs.MachineLowerHelperCFG
+import VaultV1.Proofs.MachineLowerReachability
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
