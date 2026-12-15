@@ -1560,6 +1560,20 @@ import VaultV1.Proofs.MachineLowerCursorNode1445
 import VaultV1.Proofs.MachineLowerCursorNode1446
 import VaultV1.Proofs.MachineLowerCursorNode1447
 import VaultV1.Proofs.MachineLowerCursorNode1448
+import VaultV1.Proofs.MachineLowerCursorNode1346
+import VaultV1.Proofs.MachineLowerCursorNode1347
+import VaultV1.Proofs.MachineLowerCursorNode1355
+import VaultV1.Proofs.MachineLowerCursorNode1356
+import VaultV1.Proofs.MachineLowerCursorNode1357
+import VaultV1.Proofs.MachineLowerCursorNode1358
+import VaultV1.Proofs.MachineLowerCursorNode1359
+import VaultV1.Proofs.MachineLowerCursorNode1368
+import VaultV1.Proofs.MachineLowerCursorNode1369
+import VaultV1.Proofs.MachineLowerCursorNode1370
+import VaultV1.Proofs.MachineLowerCursorNode1386
+import VaultV1.Proofs.MachineLowerCursorNode1391
+import VaultV1.Proofs.MachineLowerCursorNode1403
+import VaultV1.Proofs.MachineLowerCursorNode1405
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
