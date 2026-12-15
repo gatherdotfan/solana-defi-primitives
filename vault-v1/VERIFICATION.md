@@ -5,13 +5,13 @@ This work is not complete and must not be deployed as fully verified.
 ## Verification record
 
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
-compiler/regressions, every shipped Lean module (1,139 build jobs), Rust formatting,
+compiler/regressions, every shipped Lean module (1,143 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,611 theorem declarations, including
+integrated namespace audit checked 5,655 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261215-first-output.log`.
+`/tmp/vault-source-gate-20261215-intervening-frame.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -408,6 +408,11 @@ namespace pointer and namespace length certificates with the modeled PDA
 syscall frame. For every normal return code, its post-memory still contains
 both exact namespace descriptor words. Carrying these words through the
 intervening entry blocks to the second PDA call remains open.
+`MachinePdaInterveningBlocks` proves the two blocks between the PDA calls
+preserve all memory, including the read-only parser helper call.
+`MachinePdaSecondPrefixFrame` proves all six stores before the second PDA
+syscall preserve both namespace descriptor words. The reached control-flow
+composition linking these three local facts is still open.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory
