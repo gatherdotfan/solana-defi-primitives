@@ -82,6 +82,34 @@ private theorem vault_values (ir : IRState)
     show LeanSVM.Compiler.Proofs.signExt16 (-208) = -(208 : UInt64) by decide,
     show LeanSVM.Compiler.Proofs.signExt16 (-176) = -(176 : UInt64) by decide, UInt64.add_neg_eq_sub]
 
+theorem reached_multisig_args {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,323,445,505,501] :: rest)) ir env) :
+    evalCallArgs ir #[503,323,445,505,501] =
+      (x.initStackSp - 368, 3, x.initStackSp - 424,
+        x.initStackSp - 304, x.initStackSp - 375) := by
+  obtain ⟨needs, req, sound⟩ := reached_requirements reach
+  have selected : needs = [.stackBase 503 (-368), .reg (.eqImm 323 3),
+      .stackBase 445 (-424), .stackBase 505 (-304), .stackBase 501 (-375)] := by
+    simpa [MachineRegisterSites.required] using req.symm
+  subst needs
+  rw [squads_values ir 323 3 sound, (MachineReach.syscall_entry reach).2.2.2.2]
+
+theorem reached_custody_args {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
+    evalCallArgs ir #[503,258,445,505,501] =
+      (x.initStackSp - 368, 4, x.initStackSp - 424,
+        x.initStackSp - 304, x.initStackSp - 375) := by
+  obtain ⟨needs, req, sound⟩ := reached_requirements reach
+  have selected : needs = [.stackBase 503 (-368), .reg (.eqImm 258 4),
+      .stackBase 445 (-424), .stackBase 505 (-304), .stackBase 501 (-375)] := by
+    simpa [MachineRegisterSites.required] using req.symm
+  subst needs
+  rw [squads_values ir 258 4 sound, (MachineReach.syscall_entry reach).2.2.2.2]
+
 /-- Every reached PDA call has one of the three exact workspace layouts and
 seed counts. The Vault program-key argument remains the actual dynamic parsed
 register 212; this theorem does not assume its account-memory provenance. -/
