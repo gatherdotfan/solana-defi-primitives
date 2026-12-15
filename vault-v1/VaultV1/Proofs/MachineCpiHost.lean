@@ -22,6 +22,72 @@ theorem serialized (c : Chain) (metas : List TxAccMeta) (signers : List Pubkey)
 theorem memory_update (s : SvmState) (mem : Ptr → UInt8) (host : NativeHost s) :
     NativeHost {s with mem := mem} := ⟨host.native, host.baseline, host.linked, host.returns⟩
 
+theorem write_bytes (s : SvmState) (addr : Ptr) (bytes : List UInt8)
+    (host : NativeHost s) : NativeHost (s.writeBytes addr bytes) := by
+  induction bytes generalizing s addr with
+  | nil => simpa only [SvmState.writeBytes] using host
+  | cons b bs ih =>
+    simp only [SvmState.writeBytes]
+    exact ih (s.writeU8 addr b) (addr + 1)
+      (by simpa only [SvmState.writeU8] using memory_update s _ host)
+
+/-- Rent reads may update the output bytes but preserve every native CPI host
+configuration field. -/
+theorem rent {s t : SvmState} {out rc : Ptr}
+    (host : NativeHost s) (run : sysGetRent out s = .ok rc t) : NativeHost t := by
+  unfold sysGetRent at run
+  split at run
+  · cases run
+    exact host
+  · split at run
+    · cases run
+    · cases run
+      exact write_bytes s out s.rent.toBytes host
+
+private theorem pda_result {s t : SvmState} {address bump rc : Ptr}
+    {result : Option (List UInt8 × UInt8)}
+    (host : NativeHost s)
+    (run : applyPdaResult address bump s result = .ok rc t) : NativeHost t := by
+  cases result with
+  | none =>
+    cases run
+    exact host
+  | some pair =>
+    rcases pair with ⟨digest, byte⟩
+    simp only [applyPdaResult] at run
+    split at run
+    · cases run
+    · cases run
+      exact write_bytes (s.writeU8 bump byte) address digest
+        (by simpa only [SvmState.writeU8] using memory_update s _ host)
+
+private theorem pda_decoded {s t : SvmState} {program address bump rc : Ptr}
+    {seeds : Option (List UInt8)}
+    (host : NativeHost s)
+    (run : tryFindPdaDecoded program address bump s seeds = .ok rc t) :
+    NativeHost t := by
+  cases seeds with
+  | none => cases run
+  | some bytes =>
+    simp only [tryFindPdaDecoded] at run
+    exact pda_result host run
+
+/-- Successful PDA derivation preserves the native CPI handler, baseline and
+linked-program configuration, including both found and no-bump results. -/
+theorem pda {s t : SvmState} {seeds count program address bump rc : Ptr}
+    (host : NativeHost s)
+    (run : sysTryFindProgramAddress seeds count program address bump s = .ok rc t) :
+    NativeHost t := by
+  unfold sysTryFindProgramAddress at run
+  split at run
+  · cases run
+  · split at run
+    · cases run
+    · split at run
+      · cases run
+        exact host
+      · exact pda_decoded host run
+
 /-- A successful actual CPI retains the native caller's trusted handlers and
 absent baseline, despite changing transaction allocation and return-data fields. -/
 theorem syscall {s t : SvmState} {ip ap al sp sl rc : Ptr}

@@ -5,13 +5,13 @@ This work is not complete and must not be deployed as fully verified.
 ## Verification record
 
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
-compiler/regressions, every shipped Lean module (1,151 build jobs), Rust formatting,
+compiler/regressions, every shipped Lean module (1,155 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,725 theorem declarations, including
+integrated namespace audit checked 5,766 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261215-cpi-outer.log`.
+`/tmp/vault-source-gate-20261215-native-meta.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -136,9 +136,13 @@ and it does not rerun the separately recorded runtime/fuzz suites below.
   `MachineLinkedRuntimeFrontier.of_remaining` composes those two CPI host frames
   into the full runtime admissibility contract once proved.
   `MachineAuthenticHost.default_native_host` proves the top-level default
-  SDK input starts with the native CPI host configuration; preserving that
-  configuration through reached execution and establishing source/IR memory
-  correspondence at the CPI sites remain open.
+  SDK input starts with the native CPI host configuration. `MachineNativeMeta`
+  proves Rent, PDA and native CPI transitions preserve it, kernel-checks all
+  helpers are syscall-free, and carries the property through every reached
+  optimized entry/helper state. `MachineDefaultCpiFrontier.of_inner` reduces
+  default-transaction runtime admissibility to the nested live CPI privilege,
+  write-window and native input relation at the two CPI calls. That relation
+  and source/IR memory correspondence at the CPI sites remain open.
   `MachineAuthenticHost.native_iff_default` proves the initial native CPI
   premise holds exactly when the modeled handler is the default handler and
   the linked-callee list is empty. The linked-CPI proof path therefore needs
@@ -346,7 +350,9 @@ remains open. `MachineCpiReach.reached_outer` proves the outer instruction and
 singleton AccountInfo read spans at both reached native CPI calls directly
 from their live argument registers and workspace geometry. Its live-frame
 theorem reduces the remaining host proof to the nested privilege and write
-windows, native input relation, and live host provenance. The source-site
+windows, native input relation, and live host provenance. `MachineNativeMeta`
+discharges live host provenance for the default top-level SDK transaction.
+The source-site
 frame theorem is still conditional on reached IR/source memory and metadata
 equality; that state correspondence remains open.
 `MachineCpiVisibility` proves the relevant word, byte, key,
