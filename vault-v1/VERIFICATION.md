@@ -370,6 +370,9 @@ the reached workspace copy preserves the same header words.
 `MachineCpiSignerGroupCount.reached_any` composes those helper frames with
 operational reachability and the intervening stack writes to prove that every
 reached native CPI sees exactly three seed descriptors in its signer group.
+`MachineCpiSignerGroupPointer.reached_any` proves the adjacent signer-group
+pointer targets the live `stackSp - 256` descriptor buffer at every reached
+native CPI, again through both helper returns and intervening stack writes.
 The source-site
 frame theorem is still conditional on reached IR/source memory and metadata
 equality; that state correspondence remains open.
