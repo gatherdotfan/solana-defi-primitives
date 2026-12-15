@@ -330,6 +330,7 @@ import VaultV1.Proofs.MachineOptimizerHelperStacks
 import VaultV1.Proofs.MachineOptimizerHelperTraces
 import VaultV1.Proofs.MachineOptimizerComposition
 import VaultV1.Proofs.MachineOptimizerEntryCleanup2
+import VaultV1.Proofs.MachineOptimizerEntryCleanup5
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
