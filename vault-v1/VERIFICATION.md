@@ -373,6 +373,12 @@ reached native CPI sees exactly three seed descriptors in its signer group.
 `MachineCpiSignerGroupPointer.reached_any` proves the adjacent signer-group
 pointer targets the live `stackSp - 256` descriptor buffer at every reached
 native CPI, again through both helper returns and intervening stack writes.
+`MachineCpiGroupsReach.reached_of_slices` composes those live header words
+with the workspace geometry, reducing nested signer-group visibility to the
+three seed descriptors and their referenced byte slices.
+Its descriptor-word theorem states that obligation as six exact live memory
+words; those values still need to be transported through the full machine
+trace and the preceding PDA/native CPI host effects.
 The source-site
 frame theorem is still conditional on reached IR/source memory and metadata
 equality; that state correspondence remains open.

@@ -143,6 +143,7 @@ import VaultV1.Proofs.MachineWriteInfoExecution
 import VaultV1.Proofs.MachinePubkeyCopyExecution
 import VaultV1.Proofs.MachineCpiSignerGroupCount
 import VaultV1.Proofs.MachineCpiSignerGroupPointer
+import VaultV1.Proofs.MachineCpiGroupsReach
 import VaultV1.Proofs.MachineCursorChain
 import VaultV1.Proofs.MachineHelperBounds
 import VaultV1.Proofs.MachineSlotAccess
