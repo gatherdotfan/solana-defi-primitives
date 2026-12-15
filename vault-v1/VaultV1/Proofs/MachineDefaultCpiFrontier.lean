@@ -1,5 +1,7 @@
 import VaultV1.Proofs.MachineNativeMeta
 import VaultV1.Proofs.MachineCpiNativeInputsReach
+import VaultV1.Proofs.MachineCpiReadFootprintReach
+import VaultV1.Proofs.MachineCpiGroupsReach
 import VaultV1.Proofs.MachineCpiReach
 import VaultV1.Proofs.MachineLinkedRuntimeFrontier
 
@@ -116,5 +118,63 @@ theorem of_remaining (c : Chain) (metas : List TxAccMeta)
     rw [← address] at inputs
     exact inputs
   · exact assign assignment
+
+
+/-- Only nested signer-seed visibility and Assign native inputs remain. The
+actual marshalling proves all other privilege reads and writeback windows. -/
+def SeedAndAssign (x : Input) (dst : Option VReg) (ir : IRState) (md : SvmMeta) : Prop :=
+  LeanSVM.Compiler.LowerSyscallFraming.SlicesVisible (privateRegion x.initStackSp)
+    (SvmState.ofMemMeta ir.mem md) (x.initStackSp - 256) 3 ∧
+  (dst = some 591 → CompilerNativeCpi.Inputs (privateRegion x.initStackSp)
+    (privateRegion x.initStackSp) (SvmState.ofMemMeta ir.mem md)
+    (Create.invocation (SvmState.ofMemMeta ir.mem md) (x.initStackSp - 448 + 280)))
+
+/-- Reduced default runtime boundary, with reader footprints derived from the
+reached source images rather than supplied as independent assumptions. -/
+theorem of_seed_and_assign (c : Chain) (metas : List TxAccMeta)
+    (signers : List Pubkey) (ix : ByteArray) (programId : Pubkey)
+    (bounds : AgaveTxBounds c metas signers ix) (bounded : ChainDataBounded c)
+    (pending : ∀ f fc d saved dst args ss ir md,
+      Reach program entryCert helperCerts
+        (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler [])
+        f fc d saved (.stmts (.syscall dst "sol_invoke_signed_c" args :: ss)) ir md →
+      SeedAndAssign (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler [])
+        dst ir md) :
+    RuntimeAdmissibility program entryCert helperCerts
+      (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []) := by
+  apply of_remaining c metas signers ix programId bounds bounded
+  intro f fc d saved dst args ss ir md reach
+  let x := SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []
+  obtain ⟨slices,assign⟩ := pending f fc d saved dst args ss ir md reach
+  have original := serializeTxWithLinkedCpi_valid_input_of_bounds c metas signers
+    ix programId defaultCpiHandler [] bounds
+  have adjusted := Create.serialized_stack_update
+    (sp := LeanSVM.Compiler.LowerStackAlloc.framePointer) original
+  have layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr
+      (txAccSpecs c metas signers) (UInt64.ofNat ix.size) :=
+    validSerializedInput_of_mem_eq
+      (s0 := SourceLinkedCpiInput.adjusted c metas signers ix programId defaultCpiHandler [])
+      (s1 := ({mem := x.initMem} : SvmState)) (by rfl) adjusted
+  have count : metas.length ≤ MAX_TX_ACCOUNTS := by
+    simpa only [show MAX_TX_ACCOUNTS = 255 by rfl] using bounds.1
+  have headroom := MachineWideHeadroom.authentic c metas signers bounded count
+  have room : 568 ≤ x.initStackSp.toNat := by
+    change 568 ≤ LeanSVM.Compiler.LowerStackAlloc.framePointer.toNat
+    have g := MachineRuntimeFrame.authentic_stack_geometry
+    omega
+  have below : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat :=
+    MachineRuntimeFrame.authentic_stack_geometry.2.2.2.2.1
+  have groups := MachineCpiGroupsReach.reached_of_slices room reach slices
+  have groupAddress : x.initStackSp - 168 + 152 = x.initStackSp - 16 := by
+    simp only [UInt64.sub_eq_add_neg, UInt64.add_assoc]
+    rfl
+  have address : x.initStackSp - 448 + 280 = x.initStackSp - 168 := by
+    simp only [UInt64.sub_eq_add_neg, UInt64.add_assoc]
+    rfl
+  rw [← groupAddress] at groups
+  have privileges := MachineCpiReadFootprintReach.privileges_of_groups layout headroom room below reach groups
+  have windows := MachineCpiReadFootprintReach.windows layout headroom room below reach
+  rw [← address] at privileges windows
+  exact ⟨privileges,windows,assign⟩
 
 end VaultV1.Proofs.MachineDefaultCpiFrontier
