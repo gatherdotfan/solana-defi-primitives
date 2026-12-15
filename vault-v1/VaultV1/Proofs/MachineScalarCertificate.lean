@@ -42,13 +42,18 @@ def groups : List (List BlockId × List Nat) :=
   ([264, 266, 268, 270, 271, 274, 275, 278, 279, 282, 284, 286, 288, 290, 292], [261, 263, 264, 265, 270, 271, 272, 273, 275, 277, 287, 421, 450, 453, 454, 461]),
   ([294, 296, 298, 300, 302, 304, 305, 306, 307, 308, 309, 311, 312, 313, 314, 315, 316, 318, 320], [261, 263, 264, 265, 270, 271, 272, 273, 275, 277, 287, 421, 450, 453, 454, 461, 522]) ]
 
-def facts (bid : BlockId) : List Formula :=
+def baseFacts (bid : BlockId) : List Formula :=
   if bid = 57 then [.imm 100 .add64 35 8]
   else if bid = 166 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [formula 281]
   else if bid = 264 || bid = 266 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [formula 463, formula 465]
   else if bid = 292 || bid = 294 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [.imm 520 .add64 172 8]
   else if bid = 298 then (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula ++ [.imm 530 .add64 171 8]
   else (((groups.flatMap fun (ids, fs) => ids.map fun id => (id,fs)).lookup bid).getD []).map formula
+
+/-- Carry the actual Vault key address into both creation marshalling blocks. -/
+def facts (bid : BlockId) : List Formula :=
+  baseFacts bid ++
+    if ([302,304,305,306,311] : List BlockId).contains bid then [.imm 543 .add64 0 16] else []
 
 noncomputable def checkBlock (b : Block) : Bool :=
   b.term.succs.toList.all (fun target => match findBlock? program.entry.blocks.toList target with
