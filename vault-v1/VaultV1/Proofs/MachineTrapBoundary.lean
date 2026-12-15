@@ -31,4 +31,17 @@ theorem trap_excludes_halt (code : Array LeanSVM.SBPF.Insn) (rodata : ByteArray)
   rw [equalFinal, statusH] at statusT
   cases statusT
 
+/-- A failing host syscall becomes a machine trap at the call instruction,
+without manufacturing a normal return or applying a host write. -/
+theorem failed_syscall_traps (code : Array LeanSVM.SBPF.Insn)
+    (s : MachineState) (sym : String)
+    (failed : LeanSVM.Compiler.CompileProofs.solanaSyscallSem.call sym
+      (s.regs LeanSVM.SBPF.Reg.r1, s.regs LeanSVM.SBPF.Reg.r2,
+       s.regs LeanSVM.SBPF.Reg.r3, s.regs LeanSVM.SBPF.Reg.r4,
+       s.regs LeanSVM.SBPF.Reg.r5) s.mem s.host = none) :
+    (stepAt code s (.callSyscall sym)).status = .trapped ∧
+    (stepAt code s (.callSyscall sym)).mem = s.mem ∧
+    (stepAt code s (.callSyscall sym)).host = s.host := by
+  simp [stepAt, callSyscall, failed]
+
 end VaultV1.Proofs.MachineTrapBoundary
