@@ -37,6 +37,26 @@ private theorem call_protected (F : UInt64 → Prop) (mem : Memory) (host : SvmM
             · exact frame a protectedByte
             · rfl
 
+/-- A reached native System CPI preserves any proven output-disjoint region,
+including caller-owned seed descriptors. No successful native operation is
+assumed: the statement covers every returning result code. -/
+theorem native_protected (S F : UInt64 → Prop) (mem : Memory)
+    (host : SvmMeta) (args : Args)
+    (native : host.cpiHandler = defaultCpiHandler)
+    (baseline : host.cpiBaselineMem = none)
+    (linked : host.linkedCalleeProgs = [])
+    (inputs : CompilerNativeCpi.Inputs S F (SvmState.ofMemMeta mem host)
+      (invocation mem host args))
+    (rc : UInt64) (post : Memory) (host' : SvmMeta)
+    (run : solanaSyscallSem.call "sol_invoke_signed_c" args mem host =
+      some (rc, post, host')) :
+    ∀ a, F a → post a = mem a := by
+  have frame := CompilerNativeCpi.other_protected S F
+    (SvmState.ofMemMeta mem host) (SvmState.ofMemMeta mem host)
+    (invocation mem host args) (by intro a _; rfl) inputs
+  exact call_protected F mem host args native baseline linked frame
+    rc post host' run
+
 private theorem related_success (S : UInt64 → Prop) (left right : Option (UInt64 × Memory × SvmMeta))
     (related : CompilerCpiRuntime.CallsRelated S left right)
     (rc : UInt64) (post : Memory) (host' : SvmMeta) (run : left = some (rc, post, host')) :

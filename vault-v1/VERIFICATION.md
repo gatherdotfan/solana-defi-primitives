@@ -384,9 +384,13 @@ trace and the preceding PDA/native CPI host effects.
 `MachineCpiDescriptorHelperFrame.reached_write_info` and
 `reached_copy_key` prove that the two actual compiled marshalling helpers
 preserve all 48 descriptor bytes at their reached calls, including helper
-source/destination aliasing. Transport through the native Allocate host
-effect remains open. `MachineCpiDescriptorHelperFrame.upper_store` proves
-the later upper-workspace writes are disjoint from all descriptor bytes.
+source/destination aliasing. `MachineCpiDescriptorHelperFrame.upper_store`
+proves the later upper-workspace writes are disjoint from all descriptor bytes.
+`MachineCpiDescriptorNative.allocation_inputs` establishes a second native
+input geometry for the actual source-built Allocate image, with the descriptor
+table protected; `allocation_call_preserves` proves the runtime syscall leaves
+those 48 bytes intact on every returning result code. Reached optimized
+machine-state correspondence to that source-built image remains open.
 `MachinePdaDescriptorCarry.vault_prefix_descriptors_preserved` now proves the
 Vault PDA host effect preserves the first four descriptor words before either
 native CPI, including a failed bump search; the final two descriptor words
