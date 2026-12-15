@@ -303,4 +303,194 @@ theorem assign_copy_middle_frame {x : LowerObservation.Input}
         afterMiddle.trans (helperFrame a inside)
   · cases run
 
+/-- An actual reached Assign key-copy call followed by its three ordinary
+stores reaches the account-info helper with all seed descriptors preserved.
+Only this prefix is executed; the later CPI may still reject or trap. -/
+theorem assign_copy_reaches_info {x : LowerObservation.Input}
+    {f fc saved ir env middle}
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stack : ir.stackPtr = x.initStackSp)
+    (reach : Reach program entryCert helperCerts x f fc 0 saved
+      (.stmts (.call none "fn_4_" #[565,212] ::
+        (assignBlock.stmts.toList.drop 4).take 3 ++
+        [.call none "fn_3_" #[570,5]] ++
+        (assignBlock.stmts.toList.drop 8).take 5 ++
+        [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]])) ir env)
+    (fuel : Nat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      (.call none "fn_4_" #[565,212] ::
+        (assignBlock.stmts.toList.drop 4).take 3) ir env = some (middle,env)) :
+    Reach program entryCert helperCerts x f fc 0 saved
+      (.stmts (.call none "fn_3_" #[570,5] ::
+        (assignBlock.stmts.toList.drop 8).take 5 ++
+        [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]])) middle env ∧
+      (∀ a, Buffer (x.initStackSp - 256) 48 a → middle.mem a = ir.mem a) ∧
+      middle.stackPtr = ir.stackPtr := by
+  rw [evalIRProgStmts_cons_eq] at run
+  simp only [MachinePubkeyCopyExecution.actual_helper] at run
+  split at run
+  · rename_i size
+    cases helper : evalIRProgBlocks program solanaSyscallSem
+        MachinePubkeyCopyExecution.copyFunction fuel 0
+        (initFuncIRState MachinePubkeyCopyExecution.copyFunction
+          (#[565,212].toList.map ir.vregs) ir.mem (ir.stackPtr + 4096)
+          ir.rodataBase ir.rodataBytes) env with
+    | stuck => simp only [helper] at run; cases run
+    | halted rv mem' env' =>
+      simp only [helper] at run
+      have result := MachinePubkeyCopyExecution.returns (ir.vregs 565) (ir.vregs 212)
+        (ir.stackPtr + 4096) ir.rodataBase ir.rodataBytes ir.mem env fuel
+        rv mem' env' helper
+      have hostEq : env' = env := result.2.2
+      subst env'
+      have copyFrame := reached_copy_key reach room fuel rv mem' env helper
+      have afterCopy : Reach program entryCert helperCerts x f fc 0 saved
+          (.stmts ((assignBlock.stmts.toList.drop 4).take 3 ++
+            [.call none "fn_3_" #[570,5]] ++
+            (assignBlock.stmts.toList.drop 8).take 5 ++
+            [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]]))
+          (ir.setMem mem') env := by
+        exact Reach.resume reach MachinePubkeyCopyExecution.actual_helper (by decide) helper
+      have nextRoom : 568 ≤ (ir.setMem mem').stackPtr.toNat := by
+        simpa only [IRState.setMem_stackPtr, stack] using room
+      have peeled := ordinary_prefix_run_reach_frame fuel
+        ((assignBlock.stmts.toList.drop 4).take 3)
+        (.call none "fn_3_" #[570,5] ::
+          (assignBlock.stmts.toList.drop 8).take 5 ++
+          [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]])
+        (ir.setMem mem') middle env nextRoom
+        (fun s member => Bool.and_eq_true_iff.mp
+          (List.all_eq_true.mp assign_segments.2.2.1 s member))
+        (by simpa only [List.append_assoc, List.singleton_append] using afterCopy) run
+      refine ⟨peeled.1, ?_, ?_⟩
+      · intro a inside
+        have fromCopy : Buffer ((ir.setMem mem').stackPtr - 256) 48 a := by
+          simpa only [IRState.setMem_stackPtr, stack] using inside
+        have fromMiddle := peeled.2.1 a fromCopy
+        simpa only [IRState.setMem_mem] using fromMiddle.trans (copyFrame a inside)
+      · simpa only [IRState.setMem_stackPtr] using peeled.2.2
+  · cases run
+
+/-- From the reached Assign account-info helper, execution of only the helper
+and its ordinary tail reaches the second native CPI with every descriptor
+byte preserved. The CPI outcome is unrestricted. -/
+theorem assign_info_reaches_cpi {x : LowerObservation.Input}
+    {f fc saved ir env middle}
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stack : ir.stackPtr = x.initStackSp)
+    (reach : Reach program entryCert helperCerts x f fc 0 saved
+      (.stmts (.call none "fn_3_" #[570,5] ::
+        (assignBlock.stmts.toList.drop 8).take 5 ++
+        [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]])) ir env)
+    (fuel : Nat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      (.call none "fn_3_" #[570,5] ::
+        (assignBlock.stmts.toList.drop 8).take 5) ir env = some (middle,env)) :
+    Reach program entryCert helperCerts x f fc 0 saved
+      (.stmts [.syscall (some 591) "sol_invoke_signed_c"
+        #[557,570,17,561,17]]) middle env ∧
+      (∀ a, Buffer (x.initStackSp - 256) 48 a → middle.mem a = ir.mem a) ∧
+      middle.stackPtr = ir.stackPtr := by
+  rw [evalIRProgStmts_cons_eq] at run
+  simp only [MachineWriteInfoExecution.actual_helper] at run
+  split at run
+  · rename_i size
+    cases helper : evalIRProgBlocks program solanaSyscallSem
+        MachineWriteInfoExecution.writeFunction fuel 0
+        (initFuncIRState MachineWriteInfoExecution.writeFunction
+          (#[570,5].toList.map ir.vregs) ir.mem (ir.stackPtr + 4096)
+          ir.rodataBase ir.rodataBytes) env with
+    | stuck => simp only [helper] at run; cases run
+    | halted rv mem' env' =>
+      simp only [helper] at run
+      have result := MachineWriteInfoExecution.returns (ir.vregs 570) (ir.vregs 5)
+        (ir.stackPtr + 4096) ir.rodataBase ir.rodataBytes ir.mem env fuel
+        rv mem' env' helper
+      have hostEq : env' = env := result.2.2
+      subst env'
+      have helperFrame := reached_write_info reach room fuel rv mem' env helper
+      have afterHelper : Reach program entryCert helperCerts x f fc 0 saved
+          (.stmts ((assignBlock.stmts.toList.drop 8).take 5 ++
+            [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]]))
+          (ir.setMem mem') env := by
+        exact Reach.resume reach MachineWriteInfoExecution.actual_helper (by decide) helper
+      have nextRoom : 568 ≤ (ir.setMem mem').stackPtr.toNat := by
+        simpa only [IRState.setMem_stackPtr, stack] using room
+      have peeled := ordinary_prefix_run_reach_frame fuel
+        ((assignBlock.stmts.toList.drop 8).take 5)
+        [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]]
+        (ir.setMem mem') middle env nextRoom
+        (fun s member => Bool.and_eq_true_iff.mp
+          (List.all_eq_true.mp assign_segments.2.2.2.2.1 s member))
+        afterHelper run
+      refine ⟨peeled.1, ?_, ?_⟩
+      · intro a inside
+        have fromHelper : Buffer ((ir.setMem mem').stackPtr - 256) 48 a := by
+          simpa only [IRState.setMem_stackPtr, stack] using inside
+        have fromTail := peeled.2.1 a fromHelper
+        simpa only [IRState.setMem_mem] using fromTail.trans (helperFrame a inside)
+      · simpa only [IRState.setMem_stackPtr] using peeled.2.2
+  · cases run
+
+/-- From the reached Allocate account-info helper, execution of only the
+helper and its ordinary tail reaches the first native CPI with every
+descriptor byte preserved, independent of the CPI outcome. -/
+theorem allocate_info_reaches_cpi {x : LowerObservation.Input}
+    {f fc saved ir env middle}
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stack : ir.stackPtr = x.initStackSp)
+    (reach : Reach program entryCert helperCerts x f fc 0 saved
+      (.stmts (.call none "fn_3_" #[570,5] ::
+        (allocateBlock.stmts.toList.drop 14).take 5 ++
+        [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]])) ir env)
+    (fuel : Nat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      (.call none "fn_3_" #[570,5] ::
+        (allocateBlock.stmts.toList.drop 14).take 5) ir env = some (middle,env)) :
+    Reach program entryCert helperCerts x f fc 0 saved
+      (.stmts [.syscall (some 576) "sol_invoke_signed_c"
+        #[557,570,17,561,17]]) middle env ∧
+      (∀ a, Buffer (x.initStackSp - 256) 48 a → middle.mem a = ir.mem a) ∧
+      middle.stackPtr = ir.stackPtr := by
+  rw [evalIRProgStmts_cons_eq] at run
+  simp only [MachineWriteInfoExecution.actual_helper] at run
+  split at run
+  · rename_i size
+    cases helper : evalIRProgBlocks program solanaSyscallSem
+        MachineWriteInfoExecution.writeFunction fuel 0
+        (initFuncIRState MachineWriteInfoExecution.writeFunction
+          (#[570,5].toList.map ir.vregs) ir.mem (ir.stackPtr + 4096)
+          ir.rodataBase ir.rodataBytes) env with
+    | stuck => simp only [helper] at run; cases run
+    | halted rv mem' env' =>
+      simp only [helper] at run
+      have result := MachineWriteInfoExecution.returns (ir.vregs 570) (ir.vregs 5)
+        (ir.stackPtr + 4096) ir.rodataBase ir.rodataBytes ir.mem env fuel
+        rv mem' env' helper
+      have hostEq : env' = env := result.2.2
+      subst env'
+      have helperFrame := reached_write_info reach room fuel rv mem' env helper
+      have afterHelper : Reach program entryCert helperCerts x f fc 0 saved
+          (.stmts ((allocateBlock.stmts.toList.drop 14).take 5 ++
+            [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]]))
+          (ir.setMem mem') env := by
+        exact Reach.resume reach MachineWriteInfoExecution.actual_helper (by decide) helper
+      have nextRoom : 568 ≤ (ir.setMem mem').stackPtr.toNat := by
+        simpa only [IRState.setMem_stackPtr, stack] using room
+      have peeled := ordinary_prefix_run_reach_frame fuel
+        ((allocateBlock.stmts.toList.drop 14).take 5)
+        [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]]
+        (ir.setMem mem') middle env nextRoom
+        (fun s member => Bool.and_eq_true_iff.mp
+          (List.all_eq_true.mp allocate_segments.2.2.1 s member))
+        afterHelper run
+      refine ⟨peeled.1, ?_, ?_⟩
+      · intro a inside
+        have fromHelper : Buffer ((ir.setMem mem').stackPtr - 256) 48 a := by
+          simpa only [IRState.setMem_stackPtr, stack] using inside
+        have fromTail := peeled.2.1 a fromHelper
+        simpa only [IRState.setMem_mem] using fromTail.trans (helperFrame a inside)
+      · simpa only [IRState.setMem_stackPtr] using peeled.2.2
+  · cases run
+
 end VaultV1.Proofs.MachineCpiBlockExecution

@@ -401,6 +401,11 @@ requiring a later CPI to return. Its Allocate and Assign specializations now
 reach the actual first helper in each compiled block. Both optimized
 account-info helper tails and the Assign key-copy/middle segment have local
 descriptor frames with the exact remaining compiled instruction suffix.
+`MachineCpiBlockExecution.allocate_info_reaches_cpi` and
+`assign_info_reaches_cpi` now carry operational reachability and descriptor
+bytes from each actual helper through the ordinary instruction tail to its
+native CPI, without assuming the CPI outcome. `assign_copy_reaches_info`
+connects the two Assign helpers through their actual middle stores.
 `MachineCpiDescriptorNative.allocation_inputs` establishes a second native
 input geometry for the actual source-built Allocate image, with the descriptor
 table protected; `allocation_call_preserves` proves the runtime syscall leaves
