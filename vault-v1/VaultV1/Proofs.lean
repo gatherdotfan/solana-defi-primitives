@@ -390,6 +390,9 @@ import VaultV1.Proofs.MachineLowerCursorFirstEleven
 import VaultV1.Proofs.MachineLowerCursorFirstNineteen
 import VaultV1.Proofs.MachineLowerCursorNodesTwentyToTwentyNine
 import VaultV1.Proofs.MachineLowerCursorNodesThirtyToThirtyNine
+import VaultV1.Proofs.MachineLowerCursorNodesFortyToFortyFour
+import VaultV1.Proofs.MachineLowerCursorNodeFortyFive
+import VaultV1.Proofs.MachineLowerCursorNodesFortySixToFortyEight
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
