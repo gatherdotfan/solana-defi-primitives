@@ -1,6 +1,8 @@
 import VaultV1.Proofs.MachineCpiDescriptorHelperFrame
 
 open LeanSVM LeanSVM.Compiler
+open LeanSVM.Compiler.ProgramRefinement LeanSVM.Compiler.CompileProofs
+open LeanSVM.Compiler.LowerProofs LeanSVM.Compiler.LowerSyscallFraming
 namespace VaultV1.Proofs.MachineCpiRouteCertificate
 open ArtifactMachine
 
@@ -57,5 +59,102 @@ theorem cpi_block (b : Block) (member : b ∈ program.entry.blocks.toList)
   have all := List.all_eq_true.mp checked_cpi_sites b member
   have selected := List.all_eq_true.mp all _ present
   simpa [cpiSite] using selected
+
+noncomputable def allocateBlock : Block :=
+  (findBlock? program.entry.blocks.toList 304).getD default
+
+noncomputable def assignBlock : Block :=
+  (findBlock? program.entry.blocks.toList 311).getD default
+
+theorem actual_allocate : findBlock? program.entry.blocks.toList 304 = some allocateBlock := by
+  decide +kernel
+
+theorem actual_assign : findBlock? program.entry.blocks.toList 311 = some assignBlock := by
+  decide +kernel
+
+/-- Checked segmentation of the exact optimized Allocate block: ordinary
+prefix, account-info helper, ordinary instruction tail, native CPI. -/
+theorem allocate_segments :
+    (allocateBlock.stmts.toList.take 13).all
+      (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s && leafStatement s) = true ∧
+    (allocateBlock.stmts.toList.drop 13).head? =
+      some (.call none "fn_3_" #[570,5]) ∧
+    ((allocateBlock.stmts.toList.drop 14).take 5).all
+      (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s && leafStatement s) = true ∧
+    allocateBlock.stmts.toList.drop 19 =
+      [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]] := by
+  decide +kernel
+
+theorem allocate_shape :
+    allocateBlock.stmts.toList =
+      allocateBlock.stmts.toList.take 13 ++
+        [.call none "fn_3_" #[570,5]] ++
+        (allocateBlock.stmts.toList.drop 14).take 5 ++
+        [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]] := by
+  decide +kernel
+
+/-- Checked segmentation of the exact optimized Assign block: ordinary
+prefix, key-copy helper, ordinary middle, account-info helper, ordinary
+instruction tail, native CPI. -/
+theorem assign_segments :
+    (assignBlock.stmts.toList.take 3).all
+      (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s && leafStatement s) = true ∧
+    (assignBlock.stmts.toList.drop 3).head? =
+      some (.call none "fn_4_" #[565,212]) ∧
+    ((assignBlock.stmts.toList.drop 4).take 3).all
+      (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s && leafStatement s) = true ∧
+    (assignBlock.stmts.toList.drop 7).head? =
+      some (.call none "fn_3_" #[570,5]) ∧
+    ((assignBlock.stmts.toList.drop 8).take 5).all
+      (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s && leafStatement s) = true ∧
+    assignBlock.stmts.toList.drop 13 =
+      [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]] := by
+  decide +kernel
+
+private theorem segment_frame (ss : List Stmt) (fuel : Nat)
+    (ir post : IRState) (env final : SvmMeta)
+    (room : 568 ≤ ir.stackPtr.toNat)
+    (checked : ss.all (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s &&
+      leafStatement s) = true)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel ss ir env =
+      some (post, final)) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  exact MachineCpiDescriptorHelperFrame.ordinary_statements_of_check
+    fuel ss ir post env final room checked run
+
+theorem allocate_prefix_frame (fuel : Nat) (ir post : IRState)
+    (env final : SvmMeta) (room : 568 ≤ ir.stackPtr.toNat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      (allocateBlock.stmts.toList.take 13) ir env = some (post, final)) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  exact segment_frame _ fuel ir post env final room allocate_segments.1 run
+
+theorem allocate_tail_frame (fuel : Nat) (ir post : IRState)
+    (env final : SvmMeta) (room : 568 ≤ ir.stackPtr.toNat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      ((allocateBlock.stmts.toList.drop 14).take 5) ir env = some (post, final)) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  exact segment_frame _ fuel ir post env final room allocate_segments.2.2.1 run
+
+theorem assign_prefix_frame (fuel : Nat) (ir post : IRState)
+    (env final : SvmMeta) (room : 568 ≤ ir.stackPtr.toNat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      (assignBlock.stmts.toList.take 3) ir env = some (post, final)) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  exact segment_frame _ fuel ir post env final room assign_segments.1 run
+
+theorem assign_middle_frame (fuel : Nat) (ir post : IRState)
+    (env final : SvmMeta) (room : 568 ≤ ir.stackPtr.toNat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      ((assignBlock.stmts.toList.drop 4).take 3) ir env = some (post, final)) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  exact segment_frame _ fuel ir post env final room assign_segments.2.2.1 run
+
+theorem assign_tail_frame (fuel : Nat) (ir post : IRState)
+    (env final : SvmMeta) (room : 568 ≤ ir.stackPtr.toNat)
+    (run : evalIRProgBlocks.evalIRProgStmts program solanaSyscallSem fuel
+      ((assignBlock.stmts.toList.drop 8).take 5) ir env = some (post, final)) :
+    ∀ a, Buffer (ir.stackPtr - 256) 48 a → post.mem a = ir.mem a := by
+  exact segment_frame _ fuel ir post env final room assign_segments.2.2.2.2.1 run
 
 end VaultV1.Proofs.MachineCpiRouteCertificate

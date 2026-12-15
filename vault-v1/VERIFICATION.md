@@ -390,6 +390,11 @@ Its two `reached_upper_store` lemmas lift that byte frame to the actual
 optimized IR store and immediate-store semantics.
 `MachineCpiRouteCertificate` kernel-checks the incoming edges to creation
 blocks 304, 305, 306 and 311, and inventories both native CPI call sites.
+It now checks the exact ordinary/helper/native-call segmentation of both CPI
+blocks. `MachineCpiDescriptorHelperFrame.ordinary_statements_of_check`
+proves that every certified ordinary segment preserves the full descriptor
+table; `MachineCpiBlockExecution.allocate_helper_tail_frame` composes the
+reached optimized account-info helper with the actual Allocate tail stores.
 `MachineCpiDescriptorNative.allocation_inputs` establishes a second native
 input geometry for the actual source-built Allocate image, with the descriptor
 table protected; `allocation_call_preserves` proves the runtime syscall leaves
