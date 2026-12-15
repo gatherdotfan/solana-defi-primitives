@@ -168,6 +168,7 @@ import VaultV1.Proofs.MachinePdaInterveningBlocks
 import VaultV1.Proofs.MachinePdaSecondPrefixFrame
 import VaultV1.Proofs.MachinePdaRouteCertificate
 import VaultV1.Proofs.MachinePdaRouteExecution
+import VaultV1.Proofs.MachinePdaNamespaceVisibility
 import VaultV1.Proofs.MachineVaultPdaSeedSource
 import VaultV1.Proofs.MachineSquadsPdaSeedSource
 import VaultV1.Proofs.SourceCreationAccountStep

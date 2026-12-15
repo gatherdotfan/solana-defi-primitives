@@ -5,13 +5,13 @@ This work is not complete and must not be deployed as fully verified.
 ## Verification record
 
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
-compiler/regressions, every shipped Lean module (1,147 build jobs), Rust formatting,
+compiler/regressions, every shipped Lean module (1,149 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,694 theorem declarations, including
+integrated namespace audit checked 5,703 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261215-route-complete.log`.
+`/tmp/vault-source-gate-20261215-namespace-visibility.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -410,9 +410,11 @@ kernel-checks the only incoming edges to the intervening blocks and locates
 the second PDA syscall. `MachinePdaRouteExecution` composes their actual
 execution and proves both original namespace descriptor words at every
 reached second PDA syscall. All PDA descriptor pointer and length values now
-have reached optimized-program proofs. Referenced seed-byte visibility across
-the earlier seed spans and source/IR memory correspondence still need
-whole-program composition.
+have reached optimized-program proofs. `MachinePdaNamespaceVisibility` closes all three
+reached namespace seed windows, all first Squads PDA seed windows, and both
+Vault PDA seed windows directly from live IR memory; it derives the first PDA
+host frame without a source/IR memory equality premise. The remaining custody
+seed windows and whole-program source/runtime correspondence remain open.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory
