@@ -337,6 +337,7 @@ import VaultV1.Proofs.MachineOptimizerEntryForward3
 import VaultV1.Proofs.MachineOptimizerEntryLinks
 import VaultV1.Proofs.MachineOptimizerEntryComposition
 import VaultV1.Proofs.MachineOptimizerEntryForward0Outer
+import VaultV1.Proofs.MachineOptimizerForward0Chunk0
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
