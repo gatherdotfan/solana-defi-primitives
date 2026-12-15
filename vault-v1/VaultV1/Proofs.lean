@@ -304,6 +304,7 @@ import VaultV1.Proofs.MachineLowerReachability
 import VaultV1.Proofs.MachineLowerProgramCFG
 import VaultV1.Proofs.MachineLowerCertified
 import VaultV1.Proofs.MachineLowerNodeChunk
+import VaultV1.Proofs.MachineLowerFirstFourComputed
 import VaultV1.Proofs.MachineOptimizerShape
 import VaultV1.Proofs.MachineOptimizerPruning
 import VaultV1.Proofs.MachineLowerNoScratch
