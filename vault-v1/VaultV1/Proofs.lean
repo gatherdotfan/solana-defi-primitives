@@ -399,6 +399,11 @@ import VaultV1.Proofs.MachineLowerCursorNodeFiftyEight
 import VaultV1.Proofs.MachineLowerCursorNodeSixty
 import VaultV1.Proofs.MachineLowerCursorNodeSixtyTwo
 import VaultV1.Proofs.MachineLowerCursorNodeSixtyThree
+import VaultV1.Proofs.MachineLowerCursorNodeSixtyFive
+import VaultV1.Proofs.MachineLowerCursorNodesSixtySixToSixtyNine
+import VaultV1.Proofs.MachineLowerCursorNodesSeventyToSeventyNine
+import VaultV1.Proofs.MachineLowerCursorNodesEightyToEightyNine
+import VaultV1.Proofs.MachineLowerCursorNodesNinetyToNinetyNine
 import LeanSVM.Verify.Hygiene
 
 #eval LeanSVM.Verify.Hygiene.auditNamespace "VaultV1.Proofs."
