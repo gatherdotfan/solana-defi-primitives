@@ -110,6 +110,20 @@ theorem reached_custody_args {x : LowerObservation.Input} {f fc depth saved ir e
   subst needs
   rw [squads_values ir 258 4 sound, (MachineReach.syscall_entry reach).2.2.2.2]
 
+theorem reached_vault_args {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[534,209,212,535,536] :: rest)) ir env) :
+    evalCallArgs ir #[534,209,212,535,536] =
+      (x.initStackSp - 256, 2, ir.vregs 212,
+        x.initStackSp - 208, x.initStackSp - 176) := by
+  obtain ⟨needs, req, sound⟩ := reached_requirements reach
+  have selected : needs = [.stackBase 534 (-256), .reg (.eqImm 209 2),
+      .stackBase 535 (-208), .stackBase 536 (-176)] := by
+    simpa [MachineRegisterSites.required] using req.symm
+  subst needs
+  rw [vault_values ir sound, (MachineReach.syscall_entry reach).2.2.2.2]
+
 /-- Every reached PDA call has one of the three exact workspace layouts and
 seed counts. The Vault program-key argument remains the actual dynamic parsed
 register 212; this theorem does not assume its account-memory provenance. -/

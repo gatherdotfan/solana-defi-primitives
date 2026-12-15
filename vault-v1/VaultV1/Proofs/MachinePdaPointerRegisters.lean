@@ -13,6 +13,7 @@ open MachineRegisterFacts
 def slotRequired : Stmt → List VReg
   | .syscall _ "sol_try_find_program_address" args =>
       if args == #[503,323,445,505,501] then [172]
+      else if args == #[503,258,445,505,501] then [172]
       else if args == #[534,209,212,535,536] then [171]
       else []
   | _ => []
@@ -46,6 +47,14 @@ theorem multisig_slot {x : LowerObservation.Input} {specs ixLen f fc depth saved
     (reach : Reach program entryCert helperCerts x f fc depth saved
       (.stmts (.syscall dst "sol_try_find_program_address"
         #[503,323,445,505,501] :: rest)) ir env) :
+    MachineSlotSeeds.Known x specs ir 172 :=
+  slot_at_site layout reach (by simp [slotRequired])
+
+theorem custody_slot {x : LowerObservation.Input} {specs ixLen f fc depth saved ir env dst rest}
+    (layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr specs ixLen)
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
     MachineSlotSeeds.Known x specs ir 172 :=
   slot_at_site layout reach (by simp [slotRequired])
 

@@ -2,6 +2,10 @@ import VaultV1.Proofs.MachinePdaRouteExecution
 import VaultV1.Proofs.MachinePdaLocalPointerWords
 import VaultV1.Proofs.MachinePdaLocalLengths
 import VaultV1.Proofs.MachinePdaFinalSeedVisibility
+import VaultV1.Proofs.MachinePdaCustodyKeyWord
+import VaultV1.Proofs.MachinePdaCrossBlockPointerWord
+import VaultV1.Proofs.MachinePdaCustodyFinalSeed
+import VaultV1.Proofs.MachineKeySlotRegion
 
 open LeanSVM LeanSVM.Verify LeanSVM.Compiler
 open LeanSVM.Compiler.Proofs
@@ -184,5 +188,150 @@ theorem first_host_frame {x : LowerObservation.Input} {specs ixLen f fc depth sa
     (x.initStackSp - 375) (MachinePdaCpiArgs.reached_multisig_args reach)
     machMem rv post env' agree
     (first_references layout headroom room stackLow reach)
+
+/-- The live custody key descriptor reads the authenticated multisig slot key. -/
+theorem custody_key {x : LowerObservation.Input} {specs ixLen f fc depth saved ir env dst rest}
+    (layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr specs ixLen)
+    (headroom : MachineWideHeadroom.Headroom x.ptr specs)
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stackLow : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat)
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
+    BytesVisible (privateRegion x.initStackSp)
+      ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 352))
+      ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 344)).toNat := by
+  have slot := MachinePdaPointerRegisters.custody_slot layout reach
+  have pointer := MachinePdaCustodyKeyWord.custody_key_word reach
+  rw [slot.1] at pointer
+  have length := MachinePdaLocalLengths.reached_site
+    MachinePdaLocalLengths.custody_multisig_key_length reach
+  have length' : loadBytes ir.mem (x.initStackSp - 344) .b8 = 32 := by
+    simpa only [show signExt16 (-344) = -(344 : UInt64) by decide,
+      UInt64.add_neg_eq_sub] using length
+  have region := MachineKeySlotRegion.slot_key layout headroom
+    (i := 2) (offset := 8) (Nat.le_of_lt slot.2) (by decide)
+  obtain ⟨bound,separate⟩ := MachineHelperBounds.region_safe
+    x.initStackSp (accPtr x.ptr specs 2 + 8) 32 room stackLow region
+  have visible : BytesVisible (privateRegion x.initStackSp)
+      (accPtr x.ptr specs 2 + 8) 32 :=
+    bytes_of_offsets _ _ _ (offsets_of_buffer _ _ _ bound separate)
+  simpa only [svmState_readU64_eq_loadBytes, SvmState.ofMemMeta, pointer,
+    length', UInt64.reduceToNat, MachineSlotSeeds.slotIndex] using visible
+
+/-- The live custody label descriptor reads five bytes from the source workspace. -/
+theorem custody_label {x : LowerObservation.Input} {f fc depth saved ir env dst rest}
+    (room : 568 ≤ x.initStackSp.toNat)
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
+    BytesVisible (privateRegion x.initStackSp)
+      ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 336))
+      ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 328)).toNat := by
+  have pointer := MachinePdaCrossBlockPointerWord.custody_prefix_word reach
+  have length := MachinePdaLocalLengths.reached_site
+    MachinePdaLocalLengths.custody_seed_prefix_length reach
+  have length' : loadBytes ir.mem (x.initStackSp - 328) .b8 = 5 := by
+    simpa only [show signExt16 (-328) = -(328 : UInt64) by decide,
+      UInt64.add_neg_eq_sub] using length
+  have visible := workspace_seed x.initStackSp room 64 5 (by decide)
+  have offset : -(448 : UInt64) + 64 = -384 := by decide
+  have address : x.initStackSp - 448 + UInt64.ofNat 64 =
+      x.initStackSp - 384 := by
+    simp only [UInt64.sub_eq_add_neg, UInt64.add_assoc, UInt64.reduceOfNat,
+      offset]
+  rw [address] at visible
+  simpa only [svmState_readU64_eq_loadBytes, SvmState.ofMemMeta, pointer,
+    length', UInt64.reduceToNat] using visible
+
+/-- All four referenced seed windows of the reached custody PDA are outside
+compiler spill memory, including the authentic multisig key window. -/
+theorem custody_references {x : LowerObservation.Input}
+    {specs ixLen f fc depth saved ir env dst rest}
+    (layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr specs ixLen)
+    (headroom : MachineWideHeadroom.Headroom x.ptr specs)
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stackLow : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat)
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env) :
+    MachinePdaDescriptors.RefBytesVisible (privateRegion x.initStackSp)
+      (SvmState.ofMemMeta ir.mem env) (x.initStackSp - 368) 4 := by
+  have namespaceSeed := second_namespace room reach
+  have keySeed := custody_key layout headroom room stackLow reach
+  have labelSeed := custody_label room reach
+  have indexSeed := MachinePdaCustodyFinalSeed.reached_visible reach room
+  simpa only [MachinePdaDescriptors.RefBytesVisible, UInt64.sub_eq_add_neg,
+    UInt64.add_assoc,
+    show -(368 : UInt64) + 8 = -360 by decide,
+    show -(368 : UInt64) + 16 = -352 by decide,
+    show -(352 : UInt64) + 8 = -344 by decide,
+    show -(352 : UInt64) + 16 = -336 by decide,
+    show -(336 : UInt64) + 8 = -328 by decide,
+    show -(336 : UInt64) + 16 = -320 by decide,
+    show -(320 : UInt64) + 8 = -312 by decide] using
+    (show BytesVisible (privateRegion x.initStackSp)
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 368))
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 360)).toNat ∧
+      BytesVisible (privateRegion x.initStackSp)
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 352))
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 344)).toNat ∧
+      BytesVisible (privateRegion x.initStackSp)
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 336))
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 328)).toNat ∧
+      BytesVisible (privateRegion x.initStackSp)
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 320))
+        ((SvmState.ofMemMeta ir.mem env).readU64 (x.initStackSp - 312)).toNat ∧ True
+      from ⟨namespaceSeed, keySeed, labelSeed, indexSeed, trivial⟩)
+
+/-- The reached four-seed custody PDA has a proved compiler-spill host frame. -/
+theorem custody_host_frame {x : LowerObservation.Input}
+    {specs ixLen f fc depth saved ir env dst rest}
+    (layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr specs ixLen)
+    (headroom : MachineWideHeadroom.Headroom x.ptr specs)
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stackLow : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat)
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[503,258,445,505,501] :: rest)) ir env)
+    (machMem : UInt64 → UInt8) (rv : UInt64) (post : UInt64 → UInt8)
+    (env' : SvmMeta)
+    (agree : MemAgreeOutside (privateRegion x.initStackSp) ir.mem machMem) :
+    SpillFrame (privateRegion x.initStackSp) (privateRegion x.initStackSp)
+      (fun m => solanaSyscallSem.call "sol_try_find_program_address"
+        (evalCallArgs ir #[503,258,445,505,501]) m env)
+      ir.mem machMem rv post env' := by
+  have zero := (MachineReach.syscall_entry reach).2.2.1
+  subst depth
+  exact MachinePdaDescriptors.reached_frame_of_ref_bytes layout reach room stackLow
+    (x.initStackSp - 368) 4 (x.initStackSp - 424) (x.initStackSp - 304)
+    (x.initStackSp - 375) (MachinePdaCpiArgs.reached_custody_args reach)
+    machMem rv post env' agree
+    (custody_references layout headroom room stackLow reach)
+
+/-- The reached two-seed Vault PDA has a proved compiler-spill host frame. -/
+theorem vault_host_frame {x : LowerObservation.Input}
+    {specs ixLen f fc depth saved ir env dst rest}
+    (layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr specs ixLen)
+    (headroom : MachineWideHeadroom.Headroom x.ptr specs)
+    (room : 568 ≤ x.initStackSp.toNat)
+    (stackLow : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat)
+    (reach : Reach program entryCert helperCerts x f fc depth saved
+      (.stmts (.syscall dst "sol_try_find_program_address"
+        #[534,209,212,535,536] :: rest)) ir env)
+    (machMem : UInt64 → UInt8) (rv : UInt64) (post : UInt64 → UInt8)
+    (env' : SvmMeta)
+    (agree : MemAgreeOutside (privateRegion x.initStackSp) ir.mem machMem) :
+    SpillFrame (privateRegion x.initStackSp) (privateRegion x.initStackSp)
+      (fun m => solanaSyscallSem.call "sol_try_find_program_address"
+        (evalCallArgs ir #[534,209,212,535,536]) m env)
+      ir.mem machMem rv post env' := by
+  have zero := (MachineReach.syscall_entry reach).2.2.1
+  subst depth
+  exact MachinePdaDescriptors.reached_frame_of_ref_bytes layout reach room stackLow
+    (x.initStackSp - 256) 2 (ir.vregs 212) (x.initStackSp - 208)
+    (x.initStackSp - 176) (MachinePdaCpiArgs.reached_vault_args reach)
+    machMem rv post env' agree
+    (vault_references layout headroom room stackLow reach)
 
 end VaultV1.Proofs.MachinePdaNamespaceVisibility
