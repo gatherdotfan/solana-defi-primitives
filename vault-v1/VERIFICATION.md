@@ -395,6 +395,12 @@ blocks. `MachineCpiDescriptorHelperFrame.ordinary_statements_of_check`
 proves that every certified ordinary segment preserves the full descriptor
 table; `MachineCpiBlockExecution.allocate_helper_tail_frame` composes the
 reached optimized account-info helper with the actual Allocate tail stores.
+`MachineCpiBlockExecution.ordinary_prefix_run_reach_frame` carries the table
+and operational reachability through an executed ordinary prefix without
+requiring a later CPI to return. Its Allocate and Assign specializations now
+reach the actual first helper in each compiled block. Both optimized
+account-info helper tails and the Assign key-copy/middle segment have local
+descriptor frames with the exact remaining compiled instruction suffix.
 `MachineCpiDescriptorNative.allocation_inputs` establishes a second native
 input geometry for the actual source-built Allocate image, with the descriptor
 table protected; `allocation_call_preserves` proves the runtime syscall leaves

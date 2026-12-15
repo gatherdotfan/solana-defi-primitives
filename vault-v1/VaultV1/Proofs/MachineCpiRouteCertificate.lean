@@ -93,6 +93,14 @@ theorem allocate_shape :
         [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]] := by
   decide +kernel
 
+theorem allocate_shape_cons :
+    allocateBlock.stmts.toList =
+      allocateBlock.stmts.toList.take 13 ++
+        (.call none "fn_3_" #[570,5] ::
+          (allocateBlock.stmts.toList.drop 14).take 5 ++
+          [.syscall (some 576) "sol_invoke_signed_c" #[557,570,17,561,17]]) := by
+  decide +kernel
+
 /-- Checked segmentation of the exact optimized Assign block: ordinary
 prefix, key-copy helper, ordinary middle, account-info helper, ordinary
 instruction tail, native CPI. -/
@@ -109,6 +117,26 @@ theorem assign_segments :
       (fun s => MachineCpiDescriptorHelperFrame.upperStoreOnly s && leafStatement s) = true ∧
     assignBlock.stmts.toList.drop 13 =
       [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]] := by
+  decide +kernel
+
+theorem assign_shape :
+    assignBlock.stmts.toList =
+      assignBlock.stmts.toList.take 3 ++
+        [.call none "fn_4_" #[565,212]] ++
+        (assignBlock.stmts.toList.drop 4).take 3 ++
+        [.call none "fn_3_" #[570,5]] ++
+        (assignBlock.stmts.toList.drop 8).take 5 ++
+        [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]] := by
+  decide +kernel
+
+theorem assign_shape_cons :
+    assignBlock.stmts.toList =
+      assignBlock.stmts.toList.take 3 ++
+        (.call none "fn_4_" #[565,212] ::
+          (assignBlock.stmts.toList.drop 4).take 3 ++
+          [.call none "fn_3_" #[570,5]] ++
+          (assignBlock.stmts.toList.drop 8).take 5 ++
+          [.syscall (some 591) "sol_invoke_signed_c" #[557,570,17,561,17]]) := by
   decide +kernel
 
 private theorem segment_frame (ss : List Stmt) (fuel : Nat)
