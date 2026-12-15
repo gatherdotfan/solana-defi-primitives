@@ -381,6 +381,11 @@ three seed descriptors and their referenced byte slices.
 Its descriptor-word theorem states that obligation as six exact live memory
 words; those values still need to be transported through the full machine
 trace and the preceding PDA/native CPI host effects.
+`MachineCpiDescriptorHelperFrame.reached_write_info` and
+`reached_copy_key` prove that the two actual compiled marshalling helpers
+preserve all 48 descriptor bytes at their reached calls, including helper
+source/destination aliasing. Transport through the native Allocate host
+effect and remaining stack writes remains open.
 `MachinePdaDescriptorCarry.vault_prefix_descriptors_preserved` now proves the
 Vault PDA host effect preserves the first four descriptor words before either
 native CPI, including a failed bump search; the final two descriptor words
