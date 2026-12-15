@@ -1,3 +1,8 @@
+import VaultV1.Proofs.MachineCpiDescriptorReach
+import VaultV1.Proofs.InboundOperationalCommit
+import VaultV1.Proofs.MachineCpiPrefixReach
+import VaultV1.Proofs.MachineCpiMarshallingReach
+import VaultV1.Proofs.MachineCpiMarshalling
 import VaultV1.Proofs.MachineEntryAccess
 import VaultV1.Proofs.MachineSysvarAccess
 import VaultV1.Proofs.MachineConfigAccess
@@ -124,6 +129,7 @@ import VaultV1.Proofs.MachineRuntimeFrame
 import VaultV1.Proofs.MachinePdaHost
 import VaultV1.Proofs.MachineCursorHelper
 import VaultV1.Proofs.AgaveCreationTrace
+import VaultV1.Proofs.ComposedTrace
 import VaultV1.Proofs.InboundEnclosingRollback
 import VaultV1.Proofs.SourceCreationLength
 import VaultV1.Proofs.SourceCreationDuplicate
