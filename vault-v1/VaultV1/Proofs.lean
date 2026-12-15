@@ -327,6 +327,7 @@ import VaultV1.Proofs.MachineEntryEdgeTargets
 import VaultV1.Proofs.MachineEntryDataComposition
 import VaultV1.Proofs.MachineEntryLabelInventory
 import VaultV1.Proofs.MachineOptimizerHelperStacks
+import VaultV1.Proofs.MachineOptimizerHelperTraces
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
