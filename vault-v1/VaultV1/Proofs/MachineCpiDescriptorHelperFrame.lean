@@ -88,6 +88,23 @@ theorem reached_upper_store_imm (ir post : IRState) (sz : LeanSVM.SBPF.MemSize)
   simpa only [IRState.setMem_mem, offset, UInt64.add_neg_eq_sub] using
     upper_store ir.stackPtr room ir.mem d sz (signExt32 imm) a inside lower upper width
 
+/-- This checks the optimized blocks from the first CPI through the second:
+their ordinary memory writes are confined to stack offsets -168 through -8.
+The helper calls and native CPI have separate frame theorems above. -/
+def upperStoreOnly : Stmt → Bool
+  | .storeStack sz off _ =>
+      decide (8 ≤ -off.toInt ∧ -off.toInt ≤ 168 ∧ memSizeNat sz ≤ 8)
+  | .storeStackImm sz off _ =>
+      decide (8 ≤ -off.toInt ∧ -off.toInt ≤ 168 ∧ memSizeNat sz ≤ 8)
+  | .store .. | .storeImm .. => false
+  | _ => true
+
+theorem checked_cpi_blocks :
+    (program.entry.blocks.toList.filter
+      (fun b => ([304, 305, 306, 307, 308, 309, 310, 311] : List BlockId).contains b.id)).all
+      (fun b => b.stmts.toList.all upperStoreOnly) = true := by
+  decide +kernel
+
 /-- The actual reached account-info helper return preserves every descriptor
 byte, regardless of the account's contents or aliasing. -/
 theorem reached_write_info {x : LowerObservation.Input} {f fc saved ir env dst args rest}

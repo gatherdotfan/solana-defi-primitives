@@ -146,6 +146,7 @@ import VaultV1.Proofs.MachineCpiSignerGroupCount
 import VaultV1.Proofs.MachineCpiSignerGroupPointer
 import VaultV1.Proofs.MachineCpiDescriptorHelperFrame
 import VaultV1.Proofs.MachineCpiDescriptorNative
+import VaultV1.Proofs.MachineCpiRouteCertificate
 import VaultV1.Proofs.MachineCpiGroupsReach
 import VaultV1.Proofs.MachineCursorChain
 import VaultV1.Proofs.MachineHelperBounds

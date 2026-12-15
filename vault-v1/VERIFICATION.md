@@ -388,6 +388,8 @@ source/destination aliasing. `MachineCpiDescriptorHelperFrame.upper_store`
 proves the later upper-workspace writes are disjoint from all descriptor bytes.
 Its two `reached_upper_store` lemmas lift that byte frame to the actual
 optimized IR store and immediate-store semantics.
+`MachineCpiRouteCertificate` kernel-checks the incoming edges to creation
+blocks 304, 305, 306 and 311, and inventories both native CPI call sites.
 `MachineCpiDescriptorNative.allocation_inputs` establishes a second native
 input geometry for the actual source-built Allocate image, with the descriptor
 table protected; `allocation_call_preserves` proves the runtime syscall leaves
