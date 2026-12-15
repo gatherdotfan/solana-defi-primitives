@@ -290,6 +290,7 @@ import VaultV1.Proofs.MachineLowerRoot
 import VaultV1.Proofs.MachineLowerLinks
 import VaultV1.Proofs.MachineLowerStatic
 import VaultV1.Proofs.MachineLowerStructure
+import VaultV1.Proofs.MachineLowerEntryShape
 import VaultV1.Proofs.MachineZeroWordsShape
 import VaultV1.Proofs.MachineZeroWordsConstants
 import VaultV1.Proofs.MachineZeroWordsLoopBound
