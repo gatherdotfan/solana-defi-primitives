@@ -281,6 +281,7 @@ import VaultV1.Proofs.MachineHelperParameters
 import VaultV1.Proofs.MachineHelperPrologues
 import VaultV1.Proofs.MachineHelperBodies
 import VaultV1.Proofs.MachineHelperPlacement
+import VaultV1.Proofs.MachineHelperComposition
 import VaultV1.Proofs.MachineHelperRefinement
 import VaultV1.Proofs.MachineHelperIdentity
 import VaultV1.Proofs.MachineEntryIdentity
