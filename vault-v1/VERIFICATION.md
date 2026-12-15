@@ -7,11 +7,11 @@ This work is not complete and must not be deployed as fully verified.
 The latest complete `scripts/verify.sh source` gate passed: the pinned SDK
 compiler/regressions, every shipped Lean module (1,151 build jobs), Rust formatting,
 and Rust test compilation all passed with warnings treated as errors. The
-integrated namespace audit checked 5,723 theorem declarations, including
+integrated namespace audit checked 5,725 theorem declarations, including
 private/generated helpers, with zero disallowed axioms or unconstrained
 existentials. This is not a count of independent security guarantees.
 The complete source/Rust gate log is
-`/tmp/vault-source-gate-20261215-linked-pda-host.log`.
+`/tmp/vault-source-gate-20261215-cpi-outer.log`.
 
 This gate checks source/proof consistency and test compilation. It does not
 close the remaining whole-program machine and runtime composition obligations,
@@ -342,9 +342,13 @@ external correspondence boundary stated. `CompilerCpiRuntime` and
 native syscall rejection branches and protected memory behavior under their
 stated runtime input relations; `CompilerCpiSpillFrame` further derives the
 private-memory contract from those relations. Their reached-site composition
-remains open. `MachineCpiReach` now instantiates the exact reached CPI tuple,
-source-site footprint and authentic native host frame conditional on reached
-IR/source memory and metadata equality; that state correspondence remains open.
+remains open. `MachineCpiReach.reached_outer` proves the outer instruction and
+singleton AccountInfo read spans at both reached native CPI calls directly
+from their live argument registers and workspace geometry. Its live-frame
+theorem reduces the remaining host proof to the nested privilege and write
+windows, native input relation, and live host provenance. The source-site
+frame theorem is still conditional on reached IR/source memory and metadata
+equality; that state correspondence remains open.
 `MachineCpiVisibility` proves the relevant word, byte, key,
 instruction and account-info buffers are visible outside the actual spill
 interval when they meet its explicit workspace/account bounds.
