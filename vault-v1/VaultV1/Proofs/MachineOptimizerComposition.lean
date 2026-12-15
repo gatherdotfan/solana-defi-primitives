@@ -1,3 +1,4 @@
+import VaultV1.Proofs.MachineOptimizerEntryComposition
 import VaultV1.Proofs.MachineOptimizerHelperTraces
 import VaultV1.Proofs.MachineOptimizerShape
 import VaultV1.Proofs.MachineOptimizerPruning
@@ -17,4 +18,11 @@ theorem checked (entry : validateFuncOptTrace target.entry program.entry certifi
     by simpa using MachineOptimizerPruning.entry_blocks,
     MachineOptimizerPruning.helper_count, MachineOptimizerPruning.helper_rows,
     MachineOptimizerShape.rodata, MachineOptimizerShape.entry_stack⟩
+
+theorem checked_from_forward0
+    (step0 : validateOptStepWithCert certificate.entryTrace[0]!.1
+      certificate.entryTrace[0]!.2 = true) :
+    validateOptProgram target program certificate = true :=
+  checked (MachineOptimizerEntryComposition.checked step0)
+
 end VaultV1.Proofs.MachineOptimizerComposition
