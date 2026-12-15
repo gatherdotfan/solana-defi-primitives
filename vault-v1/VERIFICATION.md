@@ -398,8 +398,11 @@ earlier host call.
 `MachineScalarCertificate`, `MachineScalarSites` and
 `MachinePdaPointerRegisters` now also carry the custody multisig-key pointer
 relation across the parser helper: register 520 equals the authenticated
-multisig-data pointer plus eight bytes at the second PDA call. The descriptor
-word written from that register still needs its live memory proof.
+multisig-data pointer plus eight bytes at the second PDA call.
+`MachinePdaCustodyKeyWord` follows the actual second PDA block and proves the
+descriptor word written from that register has the same value in live IR
+memory at the syscall. The first descriptor carried from the first Squads PDA
+and source/IR memory correspondence remain open.
 `MachineVaultPdaSeedSource` proves the source Vault-PDA descriptors reference
 only the namespace workspace and authenticated recipient key. It transfers
 that result into the reached host frame under an explicit source/IR memory
