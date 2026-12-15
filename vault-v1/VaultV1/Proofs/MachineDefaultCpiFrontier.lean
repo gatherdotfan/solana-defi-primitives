@@ -1,4 +1,5 @@
 import VaultV1.Proofs.MachineNativeMeta
+import VaultV1.Proofs.MachineSignerSeedsReach
 import VaultV1.Proofs.MachineAssignInputsReach
 import VaultV1.Proofs.MachineCpiNativeInputsReach
 import VaultV1.Proofs.MachineCpiReadFootprintReach
@@ -228,5 +229,40 @@ theorem of_seeds (c : Chain) (metas : List TxAccMeta)
     rfl
   rw [← address] at inputs
   exact inputs
+
+
+/-- Complete runtime admissibility for bounded authentic default-host inputs.
+Every reached memory access and syscall footprint follows from the actual
+optimized program. There is no pending CPI visibility or input-relation premise. -/
+theorem authentic (c : Chain) (metas : List TxAccMeta)
+    (signers : List Pubkey) (ix : ByteArray) (programId : Pubkey)
+    (bounds : AgaveTxBounds c metas signers ix) (bounded : ChainDataBounded c) :
+    RuntimeAdmissibility program entryCert helperCerts
+      (SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []) := by
+  apply of_seeds c metas signers ix programId bounds bounded
+  intro f fc d saved dst args ss ir md reach
+  let x := SourceLinkedCpiInput.observed c metas signers ix programId defaultCpiHandler []
+  have original := serializeTxWithLinkedCpi_valid_input_of_bounds c metas signers
+    ix programId defaultCpiHandler [] bounds
+  have adjusted := Create.serialized_stack_update
+    (sp := LeanSVM.Compiler.LowerStackAlloc.framePointer) original
+  have layout : ValidSerializedInput ({mem := x.initMem} : SvmState) x.ptr
+      (txAccSpecs c metas signers) (UInt64.ofNat ix.size) :=
+    validSerializedInput_of_mem_eq
+      (s0 := SourceLinkedCpiInput.adjusted c metas signers ix programId defaultCpiHandler [])
+      (s1 := ({mem := x.initMem} : SvmState)) (by rfl) adjusted
+  have count : metas.length ≤ MAX_TX_ACCOUNTS := by
+    simpa only [show MAX_TX_ACCOUNTS = 255 by rfl] using bounds.1
+  have headroom := MachineWideHeadroom.authentic c metas signers bounded count
+  have room : 568 ≤ x.initStackSp.toNat := by
+    change 568 ≤ LeanSVM.Compiler.LowerStackAlloc.framePointer.toNat
+    have g := MachineRuntimeFrame.authentic_stack_geometry
+    omega
+  have below : x.initStackSp.toNat ≤ ACC_MEM_LO.toNat :=
+    MachineRuntimeFrame.authentic_stack_geometry.2.2.2.2.1
+  have hosts : MachineAssignLengthReach.NativeCalls x := by
+    intro f fc d saved ir env args rest reached
+    exact MachineNativeMeta.default_reached c metas signers ix programId reached
+  exact MachineSignerSeedsReach.at_call layout headroom room below hosts reach
 
 end VaultV1.Proofs.MachineDefaultCpiFrontier
