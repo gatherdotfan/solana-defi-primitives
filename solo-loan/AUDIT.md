@@ -2,7 +2,7 @@
 
 ## Scope and method
 
-Reviewed the source, specification and compiled local candidate on branch `codex/solo-loan` after the design commit `48bc769`. The first full run at `d740cafd` passed, then review of serialized account invariants found two invalid account states. I reproduced both with defensive LiteSVM byte injection, added state checks and regression tests, then rebuilt and reran the full gate. The latest full gate passed for ELF SHA-256 `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9`. The final revision and hash are recorded below after the final check. No external auditor has reviewed this work.
+Reviewed the source, specification and compiled local candidate on branch `codex/solo-loan` after the design commit `48bc769`. The first full run covered an earlier candidate. Review of serialized account invariants then found two invalid account states. I reproduced both with defensive LiteSVM byte injection, added state checks and regression tests in `d740cafd`, then rebuilt and reran the full gate. The latest full gate passed for ELF SHA-256 `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9`. The exact reviewed source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit does not change compiled source. No external auditor has reviewed this work.
 
 ## Confirmed finding and fix
 

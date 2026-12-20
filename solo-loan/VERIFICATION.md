@@ -4,7 +4,7 @@ Run `LAKE=/absolute/path/to/lean-4.36.0/bin/lake scripts/verify.sh` from this di
 
 The script writes candidate hashes at the start and verified hashes only after every required gate passes. It clears an earlier verified marker before starting. Check the final `PASS local verification` line and `artifacts/verified.sha256`. The Rust `cdylib` and `rlib` dual crate type causes a Solana build warning that LTO is disabled for this candidate. This is disclosed in the audit and must be considered when freezing a production artifact.
 
-The checked candidate source is the current branch after the internal audit fix. The current verification evidence is captured in `artifacts/verified.sha256` with program ELF `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9` and CPI fixture ELF `17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad`. Record the final commit hash after the last reproducible check. Earlier test output from prior candidate binaries is historical and cannot certify this hash.
+The checked candidate source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit changes no compiled source. The current verification evidence is captured in `artifacts/verified.sha256` with program ELF `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9` and CPI fixture ELF `17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad`. The verification script reran after the documentation commit and matched both ELF hashes. Earlier test output from prior candidate binaries is historical and cannot certify this hash.
 
 ## Layers
 
