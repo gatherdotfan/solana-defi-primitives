@@ -1,0 +1,22 @@
+[package]
+name = "solo-spl-vault-cpi-caller"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pinocchio = { version = "=0.12.0", default-features = false, features = ["cpi"] }
+
+[profile.release]
+overflow-checks = true
+lto = true
+codegen-units = 1
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[dev-dependencies]
+solana-address = { version = "=2.8.0", features = ["curve25519", "sha2"] }

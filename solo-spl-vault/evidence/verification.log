@@ -1,0 +1,83 @@
+[2026-12-20T17:19:01.202136000Z WARN  cargo_build_sbf] Package 'solo-spl-vault' has two crate types defined: cdylib and rlib. This setting precludes link-time optimizations (LTO). Use cdylib for programs to be deployed and rlib for packages to be imported by other programs as libraries.
+    Finished `release` profile [optimized] target(s) in 0.06s
+    Finished `release` profile [optimized] target(s) in 0.06s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+    Checking solo-spl-vault-tests v0.1.0 (/Users/haythem/Documents/projects/defi_primitives/solo-spl-vault/tests)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.25s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+   Compiling solo-spl-vault-tests v0.1.0 (/Users/haythem/Documents/projects/defi_primitives/solo-spl-vault/tests)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.51s
+     Running unittests src/lib.rs (tests/target/debug/build/solo-spl-vault-tests/4265c38828a67b04/out/solo_spl_vault_tests-4265c38828a67b04)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/nested_cpi.rs (tests/target/debug/build/solo-spl-vault-tests/9ac9942172bdae16/out/nested_cpi-9ac9942172bdae16)
+
+running 6 tests
+test other_programs_signed_pda_is_not_an_authority ... ok
+test pda_primary_creates_and_withdraws_via_nested_cpi ... ok
+test runtime_rejects_signer_and_writable_privilege_escalation ... ok
+test pda_backup_creates_with_primary_signature_and_withdraws_independently ... ok
+test two_pda_authorities_require_both_at_creation_either_at_withdrawal ... ok
+test unsigned_cpi_cannot_create_or_withdraw_with_pda_authority ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/runtime.rs (tests/target/debug/build/solo-spl-vault-tests/eb48c08e7765be85/out/runtime-eb48c08e7765be85)
+
+running 8 tests
+test multiple_ids_same_recipient_and_mint ... ok
+test real_token_initialization_and_atomic_rollback ... ok
+test freeze_rollback_thaw ... ok
+test negative_withdrawals_and_rollback ... ok
+test lifecycle_single_and_dual ... ok
+test custody_rechecks_all_three_backdoors ... ok
+test creation_constraints_and_token2022 ... ok
+test exact_counts_privileges_program_and_native_mint ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/sequences.rs (tests/target/debug/build/solo-spl-vault-tests/bfd0fbd7f5e85f00/out/sequences-bfd0fbd7f5e85f00)
+
+running 2 tests
+test deterministic_campaign ... ok
+test seeded_sequences ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+
+     Running tests/unit.rs (tests/target/debug/build/solo-spl-vault-tests/3866e5b2c852e9e2/out/unit-3866e5b2c852e9e2)
+
+running 2 tests
+test layout_and_rejections ... ok
+test wire_arithmetic_and_seeds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests solo_spl_vault_tests
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ℹ [2/4] Replayed SoloSplVault
+info: SoloSplVault.lean:130:0: 'SoloSplVault.immutable' depends on axioms: [propext]
+info: SoloSplVault.lean:131:0: 'SoloSplVault.no_reinitialization' depends on axioms: [propext]
+info: SoloSplVault.lean:132:0: 'SoloSplVault.authorization' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: SoloSplVault.lean:133:0: 'SoloSplVault.conservation' depends on axioms: [propext, Quot.sound]
+info: SoloSplVault.lean:134:0: 'SoloSplVault.destination_confinement' depends on axioms: [propext, Quot.sound]
+info: SoloSplVault.lean:135:0: 'SoloSplVault.positive_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: SoloSplVault.lean:136:0: 'SoloSplVault.mint_confinement' does not depend on any axioms
+info: SoloSplVault.lean:137:0: 'SoloSplVault.trace_immutable' depends on axioms: [propext]
+Build completed successfully (4 jobs).
+'SoloSplVault.immutable' depends on axioms: [propext]
+'SoloSplVault.no_reinitialization' depends on axioms: [propext]
+'SoloSplVault.authorization' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SoloSplVault.conservation' depends on axioms: [propext, Quot.sound]
+'SoloSplVault.destination_confinement' depends on axioms: [propext, Quot.sound]
+'SoloSplVault.positive_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SoloSplVault.mint_confinement' does not depend on any axioms
+'SoloSplVault.trace_immutable' depends on axioms: [propext]
+28561bb483f2dbb539efca3e9f7939cc14642f93afc369efbaf4d7dd17c309c2  /Users/haythem/Documents/projects/defi_primitives/solo-spl-vault/program/target/deploy/solo_spl_vault.so
+41c11c31b820720d430ec84f338795eb9e5c283e97310704be60a58ed53f8af1  /Users/haythem/Documents/projects/defi_primitives/solo-spl-vault/tests/cpi-caller/target/deploy/solo_spl_vault_cpi_caller.so
