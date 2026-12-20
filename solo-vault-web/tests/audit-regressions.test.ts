@@ -1,0 +1,416 @@
+/** Regression tests for the three findings from audit round 1.
+ * No network calls, real wallet extensions, or transactions are sent.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+import {
+  address,
+  blockhash,
+  compileTransaction,
+  createTransactionMessage,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  appendTransactionMessageInstructions,
+  generateKeyPairSigner,
+  signTransaction,
+  getSignatureFromTransaction,
+} from "@solana/kit";
+import * as vaultIdModule from "../src/vault-id";
+import * as vault from "../src/vault";
+import * as rpcModule from "../src/rpc";
+import * as walletModule from "../src/wallet";
+import * as pendingModule from "../src/pending";
+import * as coordinationModule from "../src/coordination";
+
+// A minimal DOM model executes the actual main.ts handlers. This does not claim
+// full browser rendering, extension behavior, or live RPC coverage.
+class Element {
+  value = "";
+  textContent = "";
+  hidden = false;
+  checked = false;
+  disabled = false;
+  children: Element[] = [];
+  onclick?: () => unknown;
+  oninput?: () => unknown;
+  onchange?: () => unknown;
+  constructor(public tag = "") {}
+  get selectedOptions() {
+    return this.children.filter((c) => c.value === this.value);
+  }
+  replaceChildren(...children: Element[]) {
+    this.children = children;
+    if (this.tag === "select") this.value = children[0]?.value ?? "";
+  }
+  append(...children: Element[]) {
+    this.children.push(...children);
+  }
+  add(child: Element) {
+    this.children.push(child);
+    if (this.children.length === 1) this.value = child.value;
+  }
+  setAttribute() {}
+}
+function ui(
+  mockRpc: Partial<rpcModule.DevnetRpc> = {},
+  saved = new Map<string, string>(),
+) {
+  const elements = new Map<string, Element>();
+  const get = (id: string) => {
+    if (!elements.has(id))
+      elements.set(
+        id,
+        new Element(
+          ["wallet", "account", "backup"].includes(id) ? "select" : "div",
+        ),
+      );
+    return elements.get(id)!;
+  };
+  const moduleExports = {};
+  const context = vm.createContext({
+    exports: moduleExports,
+    console,
+    window: { addEventListener() {} },
+    navigator: {
+      locks: {
+        request: async (
+          _name: string,
+          _options: unknown,
+          callback: (lock: unknown) => unknown,
+        ) => callback({}),
+      },
+    },
+    ...pendingModule,
+    localStorage: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    },
+    document: {
+      getElementById: get,
+      querySelector: () => get("app"),
+      querySelectorAll: () => [],
+      createElement: (tag: string) => new Element(tag),
+    },
+    Option: class extends Element {
+      constructor(label: string, value: string) {
+        super("option");
+        this.textContent = label;
+        this.value = value;
+      }
+    },
+    require: (name: string) => {
+      if (name === "./coordination") return coordinationModule;
+      if (name === "./pending") return pendingModule;
+      if (name === "./vault-id") return vaultIdModule;
+      if (name === "./vault") return vault;
+      if (name === "./rpc")
+        return {
+          ...rpcModule,
+          DevnetRpc: class {
+            constructor() {
+              return mockRpc;
+            }
+          },
+        };
+      if (name === "./wallet")
+        return {
+          ...walletModule,
+          availableWallets: () => [],
+          registry: { on() {} },
+        };
+      if (name.endsWith(".css") || name.startsWith("@fontsource-variable/"))
+        return {};
+      throw new Error(`Unexpected import ${name}`);
+    },
+  });
+  const source = readFileSync(
+    new URL("../src/main.ts", import.meta.url),
+    "utf8",
+  ).replace("import.meta.env.DEV", "true");
+  vm.runInContext(
+    ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText,
+    context,
+  );
+  return {
+    get,
+    saved,
+    context,
+    run: (source: string) => vm.runInContext(source, context),
+  };
+}
+
+test("SVW-01: an accepted send followed by an RPC polling error preserves the signature", async () => {
+  const payer = await generateKeyPairSigner();
+  const tx = await signTransaction(
+    [payer.keyPair],
+    compileTransaction(
+      appendTransactionMessageInstructions(
+        [vault.transferInstruction(payer.address, vault.PROGRAM, 1n)],
+        setTransactionMessageLifetimeUsingBlockhash(
+          { blockhash: blockhash(vault.SYSTEM), lastValidBlockHeight: 100n },
+          setTransactionMessageFeePayer(
+            payer.address,
+            createTransactionMessage({ version: 0 }),
+          ),
+        ),
+      ),
+    ),
+  );
+  const signature = getSignatureFromTransaction(tx);
+  const rpc = new rpcModule.DevnetRpc();
+  let submitted = false;
+  let persisted = false;
+  rpc.simulate = async () => ({ err: null, logs: [] });
+  rpc.call = async <T>(method: string): Promise<T> => {
+    if (method === "sendTransaction") {
+      assert(persisted, "Pending signature must be saved before submission");
+      submitted = true;
+      return signature as T;
+    }
+    if (method === "getSignatureStatuses")
+      throw new Error("Devnet RPC returned HTTP 503. Try again later.");
+    throw new Error(`Unexpected method ${method}`);
+  };
+  await assert.rejects(
+    () =>
+      rpc.send(tx, 100, () => {
+        persisted = true;
+      }),
+    (error: Error) => {
+      assert(submitted);
+      assert(error.message.includes(signature));
+      assert(
+        error.message.includes(
+          "Check its status before creating another transaction",
+        ),
+      );
+      return true;
+    },
+  );
+  submitted = false;
+  await assert.rejects(
+    () =>
+      rpc.send(tx, 100, () => {
+        throw new Error("Storage unavailable");
+      }),
+    /Storage unavailable/,
+  );
+  assert.equal(submitted, false);
+});
+
+test("SVW-02: changing the address while load is pending discards the stale result", async () => {
+  const a = address("9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c");
+  const b = address("TNsrASQzSg5fCPeheYDPfce2fbXT5jjTuAZFqHepQMZ");
+  let complete!: (value: unknown) => void;
+  const app = ui({
+    vault: (() =>
+      new Promise<unknown>((resolve) => {
+        complete = resolve;
+      })) as rpcModule.DevnetRpc["vault"],
+    reserve: async () => 10n,
+  });
+  app.get("vault-address").value = a;
+  const loading = app.run("loadVault()");
+  app.get("vault-address").value = b;
+  app.get("vault-address").oninput!();
+  assert.equal(app.run("loaded"), undefined);
+  complete({
+    address: a,
+    recipient: vault.PROGRAM,
+    primary: vault.SYSTEM,
+    id: 1n,
+    bump: 255,
+    balance: 100n,
+  });
+  await loading;
+  assert.equal(app.get("vault-address").value, b);
+  assert.equal(app.run("loaded"), undefined);
+  assert.equal(app.get("vault-info").hidden, true);
+});
+
+test("SVW-03: disconnected backup stays selected and blocks creation until explicit removal", () => {
+  const app = ui();
+  app.run(
+    `connections = [{address:'primary', wallet:{name:'Phantom'}}, {address:'backup', wallet:{name:'Backpack'}}]; renderAccounts();`,
+  );
+  app.get("backup").value = "backup";
+  app.get("backup").onchange!();
+  app.run(
+    `connections = connections.filter(c => c.address !== 'backup'); renderAccounts();`,
+  );
+  assert.equal(app.get("backup").value, "backup");
+  assert.match(
+    app.get("backup").selectedOptions[0].textContent,
+    /Disconnected/,
+  );
+  assert.throws(
+    () => app.run("selectedBackup()"),
+    /Reconnect the selected backup/,
+  );
+  app.get("backup").value = "";
+  app.get("backup").onchange!();
+  assert.equal(app.run("selectedBackup()"), undefined);
+});
+
+test("Boundary: a registered provider can self-identify as Phantom; metadata is not authentication", async () => {
+  const fake = {
+    name: "Phantom",
+    version: "1.0.0",
+    icon: "data:image/svg+xml;base64,PHN2Zy8+",
+    accounts: [],
+    chains: ["solana:devnet"],
+    features: {
+      "standard:connect": { connect: async () => ({ accounts: [] }) },
+      "solana:signTransaction": {},
+    },
+  } as unknown as Parameters<typeof walletModule.registry.register>[0];
+  const unregister = walletModule.registry.register(fake);
+  try {
+    assert.equal(
+      walletModule
+        .availableWallets()
+        .find((w) => w.name.toLowerCase() === "phantom"),
+      fake,
+    );
+  } finally {
+    unregister();
+  }
+});
+
+test("SVW-01: pending record survives reload, blocks new sends, and clears only its own signature", async () => {
+  const app = ui();
+  const record = {
+    signature: "1".repeat(64),
+    lastValidBlockHeight: 100,
+    summary: "DEPOSIT 0.001 SOL",
+  };
+  app.context.record = record;
+  app.run("savePending(localStorage, record); showPending();");
+  const reloaded = ui({}, app.saved);
+  assert.equal(reloaded.get("check-pending").hidden, false);
+  await assert.rejects(
+    () => reloaded.run('transact([], [], "new operation")'),
+    /previous transaction is unresolved/,
+  );
+  assert.equal(app.get("check-pending").hidden, false);
+  assert.equal(app.get("transaction").hidden, false);
+  assert.equal(
+    app.run("readPending(localStorage).signature"),
+    record.signature,
+  );
+  await assert.rejects(
+    () => app.run('transact([], [], "new operation")'),
+    /previous transaction is unresolved/,
+  );
+  app.run('clearPending(localStorage, "different");');
+  assert.equal(
+    app.run("readPending(localStorage).signature"),
+    record.signature,
+  );
+  app.run("clearPending(localStorage, record.signature); showPending();");
+  assert.equal(app.run("readPending(localStorage)"), undefined);
+  assert.equal(app.get("check-pending").hidden, true);
+});
+
+test("SVW-01: confirmation, failure and expiry are distinguished, including a history recheck", async () => {
+  const rpc = new rpcModule.DevnetRpc();
+  let statuses: unknown[] = [];
+  let heightCalls = 0;
+  rpc.call = async <T>(method: string, params: unknown[] = []): Promise<T> => {
+    if (method === "getSignatureStatuses")
+      return { value: [statuses.shift()] } as T;
+    if (method === "getBlockHeight") {
+      assert.deepEqual(params, [{ commitment: "finalized" }]);
+      heightCalls++;
+      return 101 as T;
+    }
+    throw new Error(method);
+  };
+  statuses = [{ confirmationStatus: "confirmed", err: null }];
+  assert.equal(await rpc.transactionStatus("signature", 100), "confirmed");
+  statuses = [
+    {
+      confirmationStatus: "finalized",
+      err: { InstructionError: [0, "error"] },
+    },
+  ];
+  assert.equal(await rpc.transactionStatus("signature", 100), "failed");
+  statuses = [{ confirmationStatus: "processed", err: null }];
+  assert.equal(await rpc.transactionStatus("signature", 100), "pending");
+  assert.equal(heightCalls, 0);
+  statuses = [null, { confirmationStatus: "confirmed", err: null }];
+  assert.equal(await rpc.transactionStatus("signature", 100), "confirmed");
+  statuses = [null, null];
+  assert.equal(await rpc.transactionStatus("signature", 100), "expired");
+  assert.equal(heightCalls, 2);
+});
+
+test("SVW-02: newer load wins even when the older request completes last", async () => {
+  const a = address("9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c");
+  const b = address("TNsrASQzSg5fCPeheYDPfce2fbXT5jjTuAZFqHepQMZ");
+  const resolvers = new Map<string, (value: unknown) => void>();
+  const app = ui({
+    vault: ((key: string) =>
+      new Promise<unknown>((resolve) =>
+        resolvers.set(key, resolve),
+      )) as rpcModule.DevnetRpc["vault"],
+    reserve: async () => 10n,
+  });
+  const state = (key: string) => ({
+    address: key,
+    recipient: vault.PROGRAM,
+    primary: vault.SYSTEM,
+    id: 1n,
+    bump: 255,
+    balance: 100n,
+  });
+  app.get("vault-address").value = a;
+  const old = app.run("loadVault()");
+  app.get("vault-address").value = b;
+  app.get("vault-address").oninput!();
+  const current = app.run("loadVault()");
+  resolvers.get(b)!(state(b));
+  await current;
+  resolvers.get(a)!(state(a));
+  await old;
+  assert.equal(app.run("loaded.address"), b);
+  assert.equal(app.get("vault-info").hidden, false);
+});
+
+test("SVW-03: reconnecting the chosen backup restores it without changing the choice", () => {
+  const app = ui();
+  app.run(
+    `connections = [{address:'primary', wallet:{name:'Phantom'}}, {address:'backup', wallet:{name:'Backpack'}}]; renderAccounts();`,
+  );
+  app.get("backup").value = "backup";
+  app.get("backup").onchange!();
+  app.run(`connections = connections.slice(0,1); renderAccounts();`);
+  assert.throws(() => app.run("selectedBackup()"), /Reconnect/);
+  app.run(
+    `connections.push({address:'backup',wallet:{name:'Backpack'}}); renderAccounts();`,
+  );
+  assert.equal(app.run("selectedBackup().address"), "backup");
+  assert.equal(app.get("backup").value, "backup");
+});
+
+test("SVW-01: balance refresh failure preserves the confirmed outcome", async () => {
+  const app = ui({
+    vault: async () => {
+      throw new Error("HTTP 503");
+    },
+  });
+  app.get("vault-address").value =
+    "9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c";
+  assert.equal(await app.run("refreshAfterTransaction()"), false);
+  assert.match(app.get("status").textContent, /Transaction confirmed/);
+  assert.match(app.get("status").textContent, /Do not repeat/);
+});

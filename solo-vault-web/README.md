@@ -1,0 +1,134 @@
+# DeFi Primitives web app
+
+A standalone, wallet-connected interface for DeFi tools on Solana. Vault is the
+only currently visible product; the platform branding accommodates additional
+programs without advertising unavailable features. The directory retains its
+original `solo-vault-web` name.
+
+The current devnet product uses the native-SOL Solo Vault primitive.
+It creates vaults, deposits SOL, and withdraws exact amounts to the stored
+recipient. Optional backup authorities are supported: connect both wallets
+before creation, select the backup account, and approve both signatures.
+Either authority can withdraw later. The recipient does not sign creation.
+
+**Devnet only. Upgrade authority remains enabled.** This is a developer test
+deployment, not an immutable production release. The app never reads the
+repository's wallet key files and never asks for a seed phrase or private key.
+
+## Run
+
+Use Node.js 22.12 or newer and npm:
+
+```sh
+cd solo-vault-web
+npm ci
+npm run dev
+```
+
+Open the localhost URL printed by Vite in your regular browser with Phantom,
+Solflare or Backpack installed. Enable Solana devnet in the wallet and fund it
+with devnet SOL. Use the provider’s branded connection card, approve connection,
+then enter the recipient and choose **Review & create vault**. The ChatGPT in-app
+browser does not share extensions from Chrome/Brave/Firefox; use the browser
+where your wallet is installed. Undetected wallets show official download links.
+The dev server binds to loopback. Both the development and production app use
+same-origin `/rpc`; the production server keeps upstream configuration and any
+future credentials server-side. The current upstream is public Solana devnet.
+No API key or environment file is required. Public RPC rate limits may require
+retrying later. This app has not been publicly hosted.
+
+```sh
+npm test
+npm run build
+```
+
+The deployed program is
+[`GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw`](https://explorer.solana.com/address/GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw?cluster=devnet).
+See [deployment evidence](../solo-vault/deployments/2026-12-20-devnet.md).
+
+## Test flow
+
+1. Connect the operational authority wallet. Optionally connect a second wallet
+   and select its distinct account as backup. The wallets must expose the
+   selected accounts concurrently for the two creation signatures.
+2. Enter the permanent recipient and a new vault ID. Confirm the full recipient
+   address on a trusted device. Creation atomically prefunds and initializes the
+   PDA; the live rent reserve is added to the initial spendable amount.
+3. Review the addresses, amounts, fee payer and network after simulation, then
+   sign in the wallet(s). Wallets that all advertise v1 use v1 with measured
+   resource limits; otherwise the app requires v0 support.
+4. Withdraw a small test amount. A fresh recipient's first credit must meet its
+   live rent minimum. Verify receipt and the ability to spend from the recipient
+   using its own wallet before depositing significant funds.
+5. To deposit into an existing vault, load its address and check the stored
+   recipient and authorities. Anyone can occupy an unused recipient/ID first;
+   knowing the PDA alone does not prove that you control its authority.
+
+Withdrawals never change the destination. The app checks canonical PDA/state,
+available balance, authority and current rent before simulating. All sends are
+simulated again with signatures verified. Returned wallet messages must match
+the reviewed message, and each signature is merged without losing the other
+authority's signature. Fees are paid separately; the vault reserve cannot be
+withdrawn or closed. A confirmation timeout includes the transaction signature:
+check it before retrying to avoid duplicate operations.
+
+Browser smoke testing covered rendering and loading a real devnet vault.
+Automated client tests cover ABI, amounts, state decoding, signature merging,
+the devnet genesis guard, and Wallet Standard test doubles for Phantom, Solflare
+and Backpack (single-wallet creation, mixed-wallet backup creation, and disconnect
+handling). These test doubles are not tests of the actual vendor extensions. Real extension/hardware-wallet signing still needs
+manual acceptance testing with the intended wallets; the live lifecycle script
+uses local test signers rather than browser extensions.
+
+## Explicit live lifecycle test
+
+`scripts/devnet-lifecycle.ts` is a Node-only operator tool. It reads the reusable
+ignored `../wallets/devnet-deployer.json` and the four test key files under
+`../wallets/solo-vault/` (`devnet-primary.json`, `devnet-backup.json`,
+`devnet-donor.json`, `devnet-recipient.json`). It does not generate keys, request
+airdrops, deploy or revoke authority. Do not copy key files into this app.
+
+```sh
+SOLO_VAULT_RUN_DEVNET=1 npm run test:devnet
+```
+
+This **spends devnet transaction fees and permanently locks the rent reserve of
+two new vaults** on each run. Expected failures are simulated first, then sent
+and checked as confirmed failed transactions. Successful withdrawals assert
+exact balance changes, conservation, reserve preservation and unchanged state;
+rejections assert unchanged vault/recipient snapshots. At completion spendable
+test funds are swept back to the payer. If interrupted, keys and the incremental
+`artifacts/devnet-lifecycle.json` report remain available for recovery; do not
+delete funded keys. Artifacts, dependencies, builds and `.env` files are ignored.
+
+The app and this script are independent of `vault-v1/` and `solo-spl-vault/`.
+
+## Pending transaction recovery
+
+Before broadcasting, the app saves the signature and expiry height in localStorage
+and displays its Explorer link. A polling failure does not erase this record.
+After a reload, use **Check pending transaction** to resolve it before creating
+another transaction. Confirmation or failure clears the pending record. Expiry is
+accepted only after finalized block height passes the validity height and a
+second history query still finds no transaction. This depends on the configured
+RPC's correctness. Do not clear browser storage to bypass an unresolved outcome.
+If storage is unavailable, submission stops before broadcasting.
+
+A disconnected backup remains selected and blocks creation until reconnected or
+explicitly removed. Stale vault loads are discarded; fields are locked while an
+operation is in progress. See [audit remediation](audit/REMEDIATION-1.md) and the
+[production readiness plan](PRODUCTION-READINESS.md).
+
+## Release checks and production server
+
+Run `npm run check` for formatting, client regressions, HTTP server tests and the
+build. `npm start` serves the production build at `http://127.0.0.1:4175/` with
+security headers and a bounded devnet RPC proxy. See [DEPLOYMENT.md](DEPLOYMENT.md)
+for exact origin, HTTPS, rate-limit and monitoring requirements. Fonts are local.
+The dev server and Vite preview are not public production hosting.
+
+Transaction review/signing/recovery uses a Web Lock across tabs on the same origin.
+A second tab fails closed while another tab owns the lock. Browsers without Web
+Locks cannot submit. Duplicate provider names are rejected, but wallet branding
+still does not authenticate an extension. Never treat a mock-wallet test as proof
+of compatibility with a specific installed wallet version.

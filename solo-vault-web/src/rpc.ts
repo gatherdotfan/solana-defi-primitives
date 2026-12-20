@@ -1,0 +1,274 @@
+import {
+  address,
+  appendTransactionMessageInstructions,
+  assertIsFullySignedTransaction,
+  blockhash,
+  compileTransaction,
+  createTransactionMessage,
+  getBase64EncodedWireTransaction,
+  getSignatureFromTransaction,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  setTransactionMessageConfig,
+  type Address,
+  type Instruction,
+  type Transaction,
+} from "@solana/kit";
+import {
+  GENESIS,
+  PROGRAM,
+  STATE_SIZE,
+  decodeState,
+  deriveVault,
+} from "./vault";
+
+export type Account = {
+  owner: string;
+  executable: boolean;
+  lamports: number;
+  data: [string, string];
+};
+export class DevnetRpc {
+  constructor(readonly url = "https://api.devnet.solana.com") {}
+  async call<T>(method: string, params: unknown[] = []): Promise<T> {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const response = await fetch(this.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (response.status === 429 && attempt < 3) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, 2000 * (attempt + 1)),
+        );
+        continue;
+      }
+      if (!response.ok)
+        throw new Error(
+          `Devnet RPC returned HTTP ${response.status}. Try again later.`,
+        );
+      const body = await response.json();
+      if (body.error) throw new Error(`${method}: ${body.error.message}`);
+      return body.result as T;
+    }
+    throw new Error("Devnet RPC rate limit. Try again later.");
+  }
+  async assertDevnet() {
+    if ((await this.call<string>("getGenesisHash")) !== GENESIS)
+      throw new Error("Refusing to transact: RPC is not Solana devnet.");
+    const program = await this.account(PROGRAM);
+    if (!program?.executable)
+      throw new Error(
+        "Solo Vault is not deployed at the configured devnet address.",
+      );
+  }
+  async account(key: Address) {
+    return (
+      await this.call<{ value: Account | null }>("getAccountInfo", [
+        key,
+        { commitment: "confirmed", encoding: "base64" },
+      ])
+    ).value;
+  }
+  async accounts(keys: Address[]) {
+    return (
+      await this.call<{ value: (Account | null)[] }>("getMultipleAccounts", [
+        keys,
+        { commitment: "confirmed", encoding: "base64" },
+      ])
+    ).value;
+  }
+  async reserve(size = STATE_SIZE) {
+    return safeLamports(
+      await this.call<number>("getMinimumBalanceForRentExemption", [size]),
+    );
+  }
+  async vault(key: Address) {
+    const account = await this.account(key);
+    if (!account || account.owner !== PROGRAM || account.executable)
+      throw new Error("No valid Solo Vault at this address.");
+    const bytes = base64Bytes(account.data[0]);
+    const state = decodeState(bytes);
+    const [canonical, bump] = await deriveVault(state.recipient, state.id);
+    if (canonical !== key || state.bump !== bump)
+      throw new Error("Vault PDA or bump does not match its stored state.");
+    return {
+      ...state,
+      address: key,
+      balance: safeLamports(account.lamports),
+      bytes,
+    };
+  }
+  async prepare(
+    payer: Address,
+    instructions: Instruction[],
+    version: 0 | 1 = 0,
+  ) {
+    await this.assertDevnet();
+    const { value } = await this.call<{
+      value: { blockhash: string; lastValidBlockHeight: number };
+    }>("getLatestBlockhash", [{ commitment: "confirmed" }]);
+    const message = appendTransactionMessageInstructions(
+      instructions,
+      setTransactionMessageLifetimeUsingBlockhash(
+        {
+          blockhash: blockhash(value.blockhash),
+          lastValidBlockHeight: BigInt(value.lastValidBlockHeight),
+        },
+        setTransactionMessageFeePayer(
+          payer,
+          createTransactionMessage({ version }),
+        ),
+      ),
+    );
+    // v1 limits are measured, then buffered for state changes between simulation and execution.
+    let transaction: Transaction;
+    if (message.version === 1) {
+      const v1 = { ...message, version: 1 as const };
+      const provisional = compileTransaction(
+        setTransactionMessageConfig(
+          {
+            computeUnitLimit: 1_400_000,
+            loadedAccountsDataSizeLimit: 67_108_864,
+            priorityFeeLamports: 1000n,
+          },
+          v1,
+        ),
+      );
+      const estimate = await this.simulate(provisional, false);
+      if (estimate.err)
+        throw new Error(
+          `Simulation failed: ${JSON.stringify(estimate.err)}\n${estimate.logs?.join("\n") ?? ""}`,
+        );
+      if (!estimate.unitsConsumed || !estimate.loadedAccountsDataSize)
+        throw new Error("RPC did not return resource estimates.");
+      transaction = compileTransaction(
+        setTransactionMessageConfig(
+          {
+            computeUnitLimit: Math.min(
+              1_400_000,
+              Math.ceil(estimate.unitsConsumed * 1.2) + 1000,
+            ),
+            loadedAccountsDataSizeLimit: Math.min(
+              67_108_864,
+              estimate.loadedAccountsDataSize + 4096,
+            ),
+            priorityFeeLamports: 1000n,
+          },
+          v1,
+        ),
+      );
+    } else transaction = compileTransaction(message);
+    return { transaction, lastValidBlockHeight: value.lastValidBlockHeight };
+  }
+  async simulate(transaction: Transaction, sigVerify = true) {
+    return (
+      await this.call<{ value: Simulation }>("simulateTransaction", [
+        getBase64EncodedWireTransaction(transaction),
+        { encoding: "base64", commitment: "confirmed", sigVerify },
+      ])
+    ).value;
+  }
+  async transactionStatus(
+    signature: string,
+    lastValidBlockHeight: number,
+  ): Promise<"confirmed" | "failed" | "pending" | "expired"> {
+    const lookup = async () =>
+      (
+        await this.call<{
+          value: ({ err: unknown; confirmationStatus: string } | null)[];
+        }>("getSignatureStatuses", [
+          [signature],
+          { searchTransactionHistory: true },
+        ])
+      ).value[0];
+    const classify = (status: Awaited<ReturnType<typeof lookup>>) => {
+      if (
+        status?.confirmationStatus === "confirmed" ||
+        status?.confirmationStatus === "finalized"
+      )
+        return status.err ? ("failed" as const) : ("confirmed" as const);
+      return "pending" as const;
+    };
+    const first = await lookup();
+    if (classify(first) !== "pending") return classify(first);
+    // Never call a merely processed transaction expired. Recheck history after
+    // finalized height passes expiry before declaring an absent transaction expired.
+    if (
+      !first &&
+      (await this.call<number>("getBlockHeight", [
+        { commitment: "finalized" },
+      ])) > lastValidBlockHeight
+    ) {
+      const final = await lookup();
+      return final ? classify(final) : "expired";
+    }
+    return "pending";
+  }
+  async send(
+    transaction: Transaction,
+    lastValidBlockHeight: number,
+    beforeBroadcast?: (signature: string) => void,
+  ) {
+    assertIsFullySignedTransaction(transaction);
+    const signature = getSignatureFromTransaction(transaction);
+    const sim = await this.simulate(transaction);
+    if (sim.err)
+      throw new Error(
+        `Simulation rejected: ${JSON.stringify(sim.err)}\n${sim.logs?.join("\n") ?? ""}`,
+      );
+    beforeBroadcast?.(signature);
+    try {
+      const returned = await this.call<string>("sendTransaction", [
+        getBase64EncodedWireTransaction(transaction),
+        {
+          encoding: "base64",
+          skipPreflight: false,
+          preflightCommitment: "confirmed",
+          maxRetries: 3,
+        },
+      ]);
+      if (returned !== signature)
+        throw new Error("RPC returned an unexpected signature.");
+    } catch (error) {
+      throw new Error(
+        `Submission could not be confirmed. Check transaction ${signature} before retrying. ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      for (let n = 0; n < 60; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const outcome = await this.transactionStatus(
+          signature,
+          lastValidBlockHeight,
+        );
+        if (outcome === "confirmed") return signature;
+        if (outcome === "failed")
+          throw new Error("Confirmed transaction failure.");
+        if (outcome === "expired")
+          throw new Error("Transaction expired without confirmation.");
+      }
+      throw new Error("Confirmation timed out.");
+    } catch (error) {
+      throw new Error(
+        `Transaction ${signature}: ${error instanceof Error ? error.message : String(error)} Check its status before creating another transaction.`,
+      );
+    }
+  }
+}
+export type Simulation = {
+  err: unknown;
+  logs: string[] | null;
+  unitsConsumed?: number;
+  loadedAccountsDataSize?: number;
+};
+export function safeLamports(value: number): bigint {
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw new Error("RPC lamport value exceeds safe JSON precision.");
+  return BigInt(value);
+}
+export function base64Bytes(value: string) {
+  return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+}
+export const publicAddress = (value: string) => address(value.trim());

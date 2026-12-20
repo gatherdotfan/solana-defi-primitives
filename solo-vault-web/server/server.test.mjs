@@ -1,0 +1,204 @@
+import { request as httpRequest } from "node:http";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAppServer, createRateLimiter } from "./index.mjs";
+const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+async function fixture(t, options = {}) {
+  const dist = await mkdtemp(join(tmpdir(), "solo-vault-server-"));
+  await mkdir(join(dist, "assets"));
+  await writeFile(
+    join(dist, "index.html"),
+    "<!doctype html><title>Test</title>",
+  );
+  await writeFile(join(dist, "assets", "app.js"), "export const ok=true;");
+  const logs = [];
+  const requests = [];
+  const server = createAppServer({
+    dist,
+    appOrigin: "http://localhost",
+    log: (x) => logs.push(x),
+    fetchImpl: async (url, request) => {
+      const body = JSON.parse(request.body);
+      requests.push(body.method);
+      return Response.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: body.method === "getGenesisHash" ? genesis : 123,
+      });
+    },
+    ...options,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dist, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = (path, init = {}) =>
+    new Promise((resolve, reject) => {
+      const request = httpRequest(
+        base + path,
+        {
+          method: init.method ?? "GET",
+          headers: { Host: "localhost", ...init.headers },
+        },
+        (response) => {
+          const chunks = [];
+          response.on("data", (chunk) => chunks.push(chunk));
+          response.on("end", () =>
+            resolve(
+              new Response(Buffer.concat(chunks), {
+                status: response.statusCode,
+                headers: response.headers,
+              }),
+            ),
+          );
+        },
+      );
+      request.on("error", reject);
+      request.end(init.body);
+    });
+  const rpc = (method = "getBlockHeight", headers = {}) =>
+    request("/rpc", {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }),
+    });
+  return { request, rpc, logs, requests };
+}
+test("production headers, static allowlist, caching and no source/key exposure", async (t) => {
+  const { request } = await fixture(t);
+  const html = await request("/");
+  assert.equal(html.status, 200);
+  assert.match(
+    html.headers.get("content-security-policy"),
+    /frame-ancestors 'none'/,
+  );
+  assert.match(
+    html.headers.get("content-security-policy"),
+    /connect-src 'self'/,
+  );
+  assert.equal(html.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(html.headers.get("cache-control"), "no-store");
+  assert.equal(
+    (await request("/assets/app.js")).headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
+  for (const path of [
+    "/src/main.ts",
+    "/wallets/devnet-deployer.json",
+    "/.env",
+    "/server/index.mjs",
+    "/assets/%2e%2e/%2e%2e/wallets/devnet-deployer.json",
+  ])
+    assert.equal((await request(path)).status, 404, path);
+  assert.equal(
+    (await request("/", { headers: { Host: "attacker.invalid" } })).status,
+    403,
+  );
+});
+test("RPC proxy rejects foreign origins, unsupported methods and batches", async (t) => {
+  const { request, rpc, requests } = await fixture(t);
+  assert.equal(
+    (await rpc("getBlockHeight", { Origin: "https://attacker.invalid" }))
+      .status,
+    403,
+  );
+  assert.equal((await rpc("requestAirdrop")).status, 400);
+  assert.equal(
+    (
+      await request("/rpc", {
+        method: "POST",
+        headers: {
+          Origin: "http://localhost",
+          "Content-Type": "application/json",
+        },
+        body: "[]",
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await request("/rpc", { method: "GET" })).status, 405);
+  assert.equal(
+    (
+      await request("/rpc", {
+        method: "POST",
+        headers: {
+          Origin: "http://localhost",
+          "Content-Type": "application/json",
+        },
+        body: "x".repeat(65_537),
+      })
+    ).status,
+    413,
+  );
+  assert.equal(requests.length, 0);
+});
+test("devnet readiness guard, bounded rate limit and redacted access logs", async (t) => {
+  const { rpc, requests, logs } = await fixture(t, { rateLimit: 2 });
+  assert.equal((await rpc()).status, 200);
+  assert.equal((await rpc()).status, 200);
+  assert.equal((await rpc()).status, 429);
+  assert.equal(requests.filter((x) => x === "getGenesisHash").length, 1);
+  assert(
+    logs.every(
+      (x) =>
+        !x.includes("getBlockHeight") &&
+        !x.includes("params") &&
+        !x.includes("localhost"),
+    ),
+  );
+});
+test("wrong genesis fails closed before forwarding the requested RPC", async (t) => {
+  let count = 0;
+  const { rpc } = await fixture(t, {
+    fetchImpl: async () => {
+      count++;
+      return Response.json({ result: "wrong-network" });
+    },
+  });
+  assert.equal((await rpc()).status, 503);
+  assert.equal(count, 1);
+});
+test("upstream errors and credentials are not forwarded or logged", async (t) => {
+  const { rpc, logs } = await fixture(t, {
+    rpcUrl: "https://rpc.example.invalid/?api-key=TEST_SECRET",
+    fetchImpl: async (_url, req) => {
+      if (JSON.parse(req.body).method === "getGenesisHash")
+        return Response.json({ result: genesis });
+      return Response.json({
+        error: { code: -32000, message: "TEST_SECRET upstream URL" },
+      });
+    },
+  });
+  const response = await rpc();
+  assert.equal(response.status, 200);
+  assert(!(await response.text()).includes("TEST_SECRET"));
+  assert(!logs.join("").includes("TEST_SECRET"));
+});
+test("readiness and proxy responses have size limits", async (t) => {
+  const { rpc } = await fixture(t, {
+    fetchImpl: async () => Response.json({ result: "x".repeat(20_000) }),
+  });
+  assert.equal((await rpc()).status, 503);
+});
+test("rate limiter recovers after a full bucket map expires", () => {
+  let time = 0;
+  const limit = createRateLimiter({ capacity: 3, limit: 2, now: () => time });
+  assert(limit("a"));
+  assert(limit("b"));
+  assert(limit("c"));
+  assert.equal(limit("d"), false);
+  time = 60_001;
+  assert.equal(limit("d"), true);
+  assert(limit("d"));
+  assert.equal(limit("d"), false);
+});
