@@ -5,7 +5,7 @@
 The Lean specification proves properties of an explicit transition relation.
 It is not a proof of Rust, LLVM, the sBPF binary, the Solana runtime, PDA
 cryptography, or deployed behavior. Compiled-binary tests provide empirical
-coverage, not exhaustive input coverage. No live deployment was performed.
+coverage, not exhaustive input coverage. No public-network deployment was performed.
 
 ## Reproduction
 
@@ -30,14 +30,14 @@ If Homebrew Cargo shadows rustup's proxy (as on the development machine), use:
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 ```
 
-`LAKE` may select an absolute Lake executable. For this worktree the isolated
-Lean distribution is available under ignored build artifacts:
+`LAKE` may select an absolute Lake executable from your Lean 4.36.0 installation.
+Temporary toolchain downloads and build caches are not retained in the repository:
 
 ```sh
-LAKE="$PWD/artifacts/toolchain/lean-4.36.0-darwin_aarch64/bin/lake" scripts/verify.sh
+LAKE="/path/to/lean-4.36.0/bin/lake" scripts/verify.sh
 ```
 
-On other machines install the version in `spec-lean/lean-toolchain`. No shared
+Install the version specified in `spec-lean/lean-toolchain`. No shared
 Vault V1 toolchain is changed. The script builds both the production and test-caller ELFs, runs all host/runtime
 and fuzz tests, builds Lean, prints theorem axioms, and hashes the ELF. Tests
 fail if the binary is absent; they never silently replace it with a native
@@ -222,3 +222,75 @@ specifically between Allocate and Assign) remains a documented runtime-atomicity
 boundary; nested happy-path execution does not constitute that injection test.
 SV-E03 remains the documented Lean model abstraction, with no refinement claim.
 See [external audit follow-up](audit/EXTERNAL-FOLLOWUP-1.md).
+
+## Real-validator lifecycle
+
+Run from `solo-vault/`:
+
+```sh
+scripts/local-validator.sh
+```
+
+Additional prerequisites: `solana-test-validator`, `solana-keygen`, `curl` and
+Python 3 on PATH. The recorded run used Agave test validator **4.1.2** with
+feature set **3345198602**, and the existing sBPF build toolchain. This is a
+separate opt-in test; the ordinary verification script does not start a server.
+
+The runner builds the production ELF and `tests/examples/local_validator.rs`,
+creates a fresh genesis ledger, and starts a validator bound to `127.0.0.1`.
+It checks that its ports are available instead of terminating existing services.
+The default RPC port is 18899; `SOLO_VALIDATOR_PORT` selects another numeric base
+port. Associated ports are base+1, +2, +3, and +10 through +50. A private CLI
+configuration prevents use of the developer's default cluster or wallet.
+
+The ELF is supplied as a non-upgradeable **loader-v2 genesis account**. Before
+sending transactions, the harness reads the executable account through RPC,
+checks its loader, and compares every ELF byte with the supplied local artifact.
+This deliberately tests execution, not loader-v3 deployment or upgrade-authority
+revocation. The validator's genesis `--upgradeable-program ... none` convention
+was not treated as proof of loader authority `None`.
+
+Disposable transaction-signing keys stay in memory; validator/mint keys and all
+run output stay under ignored `artifacts/local-validator.XXXXXX/`. The Rust
+example accepts only a numeric loopback port, never a remote URL. The runner
+stops only its own validator process on completion or failure. No devnet,
+testnet or mainnet transaction is submitted.
+
+Every lifecycle transaction is simulated with signature verification, submitted
+to the validator (including expected failures), confirmed, and fetched with its
+transaction metadata. Assertions check the exact custom error in simulation and
+committed execution. A separate payer's balance change must equal the recorded
+fee. Rejected transactions must leave all watched vault/recipient/authority/
+depositor accounts unchanged. Unique low compute-unit prices prevent duplicate
+transaction signatures from obscuring repeated cases.
+
+**Recorded result: 30/30 cases passed** — 11 successful transactions and 19
+expected rejected transactions, at slots 8–37 in the disposable run. Coverage:
+
+- Primary-only atomic prefunding/creation; disabled backup rejection.
+- Third-party deposits before and after creation; exact partial/full withdrawals.
+- Optional-backup creation requiring both signatures; independent primary and
+  backup partial/full withdrawals; multiple vault IDs for one recipient.
+- Wrong/missing authorities, wrong recipient, duplicate/self-transfer, missing
+  writable privileges, zero amount, reserve violation, subtraction underflow,
+  short/trailing/bad-opcode payloads, and reinitialization.
+- Failed prefunding/creation and wrong-PDA atomic rollback; rollback of successful
+  Allocate/Assign/initialization when a later instruction fails; subsequent
+  successful exact-reserve creation at the same PDA.
+
+The live 115-byte reserve was **1,691,280 lamports**; this differs from the
+LiteSVM profile and is queried at runtime, never hardcoded in the harness.
+Successful withdrawals assert exact source/destination deltas and unchanged
+serialized state. Production ELF SHA-256 remained
+`b886c7194c18356a5c44306acb768251c96686edcd60d288d5089edb3cb5a0e1`.
+The existing 33-test host/LiteSVM suite and Clippy also passed after adding the
+harness. Production program source, Lean proofs and Vault V1 were unchanged.
+
+Each run produces `results.json` (completion flag, transaction signatures, slots,
+expected errors and execution metadata), `lifecycle.log`, `versions.txt`,
+`program.sha256`, and build/validator logs under its ignored artifact directory.
+Raw machine logs and ledgers are not added to source control. The local run is
+additional runtime evidence, not proof of equivalence to every network feature
+set. Nested PDA-authority coverage remains the separate compiled LiteSVM suite;
+this local run does not inject a failure between Allocate and Assign or verify
+a public-network deployment.
