@@ -176,14 +176,14 @@ fn main() {
             .unwrap()
             .as_secs() as i64
     };
-    for (id, end) in [4, 1, 5, 2].into_iter().enumerate() {
+    for (id, end) in [4, 1, 5, 2, 4].into_iter().enumerate() {
         let d = Deal {
             b,
             n,
             f,
             id: id as u64,
             pt: id & 1 == 0,
-            ct: id < 2,
+            ct: id < 2 || id == 4,
             deadline: now() + if end == 2 { 5 } else { 600 },
             duration: if end == 5 { 2 } else { 600 },
             allowed: n,
@@ -237,7 +237,28 @@ fn main() {
                 run(4, true)
             }
         }
-        run(end, false);
+        if id == 4 {
+            send(
+                &rpc,
+                &payer,
+                vec![prepare(f, d.h()), change(n, n, f)],
+                &[&lender],
+                false,
+            );
+            run(4, true);
+            let before = amount(&rpc, at(n));
+            send(&rpc, &payer, vec![d.call(4, 1, b)], &[&borrower], false);
+            assert_eq!(amount(&rpc, at(d.h())), R);
+            run(9, true);
+            send(&rpc, &payer, vec![change(n, f, n)], &[], false);
+            run(9, false);
+            assert_eq!(amount(&rpc, at(n)), before + R);
+            send(&rpc, &payer, vec![d.call(8, 2, b)], &[], false);
+            assert!(rpc.account(at(d.h())).is_null())
+        } else {
+            run(end, false);
+        }
+
         let receipt = bytes(&rpc, d.l());
         assert_eq!(receipt.len(), END);
         assert_eq!(receipt[9], if end <= 2 { end + 1 } else { end });

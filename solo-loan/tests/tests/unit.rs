@@ -33,3 +33,30 @@ fn rounding() {
     assert!(maturity(i64::MAX, 1).is_err() && maturity(0, 0).is_err());
     assert_eq!(maturity(i64::MAX - 1, 1).unwrap(), i64::MAX)
 }
+#[test]
+fn wire_offsets() {
+    use solana_address::Address;
+    use solo_loan_tests::*;
+    let k = Address::new_from_array([44; 32]);
+    let d = Deal {
+        b: k,
+        n: k,
+        f: k,
+        id: 0x0102,
+        pt: true,
+        ct: false,
+        deadline: -8,
+        duration: 1,
+        allowed: k,
+    };
+    for op in [0, 3] {
+        let bytes = d.call(op, 0, k).data;
+        assert_eq!(decode(&bytes).unwrap(), op);
+        assert_eq!(&bytes[1..11], &[2, 1, 0, 0, 0, 0, 0, 0, 1, 0]);
+        for (j, v) in [P, C, R, (-8i64) as u64, 1].into_iter().enumerate() {
+            assert_eq!(&bytes[11 + j * 8..19 + j * 8], &v.to_le_bytes())
+        }
+        assert_eq!(&bytes[51..83], k.as_ref());
+        assert_eq!(bytes[83..], [0, 0])
+    }
+}

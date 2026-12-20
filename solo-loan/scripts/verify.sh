@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export CARGO_TERM_COLOR=never
 export LAKE="${LAKE:-lake}" NO_DNA=1
 unset CARGO_TARGET_DIR
 mkdir -p artifacts
@@ -38,7 +39,11 @@ for src in pathlib.Path('tests/tests').glob('*.rs'):
     names=re.findall(r'#\[test\]\s*fn (\w+)',src.read_text())
     if not names or any('test '+n+' ... ok' not in out for n in names):
         raise SystemExit('test omitted in '+str(src))
-if 'test sequence_oracle ... ok' not in out or 'test matrix ... ok' not in out:
+required={'decoding','rounding','wire_offsets','matrix','sequence_oracle','malformed_state',
+          'fallback_and_freeze','mock_squads','nested','adverse','limits_and_prefunding',
+          'serialization_and_aliases','live_destination_changes_and_retries',
+          'one_second_and_replacement','separate_refund_and_sweep','malformed_wire_runtime'}
+if any('test '+n+' ... ok' not in out for n in required):
     raise SystemExit('runtime gates missing')
 PY
 done

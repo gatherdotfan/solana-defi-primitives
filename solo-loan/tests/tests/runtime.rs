@@ -366,35 +366,40 @@ fn limits_and_prefunding() {
 }
 #[test]
 fn nested() {
-    let mut e = Env::new(false, false);
-    let caller = K::new_from_array([88; 32]);
-    e.vm.add_program(
-        caller,
-        &read("cpi-caller/target/deploy/solo_loan_cpi_caller.so").unwrap(),
-    )
-    .unwrap();
-    let pda = K::find_program_address(&[b"authority", &[0]], &caller).0;
-    e.vm.airdrop(&pda, 1_000_000_000).unwrap();
-    e.run(0, 0, true);
-    e.run(3, 0, true);
-    let d = e.d;
-    let forward = |mode| {
-        let mut x = d.call(4, 0, pda);
-        x.program_id = caller;
-        x.accounts.push(ro(PROGRAM));
-        x.accounts[1].is_signer = false;
-        if mode == 9 {
-            x.accounts[0].is_writable = false
+    for spl in [false, true] {
+        let mut e = Env::new(spl, spl);
+        let caller = K::new_from_array([88; 32]);
+        e.vm.add_program(
+            caller,
+            &read("cpi-caller/target/deploy/solo_loan_cpi_caller.so").unwrap(),
+        )
+        .unwrap();
+        let pda = K::find_program_address(&[b"authority", &[0]], &caller).0;
+        e.vm.airdrop(&pda, 1_000_000_000).unwrap();
+        if spl {
+            e.send(vec![prepare(e.d.f, pda), mint_to(e.d.f, pda, R)], true)
         }
-        x.data.insert(0, mode);
-        x
-    };
-    for mode in [0, 4, 9] {
-        e.send(vec![forward(mode)], false)
+        e.run(0, 0, true);
+        e.run(3, 0, true);
+        let d = e.d;
+        let forward = |mode| {
+            let mut x = d.call(4, 0, pda);
+            x.program_id = caller;
+            x.accounts.push(ro(PROGRAM));
+            x.accounts[1].is_signer = false;
+            if mode == 9 {
+                x.accounts[0].is_writable = false
+            }
+            x.data.insert(0, mode);
+            x
+        };
+        for mode in [0, 4, 9] {
+            e.send(vec![forward(mode)], false)
+        }
+        let n = e.bal(d.n, spl);
+        e.send(vec![forward(1)], true);
+        assert_eq!(e.bal(d.n, spl), n + R)
     }
-    let n = e.bal(d.n, false);
-    e.send(vec![forward(1)], true);
-    assert_eq!(e.bal(d.n, false), n + R)
 }
 #[test]
 fn mock_squads() {
@@ -550,4 +555,166 @@ fn sequence_oracle() {
         }
     }
     assert!(covered[1..].iter().all(|n| *n > 0), "{covered:?}")
+}
+
+// Defensive injections only. No ordinary transaction can write these bytes.
+#[test]
+fn malformed_state() {
+    let mut e = Env::new(false, false);
+    let l = e.d.l();
+    e.run(0, 0, true);
+    let good = e.vm.get_account(&l).unwrap();
+    for i in [0, 8, 9, 10, 11, 12, 16, 48, 80, 128, 136, 152] {
+        let mut bad = good.clone();
+        bad.data[i] ^= 255;
+        e.vm.set_account(l, bad).unwrap();
+        e.run(3, 0, false)
+    }
+    let mut bad = good.clone();
+    bad.data[192..224].fill(0);
+    e.vm.set_account(l, bad).unwrap();
+    e.run(3, 0, false);
+    e.vm.set_account(l, good).unwrap();
+    e.run(1, 0, true);
+    let mut bad = e.vm.get_account(&l).unwrap();
+    bad.data[96..128].copy_from_slice(l.as_ref());
+    e.vm.set_account(l, bad).unwrap();
+    e.send(
+        vec![solana_system_interface::instruction::transfer(
+            &e.d.b, &l, 1_000_000,
+        )],
+        true,
+    );
+    e.run(6, 0, false)
+}
+#[test]
+fn live_destination_changes_and_retries() {
+    let mut e = Env::new(true, true);
+    let d = e.d;
+    let other = e.keys[4].pubkey();
+    e.run(0, 0, true);
+    e.send(vec![change(d.b, d.b, other)], true);
+    e.run(3, 0, false);
+    e.run(1, 0, false);
+    e.send(vec![change(d.b, other, d.b)], true);
+    e.run(3, 0, true);
+    e.send(vec![change(d.b, d.b, other)], true);
+    e.send(vec![d.call(4, 0, other)], false);
+    e.send(vec![change(d.b, other, d.b)], true);
+    let mut bad = d.call(4, 0, other);
+    bad.accounts[7].is_writable = false;
+    e.send(vec![bad], false);
+    e.send(vec![d.call(4, 0, other)], true);
+}
+#[test]
+fn serialization_and_aliases() {
+    let mut e = Env::new(false, false);
+    let d = e.d;
+    let mut denied = d;
+    denied.allowed = d.b;
+    e.send(vec![denied.call(0, 0, d.b)], false);
+    e.run(0, 0, true);
+    let mut v = vec![0; LEN];
+    v[..8].copy_from_slice(b"SOLOLOAN");
+    v[8] = loan(&PROGRAM, &d.b, d.id).unwrap().1;
+    v[16..48].copy_from_slice(d.b.as_ref());
+    v[192..].copy_from_slice(d.f.as_ref());
+    for (i, x) in [
+        (80, d.id),
+        (88, P),
+        (96, C),
+        (104, R),
+        (112, 200),
+        (120, 20),
+        (144, e.vm.minimum_balance_for_rent_exemption(LEN)),
+    ] {
+        v[i..i + 8].copy_from_slice(&x.to_le_bytes())
+    }
+    assert_eq!(e.state(), v);
+    denied = d;
+    denied.n = d.b;
+    e.send(vec![denied.call(3, 0, d.b)], false);
+    let mut x = d.call(3, 0, d.b);
+    x.accounts[3] = w(REC);
+    e.send(vec![x], false);
+    e.run(3, 0, true);
+    e.run(4, 0, true);
+    let mut t = vec![0; END];
+    t[..8].copy_from_slice(b"SOLOEND1");
+    t[8..88].copy_from_slice(&v[8..88]);
+    t[9] = 4;
+    t[48..80].copy_from_slice(d.n.as_ref());
+    t[88] = 100;
+    t[96..128].copy_from_slice(d.f.as_ref());
+    t[128..136].copy_from_slice(
+        &(e.vm.minimum_balance_for_rent_exemption(LEN)
+            - e.vm.minimum_balance_for_rent_exemption(END))
+        .to_le_bytes(),
+    );
+    assert_eq!(e.state(), t)
+}
+
+#[test]
+fn separate_refund_and_sweep() {
+    let mut e = Env::new(false, false);
+    let d = e.d;
+    e.run(0, 0, true);
+    e.run(1, 0, true);
+    let saved = e.state();
+    let owed = u64::from_le_bytes(saved[128..136].try_into().unwrap());
+    assert!(owed > 0);
+    e.send(
+        vec![solana_system_interface::instruction::transfer(
+            &d.b,
+            &d.l(),
+            2_000_000,
+        )],
+        true,
+    );
+    let mut x = d.call(6, 0, d.b);
+    x.accounts[1] = w(REV);
+    e.send(vec![x], false);
+    let old = e.bal(REC, false);
+    e.run(6, 0, true);
+    assert_eq!(e.bal(REC, false), old + 2_000_000);
+    assert_eq!(e.state(), saved);
+    let old = e.bal(d.f, false);
+    e.run(7, 0, true);
+    assert_eq!(e.bal(d.f, false), old + owed);
+    e.run(7, 0, false);
+}
+
+#[test]
+fn one_second_and_replacement() {
+    let mut e = Env::new(true, false);
+    e.d.duration = 1;
+    let stale = e.d.call(3, 0, e.d.n);
+    e.run(0, 0, true);
+    e.run(1, 0, true);
+    e.d.id += 1;
+    e.run(0, 0, true);
+    e.send(vec![stale], false);
+    e.run(3, 0, true);
+    e.run(5, 0, false);
+    e.time(101);
+    e.run(4, 0, false);
+    e.run(5, 0, true);
+}
+
+#[test]
+fn malformed_wire_runtime() {
+    let mut e = Env::new(false, false);
+    for op in 0..=9 {
+        let mut x = e.d.call(op, if op == 8 { 1 } else { 0 }, e.d.b);
+        let mut short = x.clone();
+        short.data.pop();
+        e.send(vec![short], false);
+        x.data.push(1);
+        e.send(vec![x], false)
+    }
+    let mut x = e.d.call(0, 0, e.d.b);
+    x.accounts.push(ro(TOKEN));
+    e.send(vec![x.clone()], false);
+    x.accounts.truncate(3);
+    e.send(vec![x], false)
 }

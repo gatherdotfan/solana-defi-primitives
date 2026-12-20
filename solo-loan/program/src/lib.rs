@@ -339,6 +339,8 @@ impl State {
 fn reserve(n: usize) -> R<u64> {
     Rent::get()?.try_minimum_balance(n)
 }
+// Only borrower sponsorship and self-repayment may alias. Each remapped
+// token account is still independently derived from its expected owner.
 fn check_accounts(a: &[A], count: usize, op: u8, both: bool) -> ProgramResult {
     check(a.len() == count, 2)?;
     for (i, x) in a.iter().enumerate() {
@@ -376,6 +378,10 @@ pub fn process_instruction(p: &K, a: &mut [A], d: &[u8]) -> ProgramResult {
         v.len()
     };
     st.validate(len)?;
+    // Both layouts retain the signer that funded storage. Neither the System
+    // Program nor the loan PDA can have been this distinct signer.
+    let payer = key(&st.0, if len == END { 96 } else { 192 });
+    check(payer != SYSTEM && payer != *a[0].address(), 5)?;
     let b = key(&st.0, 16);
     let id = num(&st.0, 80).to_le_bytes();
     let (l, bump) = loan(p, &b, num(&st.0, 80))?;
@@ -426,6 +432,7 @@ fn enter(p: &K, a: &mut [A], d: &[u8], st: &mut State, now: i64, s: &[Signer]) -
     auth(&a[1], d, &a[a.len() - 1])?;
     target(&a[base - 1], SYSTEM)?;
     let x = num(v, if create { 96 } else { 88 });
+    // Only accumulate amounts debited from the same source and asset.
     let mut extra = 0;
     if create {
         signed(&a[2])?;
@@ -521,6 +528,7 @@ fn exit(p: &K, a: &mut [A], d: &[u8], st: &mut State, now: i64, s: &[Signer]) ->
     let ct = v[11] == 1;
     let fallback = repay && d[1] == 1;
     check(!fallback || pt, 1)?;
+    // First collateral account follows any payment and fallback legs.
     let i = if repay {
         5 + 2 * (pt as usize + fallback as usize)
     } else {
