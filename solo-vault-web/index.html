@@ -167,15 +167,17 @@
             </div>
             <div>
               <label for="recipient">Recipient address</label>
-              <textarea
+              <input
                 id="recipient"
-                rows="2"
+                type="text"
+                autocapitalize="none"
+                autocorrect="off"
                 placeholder="Enter a different Solana wallet address"
                 required
                 autocomplete="off"
                 spellcheck="false"
                 aria-describedby="recipient-help"
-              ></textarea>
+              />
               <p id="recipient-help" class="hint">
                 The recipient receives every withdrawal and doesn’t sign
                 creation. <strong>The vault can’t change this address.</strong>

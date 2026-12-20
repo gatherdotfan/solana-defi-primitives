@@ -422,7 +422,32 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await connect();
   await visible(row);
   await click("#new");
-  await p.fill("#recipient", recipient);
+  const recipientField = p.getByLabel("Recipient address", { exact: true });
+  assert(
+    await recipientField.evaluate((field) =>
+      field.matches('input[type="text"]'),
+    ),
+  );
+  await recipientField.click();
+  assert.equal(
+    await recipientField.evaluate(
+      (field) => getComputedStyle(field).outlineStyle,
+    ),
+    "solid",
+  );
+  const checkAmountFocus = async (selector) => {
+    const styles = await p.locator(selector).evaluate((field) => ({
+      focused: document.activeElement === field,
+      inner: getComputedStyle(field).outlineStyle,
+      outer: getComputedStyle(field.closest(".amount")).outlineStyle,
+    }));
+    assert.deepEqual(styles, { focused: true, inner: "none", outer: "solid" });
+  };
+  await p.keyboard.press("Tab");
+  await checkAmountFocus("#initial");
+  await recipientField.fill(recipient);
+  await click("#initial");
+  await checkAmountFocus("#initial");
   await p.fill("#initial", "0.0000000001");
   await click("#confirm-recipient");
   await click("#create");
@@ -436,6 +461,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await p.fill("#recipient", recipient);
   await shot("06-create");
   await p.setViewportSize(mobile);
+  assert.equal(await recipientField.inputValue(), recipient);
   await shot("mobile-create");
   await p.setViewportSize(dimensions);
   await click("#backup-panel summary");
@@ -478,6 +504,8 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await shot("09-created");
   await click("#open-created");
   await expectText("#metric-spendable", "0.5");
+  await click("#amount");
+  await checkAmountFocus("#amount");
   await p.fill("#amount", "0.01");
   await click("#confirm-config");
   await click("#review-action");

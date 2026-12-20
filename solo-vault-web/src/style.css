@@ -27,7 +27,6 @@ dd {
 }
 button,
 input,
-textarea,
 select {
   font: inherit;
   color: inherit;
@@ -454,7 +453,6 @@ label,
   margin-bottom: 8px;
 }
 input:not([type="checkbox"]),
-textarea,
 select,
 .amount {
   display: block;
@@ -466,12 +464,7 @@ select,
   min-height: 46px;
   font-size: 16px;
 }
-textarea {
-  resize: vertical;
-  overflow-wrap: anywhere;
-}
-input::placeholder,
-textarea::placeholder {
+input::placeholder {
   color: #65718a;
 }
 .amount {
@@ -490,12 +483,12 @@ textarea::placeholder {
   font-size: 19px;
   font-weight: 550;
 }
+/* The SOL suffix and amount input share one focus indicator. */
 .amount:focus-within,
-input:not([type="checkbox"]):focus-visible,
-textarea:focus-visible,
-select:focus-visible {
+input:not([type="checkbox"], .amount input):focus,
+select:focus {
   outline: 2px solid var(--blue);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 .check {
   display: flex;

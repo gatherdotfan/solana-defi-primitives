@@ -445,7 +445,7 @@ function setBusy(value: boolean) {
   document
     .querySelectorAll<
       HTMLButtonElement | HTMLInputElement | HTMLSelectElement
-    >("#setup input,#setup textarea,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#action-connect,#discover,#reload,#check-pending,.switch button")
+    >("#setup input,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#action-connect,#discover,#reload,#check-pending,.switch button")
     .forEach((b) => (b.disabled = value));
   walletsChanged();
 }
