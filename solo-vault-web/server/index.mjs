@@ -9,6 +9,7 @@ const METHODS = new Set([
   "getGenesisHash",
   "getAccountInfo",
   "getMultipleAccounts",
+  "getProgramAccounts",
   "getMinimumBalanceForRentExemption",
   "getLatestBlockhash",
   "getBlockHeight",
@@ -218,6 +219,26 @@ export function createAppServer({
           (!Array.isArray(body.params[0]) || body.params[0].length > 20)
         )
           return reply(400, { error: "At most 20 accounts permitted" });
+        if (body.method === "getProgramAccounts") {
+          const [program, options] = body.params;
+          const filters = options?.filters;
+          if (
+            body.params.length !== 2 ||
+            program !== "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw" ||
+            options?.encoding !== "base64" ||
+            options?.commitment !== "confirmed" ||
+            !Array.isArray(filters) ||
+            filters.length !== 2 ||
+            filters[0]?.dataSize !== 115 ||
+            ![10, 42, 74].includes(filters[1]?.memcmp?.offset) ||
+            !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(
+              filters[1]?.memcmp?.bytes ?? "",
+            )
+          )
+            return reply(400, {
+              error: "Only wallet-filtered Solo Vault discovery permitted",
+            });
+        }
         await ready();
         const response = await fetchImpl(upstream, {
           method: "POST",
@@ -251,12 +272,12 @@ export function createAppServer({
         return reply(405, { error: "Method not allowed" });
       // Serve built assets only. No SPA catch-all, source files, keys or dotfiles.
       const pathname = decodeURIComponent(url.pathname);
-      if (
-        pathname !== "/" &&
-        !/^\/(?:assets|wallets)\/[a-zA-Z0-9._/-]+$/.test(pathname)
-      )
+      const page =
+        pathname === "/" ||
+        /^\/vaults\/(?:new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(pathname);
+      if (!page && !/^\/(?:assets|wallets)\/[a-zA-Z0-9._/-]+$/.test(pathname))
         return reply(404, { error: "Not found" });
-      const relative = pathname === "/" ? "index.html" : pathname.slice(1);
+      const relative = page ? "index.html" : pathname.slice(1);
       if (relative.split("/").some((part) => part.startsWith(".")))
         return reply(404, { error: "Not found" });
       const filename = await realpath(resolve(root, relative)).catch(

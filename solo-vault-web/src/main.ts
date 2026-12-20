@@ -1,10 +1,9 @@
-import { type Instruction } from "@solana/kit";
+import { type Instruction, isAddress } from "@solana/kit";
 import {
   PROGRAM,
   SYSTEM,
   createInstruction,
   explorer,
-  formatSol,
   parseSol,
   transferInstruction,
   withdrawInstruction,
@@ -21,95 +20,224 @@ import {
   watchAccounts,
   type Connection,
 } from "./wallet";
-import { readPending, savePending, clearPending } from "./pending";
+import { PENDING_KEY, readPending, savePending, clearPending } from "./pending";
 import { unusedVaultId } from "./vault-id";
 import { withTransactionLock } from "./coordination";
+import { parseRoute, type Route } from "./routes";
+import {
+  available,
+  decimal,
+  roleOf,
+  short,
+  sol,
+  reviewCosts,
+  type Rows,
+} from "./display";
 import "@fontsource-variable/dm-sans";
-import "@fontsource-variable/manrope";
 import "./style.css";
-
-document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
-<header class="app-header">
-  <a class="brand" href="/" aria-label="DeFi Primitives home"><span class="mark">dp</span><span>DeFi<span class="brand-light"> Primitives</span></span></a>
-  <nav class="header-nav" aria-label="Main navigation"><a class="active" href="#workspace">Vault</a><a href="#how-it-works">How it works</a></nav>
-  <div class="header-actions"><span class="network"><i></i> Devnet</span><button id="wallet-open" class="primary connect-top">Connect wallet</button></div>
-</header>
-<main>
-  <section class="page-heading"><div><p class="eyebrow">SOLANA / VAULT</p><h1>Control access.<br>Keep custody.</h1><p class="lead">Use one wallet to authorize withdrawals. Keep the receiving wallet separate. Every withdrawal goes to the destination you choose at creation.</p></div><a class="faucet-link" href="https://faucet.solana.com/" target="_blank" rel="noopener noreferrer">Get devnet SOL <span>↗</span></a></section>
-  <div class="network-notice"><span class="notice-dot"></span><span><b>Devnet preview</b> · Use test SOL only. Program upgrades are enabled.</span></div>
-  <section class="custody-flow" id="custody-flow" aria-label="How custody works"><div><span>01 / AUTHORIZE</span><strong>Your withdrawal wallet</strong><p>Approves the amount. An optional backup can do the same.</p></div><div><span>02 / HOLD</span><strong>Your SOL vault</strong><p>Holds the funds with one recipient set at creation.</p></div><div><span>03 / RECEIVE</span><strong>Your recipient wallet</strong><p>Receives every withdrawal. It never needs to sign creation.</p></div></section>
-  <section class="metrics" id="vault-metrics" aria-label="Vault balances" hidden>
-    <div class="metric"><span class="metric-label">Vault balance <span class="sol-symbol">◎</span></span><strong id="metric-balance">—</strong><span>SOL in the loaded vault</span></div>
-    <div class="metric"><span class="metric-label">Available to withdraw <span class="metric-arrow">↗</span></span><strong id="metric-spendable">—</strong><span>Sent only to your recipient</span></div>
-    <div class="metric"><span class="metric-label">Rent reserve <span class="metric-arrow">◇</span></span><strong id="metric-reserve">—</strong><span>Remains in the vault</span></div>
-  </section>
-  <div class="dashboard-grid">
-    <section class="workspace" id="workspace" aria-label="Vault workspace">
-      <nav class="tabs" aria-label="Vault actions"><button id="new-tab" aria-selected="true">Create vault</button><button id="manage-tab" aria-selected="false">Manage vault</button></nav>
-      <section id="create-panel" class="panel-body">
-        <div class="section-title"><div><h2>Create a SOL vault</h2><p>Set the destination once. Keep your withdrawal keys separate.</p></div><span class="asset-badge">◎ SOL</span></div>
-        <label>Recipient address<input id="recipient" placeholder="Enter the permanent recipient address" autocomplete="off" spellcheck="false"/></label>
-        <p class="hint">Your cold wallet or other eligible recipient. It does not sign creation.</p>
-        <label>Initial deposit <span class="input-unit">SOL</span><input id="initial" value="0.001" inputmode="decimal"/></label>
-        <p class="hint">Rent reserve is added to your deposit.</p>
-        <details class="backup-panel"><summary><span>Backup authority</span><span class="optional-tag">Optional</span></summary><p class="hint">A second wallet can withdraw to the same recipient if you lose access to your primary. Both wallets approve creation.</p><button id="wallet-add" class="secondary">Connect another wallet</button><label>Backup account<select id="backup"><option value="">No backup</option></select></label></details>
-        <label class="check"><input type="checkbox" id="confirm-recipient"/><span>I checked the full recipient address on a trusted device. <b>This destination cannot be changed by the vault.</b></span></label>
-        <button id="create" class="primary action-wide">Review & create vault <span>↗</span></button>
-      </section>
-      <section id="manage-panel" class="panel-body" hidden>
-        <div class="section-title"><div><h2>Manage your vault</h2><p>Load a vault to deposit or withdraw SOL.</p></div><span class="asset-badge">◎ SOL</span></div>
-        <label>Vault address<input id="vault-address" placeholder="Enter a vault address" autocomplete="off" spellcheck="false"/></label><button id="load" class="secondary load-button">Load vault <span>↗</span></button>
-        <div id="vault-info" hidden><dl id="vault-details"></dl><details><summary>Technical details</summary><dl><dt>Vault ID</dt><dd id="stored-vault-id"></dd></dl></details>
-          <label class="check"><input id="confirm-config" type="checkbox"/><span>I verified the stored recipient and authority settings before depositing.</span></label>
-          <div class="columns"><label>Deposit amount <span class="input-unit">SOL</span><input id="deposit-amount" value="0.001" inputmode="decimal"/></label><label>Withdraw amount <span class="input-unit">SOL</span><input id="withdraw-amount" value="0.001" inputmode="decimal"/></label></div>
-          <div class="columns"><button id="deposit" class="secondary">Review deposit</button><button id="withdraw" class="primary">Review withdrawal</button></div>
-          <button id="full" class="text-button">Use maximum available balance</button>
-        </div>
-      </section>
-      <div class="transaction-status"><div id="status" role="status" aria-live="polite">Connect your wallet to get started.</div><button id="check-pending" class="secondary" hidden>Check pending transaction</button><a id="transaction" hidden target="_blank" rel="noopener noreferrer">View transaction ↗</a></div>
-    </section>
-    <aside class="sidebar">
-      <section class="info-card"><p class="eyebrow">THE VAULT RULE</p><h2>Withdrawal access.<br>Without destination control.</h2><p>Your withdrawal key can release SOL to the stored recipient. It cannot choose a different destination.</p><div class="rule"><span>Asset</span><b>Native SOL</b></div><div class="rule"><span>Recipient</span><b>Fixed at creation</b></div><div class="rule"><span>Backup wallet</span><b>Optional</b></div><div class="rule"><span>Close or rotate</span><b>Not supported</b></div></section>
-      <section class="info-card how-card" id="how-it-works"><h3>Start with a small test</h3><ol><li><span>1</span><div><b>Create & deposit</b><p>Confirm the recipient. Start with a small amount of test SOL.</p></div></li><li><span>2</span><div><b>Make a withdrawal</b><p>Check that SOL reaches the exact recipient.</p></div></li><li><span>3</span><div><b>Verify you can spend</b><p>Use the recipient’s own wallet to verify access before adding more.</p></div></li></ol><p class="hint">The recipient’s first credit may need to meet its current rent minimum. The app checks this before withdrawal.</p></section>
-    </aside>
-  </div>
-</main>
-<footer><span>DeFi Primitives <span class="footer-dot">·</span> Tools for on-chain finance</span><a id="program-link" target="_blank" rel="noopener noreferrer">View program on Explorer ↗</a></footer>
-<dialog id="wallet-dialog"><div class="modal-heading"><div><p class="eyebrow">YOUR WALLET, YOUR KEYS</p><h2>Connect a wallet</h2></div><button id="wallet-close" class="icon-button" aria-label="Close wallet selector">×</button></div><p class="hint">Choose your primary wallet. Connect another account if you want a backup.</p><div id="wallet-options" class="wallet-options" aria-label="Choose your wallet"></div><p id="wallet-help" class="hint"></p><details class="other-wallets"><summary>Other detected wallets</summary><div class="wallet-row"><select id="wallet" aria-label="Available wallet"></select><button id="connect" class="secondary">Connect</button></div></details><label>Active account · pays transaction fees<select id="account"><option value="">Connect a devnet wallet</option></select></label><p class="wallet-privacy">Your keys stay in your wallet. We never ask for your seed phrase.</p></dialog>
-<dialog id="review"><form method="dialog"><p class="eyebrow">REVIEW TRANSACTION</p><h2>Check before signing</h2><pre id="review-text"></pre><p class="hint">Simulation passed on devnet. Review the addresses and amounts, then approve in your wallet.</p><div class="columns"><button value="cancel" class="secondary">Cancel</button><button value="confirm" class="primary">Continue to wallet</button></div></form></dialog>`;
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const input = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
+const dialog = (id: string) => el<HTMLDialogElement>(id);
 const rpc = new DevnetRpc("/rpc");
+type Vault = Awaited<ReturnType<DevnetRpc["vault"]>>;
 let connections: Connection[] = [];
-let loaded: Awaited<ReturnType<DevnetRpc["vault"]>> | undefined;
-let busy = false;
-let loadVersion = 0;
 let desiredBackup = "";
-const status = (text: string) => {
-  el("status").textContent = text;
-};
-el<HTMLAnchorElement>("program-link").href = explorer(PROGRAM);
-el("wallet-open").onclick = () =>
-  el<HTMLDialogElement>("wallet-dialog").showModal();
-el("wallet-add").onclick = () =>
-  el<HTMLDialogElement>("wallet-dialog").showModal();
-el("wallet-close").onclick = () =>
-  el<HTMLDialogElement>("wallet-dialog").close();
-function walletLabel() {
-  const selected = connections.find(
-    (c) => c.address === select("account").value,
-  );
-  el("wallet-open").textContent = selected
-    ? `${selected.address.slice(0, 4)}…${selected.address.slice(-4)}`
-    : "Connect wallet";
+let loaded: Vault | undefined;
+let route: Route = { page: "list" };
+let busy = false;
+let listVersion = 0,
+  loadVersion = 0,
+  contextVersion = 0;
+let creationReserve: bigint | undefined;
+let created: { primary: string; vault: string } | undefined;
+let withdrawing = false;
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+function readError(error: unknown) {
+  const reason = message(error);
+  if (/HTTP 429|rate limit/i.test(reason))
+    return "Devnet is busy. Wait a minute and try again.";
+  if (/Failed to fetch|HTTP 5|timed out|TimeoutError/i.test(reason))
+    return "Devnet is unavailable. Check your connection and try again.";
+  return reason;
 }
-select("account").onchange = walletLabel;
+const account = () => select("account").value;
 
+function node(tag: string, text: string, className = "") {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  item.className = className;
+  return item;
+}
+function addressLine(key: string, label: string) {
+  const box = node("div", "", "address");
+  const code = node("code", key);
+  const copy = node("button", "", "icon-button") as HTMLButtonElement;
+  copy.type = "button";
+  copy.title = "Copy " + label;
+  copy.setAttribute("aria-label", copy.title);
+  copy.innerHTML =
+    '<svg class="icon" aria-hidden="true"><use href="#copy"/></svg>';
+  const feedback = node("span", "", "copy-feedback");
+  feedback.setAttribute("role", "status");
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(key);
+      feedback.textContent = "Copied";
+    } catch {
+      feedback.textContent = "Select and copy manually";
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    }
+    setTimeout(() => (feedback.textContent = ""), 2500);
+  };
+  box.append(code, copy, feedback);
+  return box;
+}
+function rows(id: string, values: Rows) {
+  el(id).replaceChildren(
+    ...values.flatMap(([label, value]) => {
+      const term = node("dt", label),
+        data = node("dd", value);
+      if (isAddress(value)) data.replaceChildren(addressLine(value, label));
+      return [term, data];
+    }),
+  );
+}
+function status(text: string, tone = "") {
+  el("notice").className = "notice " + tone;
+  el("status").textContent = text;
+  el("notice").hidden =
+    !text && el("check-pending").hidden && el("transaction").hidden;
+  if (text) el("status").focus();
+}
+function resetStatus() {
+  el("transaction").hidden = true;
+  status("");
+  showPending();
+}
+function invalidate() {
+  ++contextVersion;
+  ++listVersion;
+  ++loadVersion;
+  loaded = undefined;
+  el("vault-info").hidden = true;
+  input("confirm-recipient").checked = false;
+  input("recipient").setCustomValidity("");
+  input("confirm-config").checked = false;
+  if (dialog("review").open) dialog("review").close("cancel");
+}
+function navigate(path: string) {
+  created = undefined;
+  if (path !== location.pathname + location.search)
+    history.pushState(null, "", path);
+  renderPage();
+}
+document.addEventListener("click", (event) => {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return;
+  const link = (event.target as Element).closest<HTMLAnchorElement>(
+    "a[data-route]",
+  );
+  if (!link) return;
+  event.preventDefault();
+  navigate(link.pathname + link.search);
+});
+window.addEventListener("popstate", () => renderPage());
+function renderPage(focus = true) {
+  invalidate();
+  route = parseRoute(new URL(location.href));
+  if (dialog("wallet-dialog").open) dialog("wallet-dialog").close();
+  if (!busy) resetStatus();
+  const home = route.page === "list";
+  const title =
+    route.page === "list"
+      ? route.wallet
+        ? "Public vault lookup"
+        : "My vaults"
+      : route.page === "create"
+        ? "Create vault"
+        : route.page === "details"
+          ? "Vault details"
+          : "Page not found";
+  document.title = title + " · DeFi Primitives";
+  el("page-title").textContent = title;
+  el("back").hidden = home;
+  el("new").hidden = !home;
+  el("list-panel").hidden = !home;
+  el("manage-panel").hidden = route.page !== "details";
+  el("create-panel").hidden = route.page !== "create";
+  el("missing").hidden = route.page !== "missing";
+  el<HTMLDetailsElement>("lookup").open = false;
+  el("manage-panel")
+    .querySelectorAll("details")
+    .forEach((d) => (d.open = false));
+  input("list-address").value = "";
+  input("list-address").setCustomValidity("");
+  if (focus) {
+    el("page-title").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  if (route.page === "list") return refreshVaultList();
+  if (route.page === "create") {
+    updatePrimary();
+    void estimate();
+  }
+  if (route.page === "details") {
+    el<HTMLDetailsElement>("access").open =
+      window.matchMedia("(min-width: 761px)").matches;
+    withdrawing = false;
+    void openVault();
+  }
+}
+el<HTMLAnchorElement>("program-link").href = explorer(PROGRAM);
+
+function openWallet() {
+  el("wallet-error").textContent = "";
+  dialog("wallet-dialog").showModal();
+}
+for (const id of [
+  "wallet-open",
+  "wallet-add",
+  "discover",
+  "primary-select",
+  "action-connect",
+])
+  el(id).onclick = openWallet;
+el("wallet-close").onclick = () => dialog("wallet-dialog").close();
+el("disconnect").onclick = () => {
+  for (const stop of accountSubscriptions.values()) stop();
+  accountSubscriptions.clear();
+  connections = [];
+  renderAccounts();
+  dialog("wallet-dialog").close();
+};
+select("account").onchange = () => {
+  renderAccounts();
+  dialog("wallet-dialog").close();
+};
+const otherWallets = () =>
+  availableWallets().filter(
+    (w) =>
+      !walletChoices.some(
+        (choice) => choice.name.toLowerCase() === w.name.toLowerCase(),
+      ),
+  );
 function walletsChanged() {
   const wallets = availableWallets();
+  const others = otherWallets();
   const ambiguous = ambiguousWalletNames();
   const previous = select("wallet").selectedOptions[0]?.textContent;
   el("wallet-options").replaceChildren(
@@ -121,10 +249,6 @@ function walletsChanged() {
       const container = document.createElement("div");
       const button = document.createElement("button");
       button.className = `wallet-choice wallet-${choice.name.toLowerCase()}`;
-      button.setAttribute(
-        "aria-label",
-        `${choice.name}: ${installed ? "Connect wallet" : "Not detected"}`,
-      );
       const icon = document.createElement("img");
       icon.src = installed?.icon ?? `/wallets/${choice.name.toLowerCase()}.svg`;
       icon.alt = "";
@@ -136,7 +260,7 @@ function walletsChanged() {
       state.textContent = conflict
         ? "Conflicting providers"
         : installed
-          ? "Connect wallet ↗"
+          ? "Connect wallet"
           : "Not detected";
       button.append(icon, name, state);
       button.disabled = !installed || busy;
@@ -156,14 +280,15 @@ function walletsChanged() {
     }),
   );
   el("wallet-help").textContent = wallets.length
-    ? "Choose a wallet above, approve its connection request, then create your vault below. You can connect another wallet for backup."
-    : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet below and reload. Embedded browsers may not support wallet extensions.";
+    ? "Choose a wallet and approve the connection. You can connect another wallet for backup."
+    : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet and reload. Embedded browsers may not support wallet extensions.";
   select("wallet").replaceChildren(
-    ...wallets.map((w, index) => new Option(w.name, String(index))),
+    ...others.map((w, index) => new Option(w.name, String(index))),
   );
-  if (!wallets.length)
+  el("other").hidden = !others.length;
+  if (!others.length)
     select("wallet").add(new Option("Install a Wallet Standard wallet", ""));
-  const selected = wallets.findIndex((w) => w.name === previous);
+  const selected = others.findIndex((w) => w.name === previous);
   if (selected >= 0) select("wallet").value = String(selected);
   select("wallet").disabled = busy || !wallets.length;
   el<HTMLButtonElement>("connect").disabled = busy || !wallets.length;
@@ -171,6 +296,12 @@ function walletsChanged() {
 walletsChanged();
 registry.on("register", walletsChanged);
 registry.on("unregister", (...removed) => {
+  if (!connections.some((c) => removed.includes(c.wallet)))
+    return walletsChanged();
+  for (const wallet of removed) {
+    accountSubscriptions.get(wallet)?.();
+    accountSubscriptions.delete(wallet);
+  }
   connections = connections.filter((c) => !removed.includes(c.wallet));
   renderAccounts();
   walletsChanged();
@@ -186,25 +317,73 @@ function renderAccounts() {
   );
   if (!connections.length)
     select("account").add(new Option("Connect a devnet wallet", ""));
-  select("backup").replaceChildren(
-    new Option("No backup", ""),
-    ...connections.map(
-      (c) => new Option(`${c.wallet.name} · ${c.address}`, c.address),
-    ),
-  );
   if (connections.some((c) => c.address === active))
     select("account").value = active;
+  select("backup").replaceChildren(
+    new Option("No backup", ""),
+    ...connections
+      .filter((c) => c.address !== account() || backup === c.address)
+      .map((c) => new Option(`${c.wallet.name} · ${c.address}`, c.address)),
+  );
   if (backup && !connections.some((c) => c.address === backup)) {
     select("backup").add(new Option(`Disconnected backup · ${backup}`, backup));
   }
   select("backup").value = backup;
-  walletLabel();
+  invalidate();
+  const key = account();
+  el("wallet-open").textContent = key ? short(key) : "Connect wallet";
+  el("wallet-open").setAttribute(
+    "aria-label",
+    key ? short(key) + ". Manage connected wallet " + key : "Connect wallet",
+  );
+  el("wallet-title").textContent = key ? "Manage wallets" : "Connect wallet";
+  el("account-box").hidden = !key;
+  el("active-address").replaceChildren(
+    ...(key ? [addressLine(key, "active wallet")] : []),
+  );
+  updatePrimary();
+  updateBackup();
+  if (created && created.primary !== key) created = undefined;
+  if (route.page === "list") {
+    if (route.wallet && key) navigate("/");
+    else void refreshVaultList();
+  }
+  if (route.page === "create") void estimate();
+  if (route.page === "details") void openVault();
+}
+function updatePrimary() {
+  const key = account();
+  el("primary-select").textContent = key ? "Change" : "Connect wallet";
+  el("primary-address").replaceChildren(
+    ...(key ? [addressLine(key, "primary wallet")] : []),
+  );
+  el("create").textContent = key
+    ? "Review creation →"
+    : "Connect wallet to review";
+  input("create").type = key ? "submit" : "button";
+}
+function updateBackup() {
+  const disconnected =
+    desiredBackup && !connections.some((c) => c.address === desiredBackup);
+  el("backup-label").textContent = disconnected
+    ? "Disconnected"
+    : desiredBackup
+      ? "Selected"
+      : "Optional";
+  el("backup-address").replaceChildren(
+    ...(desiredBackup ? [addressLine(desiredBackup, "backup wallet")] : []),
+  );
+  if (desiredBackup) el<HTMLDetailsElement>("backup-panel").open = true;
 }
 select("backup").onchange = () => {
   desiredBackup = select("backup").value;
+  input("recipient").setCustomValidity("");
+  updateBackup();
 };
 function selectedBackup() {
   const backup = connections.find((c) => c.address === desiredBackup);
+  if (desiredBackup && desiredBackup === account())
+    throw new Error("Choose a backup different from your primary wallet.");
   if (desiredBackup && !backup)
     throw new Error(
       "Reconnect the selected backup, or explicitly choose No backup before creating a vault.",
@@ -219,32 +398,10 @@ function active() {
     throw new Error("Connect and choose an authority wallet first.");
   return connection;
 }
-async function action(work: () => Promise<void>) {
-  if (busy) return;
-  busy = true;
-  document
-    .querySelectorAll<
-      HTMLButtonElement | HTMLInputElement | HTMLSelectElement
-    >(".workspace button, .workspace input, .workspace select")
-    .forEach((b) => (b.disabled = true));
-
-  try {
-    await work();
-  } catch (error) {
-    status(error instanceof Error ? error.message : String(error));
-  } finally {
-    busy = false;
-    document
-      .querySelectorAll<
-        HTMLButtonElement | HTMLInputElement | HTMLSelectElement
-      >(".workspace button, .workspace input, .workspace select")
-      .forEach((b) => (b.disabled = false));
-    walletsChanged();
-    showPending();
-  }
-}
 async function connectWallet(wallet: Connection["wallet"]) {
   const added = await connect(wallet);
+  if (!availableWallets().includes(wallet))
+    throw new Error("Wallet is no longer available.");
   if (!added.length)
     throw new Error(
       "This wallet did not expose a devnet signing account. Enable devnet in the wallet.",
@@ -275,313 +432,675 @@ async function connectWallet(wallet: Connection["wallet"]) {
   );
   renderAccounts();
   el<HTMLDialogElement>("wallet-dialog").close();
-  status(
-    `${wallet.name} connected. Enter the recipient, confirm its address, then choose Review & create vault.`,
-  );
 }
 el("connect").onclick = () =>
   void action(async () => {
-    const wallet = availableWallets()[Number(select("wallet").value)];
-    if (!wallet)
-      throw new Error(
-        "Install Phantom, Solflare or Backpack in this browser and reload.",
-      );
+    const wallet = otherWallets()[Number(select("wallet").value)];
+    if (!wallet) throw new Error("Select an available wallet.");
     await connectWallet(wallet);
   });
-function tab(manage: boolean) {
-  el("custody-flow").hidden = manage;
-  el("vault-metrics").hidden = !manage;
-  el("create-panel").hidden = manage;
-  el("manage-panel").hidden = !manage;
-  el("new-tab").setAttribute("aria-selected", String(!manage));
-  el("manage-tab").setAttribute("aria-selected", String(manage));
+
+function setBusy(value: boolean) {
+  busy = value;
+  document
+    .querySelectorAll<
+      HTMLButtonElement | HTMLInputElement | HTMLSelectElement
+    >("#setup input,#setup textarea,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#action-connect,#discover,#reload,#check-pending,.switch button")
+    .forEach((b) => (b.disabled = value));
+  walletsChanged();
 }
-el("new-tab").onclick = () => tab(false);
-el("manage-tab").onclick = () => tab(true);
-async function review(summary: string) {
-  const dialog = el<HTMLDialogElement>("review");
-  el("review-text").textContent = summary;
-  dialog.returnValue = "cancel";
-  dialog.showModal();
+async function action(work: () => Promise<void>) {
+  if (busy) return;
+  setBusy(true);
+  resetStatus();
+  try {
+    await work();
+  } catch (error) {
+    if (dialog("wallet-dialog").open)
+      el("wallet-error").textContent = message(error);
+    else status(message(error), "error");
+  } finally {
+    setBusy(false);
+    showPending();
+  }
+}
+
+select("lookup-kind").onchange = () => {
+  el("find").textContent =
+    select("lookup-kind").value === "vault" ? "Open vault" : "Find vaults";
+};
+input("list-address").oninput = () =>
+  input("list-address").setCustomValidity("");
+el("search").onsubmit = (e) => {
+  e.preventDefault();
+  const field = input("list-address");
+  if (!isAddress(field.value.trim())) {
+    field.setCustomValidity("Enter a valid Solana public address.");
+    field.reportValidity();
+    return;
+  }
+  navigate(
+    select("lookup-kind").value === "vault"
+      ? "/vaults/" + field.value.trim()
+      : "/?wallet=" + field.value.trim(),
+  );
+};
+for (const id of ["list-refresh", "list-retry"])
+  el(id).onclick = () => void refreshVaultList();
+
+function vaultRow(
+  vault: Vault,
+  wallet: string,
+  reserve: bigint,
+  fresh: boolean,
+) {
+  const row = node(
+    "a",
+    "",
+    "vault-row" + (fresh ? " fresh" : ""),
+  ) as HTMLAnchorElement;
+  row.href = "/vaults/" + vault.address;
+  row.setAttribute("data-route", "");
+  const address = node("span", "", "vault-key");
+  const glyph = node("span", "", "glyph");
+  glyph.innerHTML =
+    '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="17" rx="3"/><circle cx="12" cy="11.5" r="4"/><path d="M12 6v11M6.5 11.5h11M6 20v2M18 20v2"/></svg>';
+  address.append(glyph, node("code", short(vault.address)));
+  if (fresh) address.append(node("span", "New", "badge"));
+  const recipient = node("code", short(vault.recipient), "recipient");
+  recipient.title = vault.recipient;
+  row.append(
+    address,
+    node("strong", sol(available(vault.balance, reserve)), "quantity"),
+    node("span", roleOf(vault, wallet), "role"),
+    recipient,
+    node("span", "›", "next"),
+  );
+  return row;
+}
+async function refreshVaultList() {
+  if (route.page !== "list") return;
+  const version = ++listVersion;
+  const lookup = route.wallet;
+  const requested = lookup || account() || created?.primary;
+  const fresh =
+    !lookup && created?.primary === requested ? created?.vault : undefined;
+  el("created").hidden = !created || !!lookup;
+  el("welcome").hidden = !!requested || !!fresh;
+  el("results").hidden = !requested;
+  el("view-context").hidden = !requested;
+  el("vault-list").replaceChildren();
+  if (!requested) return;
+  el("view-label").textContent =
+    lookup || !account()
+      ? "Viewing public address · read only"
+      : "Connected wallet";
+  el("view-wallet").replaceChildren(addressLine(requested, "wallet address"));
+  el("exit-view").hidden = !lookup && !!account();
+  el("list-retry").hidden = true;
+  input("list-refresh").disabled = true;
+  const state = el("list-state");
+  state.hidden = false;
+  state.className = "state loading";
+  const label = el("list-status");
+  label.textContent = "Finding vaults on devnet…";
+  try {
+    const wallet = publicAddress(requested);
+    const [vaults, reserve] = await Promise.all([
+      rpc.myVaults(wallet),
+      rpc.reserve(),
+    ]);
+    if (version !== listVersion) return;
+    state.className = "state";
+    if (!vaults.length) {
+      label.textContent = fresh
+        ? "Your new vault hasn’t appeared in the list yet. Open it above or refresh shortly."
+        : lookup
+          ? "No vaults found for this public address."
+          : "No vaults yet. Choose Create vault to set your first recipient and deposit SOL.";
+      return;
+    }
+    state.hidden = true;
+    const head = node("div", "", "vault-row column-labels");
+    for (const text of [
+      "Vault",
+      "Available",
+      lookup || !account() ? "Wallet role" : "Your role",
+      "Recipient",
+    ])
+      head.append(node("span", text));
+    if (fresh)
+      vaults.sort(
+        (a, b) => Number(b.address === fresh) - Number(a.address === fresh),
+      );
+    el("vault-list").replaceChildren(
+      head,
+      ...vaults.map((v) => vaultRow(v, wallet, reserve, v.address === fresh)),
+    );
+  } catch (error) {
+    if (version !== listVersion) return;
+    state.className = "state";
+    label.textContent =
+      (fresh
+        ? "Creation confirmed. Only the list refresh failed. "
+        : "Could not load vaults. ") + readError(error);
+    el("list-retry").hidden = false;
+  } finally {
+    if (version === listVersion) input("list-refresh").disabled = false;
+  }
+}
+
+async function estimate() {
+  const version = contextVersion;
+  creationReserve = undefined;
+  el("estimate-reserve").textContent = "Checking…";
+  showEstimate();
+  try {
+    const reserve = await rpc.reserve();
+    if (version !== contextVersion) return;
+    creationReserve = reserve;
+    el("estimate-reserve").textContent = sol(reserve);
+    showEstimate();
+  } catch {
+    if (version === contextVersion)
+      el("estimate-reserve").textContent = "At review";
+  }
+}
+function showEstimate() {
+  let amount: bigint | undefined;
+  try {
+    amount = parseSol(input("initial").value);
+  } catch {
+    /* Incomplete input */
+  }
+  el("estimate-deposit").textContent = amount ? sol(amount) : "—";
+  el("subtotal").textContent =
+    amount && creationReserve !== undefined
+      ? sol(amount + creationReserve)
+      : "—";
+}
+input("initial").oninput = showEstimate;
+input("recipient").oninput = () => {
+  input("confirm-recipient").checked = false;
+  input("recipient").setCustomValidity("");
+};
+function validAmount(field: HTMLInputElement) {
+  try {
+    parseSol(field.value);
+    return true;
+  } catch (error) {
+    field.setCustomValidity(message(error));
+    field.reportValidity();
+    return false;
+  }
+}
+for (const id of ["initial", "amount"])
+  input(id).addEventListener("input", () => input(id).setCustomValidity(""));
+el("create").onclick = () => {
+  if (!account()) openWallet();
+};
+el("setup").onsubmit = (e) => {
+  e.preventDefault();
+  if (!account()) return openWallet();
+  const recipient = input("recipient");
+  if (
+    !isAddress(recipient.value.trim()) ||
+    [account(), desiredBackup, SYSTEM].includes(recipient.value.trim())
+  ) {
+    recipient.setCustomValidity(
+      "Enter a valid Solana wallet address different from both withdrawal wallets.",
+    );
+    recipient.reportValidity();
+    return;
+  }
+  if (validAmount(input("initial"))) void action(createVault);
+};
+
+function currentAddress() {
+  if (route.page !== "details") throw new Error("Open a vault first.");
+  return publicAddress(route.address);
+}
+async function loadVault() {
+  const version = ++loadVersion;
+  const requested = currentAddress();
+  loaded = undefined;
+  el("vault-info").hidden = true;
+  el("detail-state").hidden = false;
+  el("detail-state").className = "surface state loading";
+  el("detail-status").textContent = "Loading vault…";
+  el("load").hidden = true;
+  input("confirm-config").checked = false;
+  try {
+    const [vault, reserve] = await Promise.all([
+      rpc.vault(requested),
+      rpc.reserve(),
+    ]);
+    if (version !== loadVersion) return false;
+    loaded = vault;
+    el("metric-spendable").textContent = decimal(
+      available(vault.balance, reserve),
+    );
+    el("reserve-note").textContent =
+      sol(reserve) + " stays locked as the rent reserve.";
+    el("destination").replaceChildren(
+      addressLine(vault.recipient, "recipient"),
+    );
+    rows("vault-details", [
+      ["Primary wallet", vault.primary],
+      ["Backup wallet", vault.backup ?? "None"],
+    ]);
+    rows("technical", [
+      ["Vault address", vault.address],
+      ["Total balance", sol(vault.balance)],
+      ["Vault ID", vault.id.toString()],
+      ["Bump", String(vault.bump)],
+      ["Program address", PROGRAM],
+    ]);
+    showAction(withdrawing);
+    el("detail-state").hidden = true;
+    el("vault-info").hidden = false;
+    return true;
+  } catch (error) {
+    if (version !== loadVersion) return false;
+    el("detail-state").className = "surface state";
+    el("detail-status").textContent =
+      "Could not load this vault. " + readError(error);
+    el("load").hidden = false;
+    throw error;
+  }
+}
+async function openVault() {
+  try {
+    await loadVault();
+  } catch {
+    /* The detail state offers a retry. */
+  }
+}
+for (const id of ["load", "reload"]) el(id).onclick = openVault;
+function showAction(withdraw: boolean) {
+  if (!loaded) return;
+  withdrawing = withdraw;
+  const key = account();
+  const role = roleOf(loaded, key);
+  const canWithdraw = role === "Primary" || role === "Backup";
+  const blocked = withdraw && !canWithdraw;
+  el("deposit-choice").setAttribute("aria-pressed", String(!withdraw));
+  el("withdraw-choice").setAttribute("aria-pressed", String(withdraw));
+  el("role").textContent = !key
+    ? "Viewing without a wallet"
+    : role === "Other"
+      ? "Deposit only"
+      : role + " wallet";
+  el("permissions").textContent = !key
+    ? "Connect to deposit SOL. Only the primary or backup wallet can withdraw."
+    : canWithdraw
+      ? "You can deposit SOL and authorize withdrawals to the fixed recipient."
+      : (role === "Recipient" ? "You receive withdrawals. " : "") +
+        "You can deposit. Only the primary or backup wallet can withdraw.";
+  el("operation").hidden = !key || blocked;
+  el("action-connect").hidden = !!key && !blocked;
+  el("action-connect").textContent = key ? "Change wallet" : "Connect wallet";
+  el("fixed").hidden = !withdraw;
+  el("fixed-address").replaceChildren(
+    addressLine(loaded.recipient, "withdrawal destination"),
+  );
+  el("amount-label").textContent = withdraw
+    ? "Withdrawal amount"
+    : "Deposit amount";
+  input("amount").value = "";
+  input("amount").setCustomValidity("");
+  el("full").hidden = !withdraw;
+  el("config").hidden = withdraw;
+  input("confirm-config").checked = false;
+  input("confirm-config").required = !withdraw;
+  el("review-action").textContent = withdraw
+    ? "Review withdrawal"
+    : "Review deposit";
+}
+el("deposit-choice").onclick = () => {
+  if (withdrawing) showAction(false);
+};
+el("withdraw-choice").onclick = () => {
+  if (!withdrawing) showAction(true);
+};
+el("operation").onsubmit = (e) => {
+  e.preventDefault();
+  if (validAmount(input("amount"))) void action(operate);
+};
+el("full").onclick = () =>
+  void action(async () => {
+    const version = contextVersion;
+    const [vault, reserve] = await Promise.all([
+      rpc.vault(currentAddress()),
+      rpc.reserve(),
+    ]);
+    if (version === contextVersion) {
+      input("amount").value = decimal(available(vault.balance, reserve));
+      input("amount").setCustomValidity("");
+    }
+  });
+
+async function review(title: string, details: Rows, signers: Connection[]) {
+  const modal = dialog("review");
+  el("review-title").textContent = title;
+  const display: Rows = [];
+  for (const [label, value] of details) {
+    const same = display.find((row) => row[1] === value);
+    if (label === "Fee payer" && same) same[0] += " · fee payer";
+    else display.push([label, value]);
+  }
+  rows("review-text", display);
+  el("review-hint").textContent =
+    "Check the full addresses and final fee in your wallet. " +
+    (signers.length === 2
+      ? "Approve with the primary wallet, then the backup."
+      : "Approve only if everything matches.");
+  modal.returnValue = "cancel";
+  status("");
+  modal.showModal();
+  modal.scrollTop = 0;
   return new Promise<boolean>((resolve) =>
-    dialog.addEventListener(
+    modal.addEventListener(
       "close",
-      () => resolve(dialog.returnValue === "confirm"),
+      () => resolve(modal.returnValue === "confirm"),
       { once: true },
     ),
   );
 }
+
+function checkContext(version: number) {
+  if (version !== contextVersion)
+    throw new Error(
+      "The page or wallet changed. Nothing was sent. Review again.",
+    );
+}
 async function transact(
   instructions: Instruction[],
   signers: Connection[],
-  summary: string,
+  title: string,
+  details: Rows,
+  transfer: bigint,
+  version: number,
 ) {
-  return withTransactionLock(navigator.locks, () =>
-    transactLocked(instructions, signers, summary),
-  );
+  return withTransactionLock(navigator.locks, async () => {
+    if (readPending(localStorage))
+      throw new Error(
+        "A previous transaction is unresolved. Use Check pending transaction before submitting another.",
+      );
+    checkContext(version);
+    status("Checking devnet and simulating transaction…");
+    const prepared = await rpc.prepare(
+      signers[0].address,
+      instructions,
+      transactionVersion(signers),
+    );
+    const simulated = await rpc.simulate(prepared.transaction, false);
+    checkContext(version);
+    if (simulated.err)
+      throw new Error(
+        `Simulation failed: ${JSON.stringify(simulated.err)}\n${simulated.logs?.join("\n") ?? ""}`,
+      );
+    const allRows: Rows = [
+      ...details,
+      ["Fee payer", signers[0].address],
+      ...reviewCosts(transfer, simulated.fee),
+    ];
+    if (!(await review(title, allRows, signers))) {
+      status("Cancelled. Nothing was signed or sent.");
+      return false;
+    }
+    checkContext(version);
+    status("Waiting for wallet approval…");
+    const signed = await signWithWallets(
+      prepared.transaction,
+      signers,
+      async () => {
+        checkContext(version);
+        if (
+          (await rpc.call<number>("getBlockHeight", [
+            { commitment: "confirmed" },
+          ])) > prepared.lastValidBlockHeight
+        )
+          throw new Error(
+            "The transaction review expired. Nothing was sent. Review a new transaction.",
+          );
+        checkContext(version);
+      },
+    );
+    checkContext(version);
+    status("Submitting and confirming on devnet…");
+    const signature = await rpc.send(
+      signed,
+      prepared.lastValidBlockHeight,
+      (signature) => {
+        checkContext(version);
+        savePending(localStorage, {
+          signature,
+          lastValidBlockHeight: prepared.lastValidBlockHeight,
+          summary: [
+            title,
+            ...allRows.map(([label, value]) => label + ": " + value),
+          ].join("\n"),
+        });
+        showPending();
+      },
+    );
+    confirmed(signature);
+    return true;
+  });
 }
-async function transactLocked(
-  instructions: Instruction[],
-  signers: Connection[],
-  summary: string,
-) {
-  if (readPending(localStorage))
-    throw new Error(
-      "A previous transaction is unresolved. Use Check pending transaction before submitting another.",
-    );
-  status("Checking devnet and simulating transaction…");
-  const prepared = await rpc.prepare(
-    signers[0].address,
-    instructions,
-    transactionVersion(signers),
-  );
-  const simulated = await rpc.simulate(prepared.transaction, false);
-  if (simulated.err)
-    throw new Error(
-      `Simulation failed: ${JSON.stringify(simulated.err)}\n${simulated.logs?.join("\n") ?? ""}`,
-    );
-  if (
-    !(await review(
-      `${summary}\n\nFee payer: ${signers[0].address}\nNetwork: Solana devnet`,
-    ))
-  ) {
-    status("Cancelled. Nothing was signed or sent.");
-    return false;
-  }
-  status("Waiting for wallet signature(s)…");
-  const signed = await signWithWallets(
-    prepared.transaction,
-    signers,
-    async () => {
-      if (
-        (await rpc.call<number>("getBlockHeight", [
-          { commitment: "confirmed" },
-        ])) > prepared.lastValidBlockHeight
-      )
-        throw new Error(
-          "The transaction review expired. Nothing was sent. Review a new transaction.",
-        );
-    },
-  );
-  status("Submitting and confirming on devnet…");
-  const signature = await rpc.send(
-    signed,
-    prepared.lastValidBlockHeight,
-    (signature) => {
-      savePending(localStorage, {
-        signature,
-        lastValidBlockHeight: prepared.lastValidBlockHeight,
-        summary,
-      });
-      showPending();
-    },
-  );
-  clearPending(localStorage, signature);
+function confirmed(signature: string) {
   const link = el<HTMLAnchorElement>("transaction");
   link.href = explorer(signature, "tx");
   link.hidden = false;
-  status("Confirmed on devnet.");
-  return true;
+  status("Transaction confirmed on devnet.", "success");
+  try {
+    clearPending(localStorage, signature);
+    showPending();
+  } catch {
+    status(
+      "Transaction confirmed. Do not repeat it. Check the saved transaction again when storage is available.",
+      "success",
+    );
+  }
 }
-el("create").onclick = () =>
-  void action(async () => {
-    const primary = active(),
-      recipient = publicAddress(input("recipient").value);
-    if (!input("confirm-recipient").checked)
-      throw new Error("Confirm the full recipient address before creation.");
-    const backup = selectedBackup();
-    status("Preparing a new vault…");
-    const { id, vault } = await unusedVaultId(recipient, (key) =>
-      rpc.account(key),
-    );
-    const create = createInstruction(
-      vault,
-      recipient,
-      primary.address,
-      id,
-      backup?.address,
-    );
-    const [existing, recipientAccount] = await rpc.accounts([vault, recipient]);
-    if (
-      existing &&
-      (existing.owner !== SYSTEM ||
-        base64Bytes(existing.data[0]).length ||
-        existing.executable)
-    )
-      throw new Error(
-        "This vault address became occupied. Please retry to generate a new vault.",
-      );
-    if (
-      recipientAccount &&
-      (recipientAccount.owner !== SYSTEM ||
-        recipientAccount.executable ||
-        base64Bytes(recipientAccount.data[0]).length)
-    )
-      throw new Error(
-        "Creation requires a System-owned recipient with no data, not executable.",
-      );
-    const reserve = await rpc.reserve();
-    const amount =
-      parseSol(input("initial").value) +
-      (reserve > safeLamports(existing?.lamports ?? 0)
-        ? reserve - safeLamports(existing?.lamports ?? 0)
-        : 0n);
-    if (
-      await transact(
-        [transferInstruction(primary.address, vault, amount), create],
-        [primary, ...(backup ? [backup] : [])],
-        `CREATE VAULT\nRecipient (permanent): ${recipient}\nPrimary: ${primary.address}\nBackup: ${backup?.address ?? "None"}\nVault: ${vault}\nTransfer: ${formatSol(amount)} SOL\nLocked rent reserve: ${formatSol(reserve)} SOL`,
-      )
-    ) {
-      input("vault-address").value = vault;
-      tab(true);
-      if (await refreshAfterTransaction())
-        status(
-          "Vault created. Next: withdraw a small test amount and verify receipt and spending from the recipient.",
-        );
-    }
-  });
-async function loadVault() {
-  const version = ++loadVersion;
-  const requested = publicAddress(input("vault-address").value);
-  loaded = undefined;
-  el("vault-info").hidden = true;
-  input("confirm-config").checked = false;
-  const vault = await rpc.vault(requested);
-  const reserve = await rpc.reserve();
+async function createVault() {
+  const version = contextVersion;
+  const primary = active(),
+    recipient = publicAddress(input("recipient").value);
+  if (!input("confirm-recipient").checked)
+    throw new Error("Confirm the full recipient address before creation.");
+  const backup = selectedBackup();
+  const deposit = parseSol(input("initial").value);
+  status("Preparing a new vault…");
+  const { id, vault } = await unusedVaultId(recipient, (key) =>
+    rpc.account(key),
+  );
+  const create = createInstruction(
+    vault,
+    recipient,
+    primary.address,
+    id,
+    backup?.address,
+  );
+  const [existing, recipientAccount] = await rpc.accounts([vault, recipient]);
   if (
-    version !== loadVersion ||
-    input("vault-address").value.trim() !== requested
+    existing &&
+    (existing.owner !== SYSTEM ||
+      base64Bytes(existing.data[0]).length ||
+      existing.executable)
   )
-    return false;
-  loaded = vault;
-  el("metric-balance").textContent = formatSol(vault.balance);
-  el("metric-reserve").textContent = formatSol(reserve);
-  el("metric-spendable").textContent = formatSol(
-    vault.balance > reserve ? vault.balance - reserve : 0n,
-  );
-  const entries = [
-    ["Recipient", vault.recipient],
-    ["Primary", vault.primary],
-    ["Backup", vault.backup ?? "None"],
-    ["Balance", `${formatSol(vault.balance)} SOL`],
-    ["Locked reserve", `${formatSol(reserve)} SOL`],
-    [
-      "Spendable",
-      `${formatSol(vault.balance > reserve ? vault.balance - reserve : 0n)} SOL`,
-    ],
+    throw new Error(
+      "This vault address became occupied. Retry to generate a new vault.",
+    );
+  if (
+    recipientAccount &&
+    (recipientAccount.owner !== SYSTEM ||
+      recipientAccount.executable ||
+      base64Bytes(recipientAccount.data[0]).length)
+  )
+    throw new Error(
+      "Use a regular Solana wallet as the recipient. This address belongs to a program or stores account data.",
+    );
+  const reserve = await rpc.reserve();
+  const prefunded = safeLamports(existing?.lamports ?? 0);
+  const topUp = reserve > prefunded ? reserve - prefunded : 0n;
+  const amount = deposit + topUp;
+  const details: Rows = [
+    ["Fixed recipient", recipient],
+    ["Primary", primary.address],
+    ["Backup", backup?.address ?? "None"],
+    ["Vault", vault],
+    ["Initial deposit", sol(deposit)],
+    ["Locked rent reserve", sol(reserve)],
   ];
-  el("stored-vault-id").textContent = vault.id.toString();
-  el("vault-details").replaceChildren(
-    ...entries.flatMap(([label, value]) => {
-      const dt = document.createElement("dt"),
-        dd = document.createElement("dd");
-      dt.textContent = label;
-      dd.textContent = value;
-      return [dt, dd];
-    }),
-  );
-  el("vault-info").hidden = false;
-  return true;
+  if (prefunded)
+    details.push(
+      ["Already funded", sol(prefunded)],
+      ["Reserve added", sol(topUp)],
+    );
+  details.push(["Transfer before fees", sol(amount)]);
+  if (
+    await transact(
+      [transferInstruction(primary.address, vault, amount), create],
+      [primary, ...(backup ? [backup] : [])],
+      "Review creation",
+      details,
+      amount,
+      version,
+    )
+  ) {
+    void showCreatedVault(primary.address, vault);
+  }
 }
-el("load").onclick = () =>
-  void action(async () => {
-    if (await loadVault())
-      status("Vault loaded. Check its stored configuration before depositing.");
-  });
-input("vault-address").oninput = () => {
-  ++loadVersion;
-  for (const id of ["metric-balance", "metric-reserve", "metric-spendable"])
-    el(id).textContent = "—";
-  input("confirm-config").checked = false;
-  loaded = undefined;
-  el("vault-info").hidden = true;
-};
-input("recipient").oninput = () => {
-  input("confirm-recipient").checked = false;
-};
-el("deposit").onclick = () =>
-  void action(async () => {
-    if (
-      !loaded ||
-      loaded.address !== input("vault-address").value.trim() ||
-      !input("confirm-config").checked
-    )
-      throw new Error(
-        "Load the vault and confirm its stored configuration first.",
-      );
-    const payer = active(),
-      amount = parseSol(input("deposit-amount").value),
-      vault = await rpc.vault(loaded.address);
-    if (
-      await transact(
-        [transferInstruction(payer.address, vault.address, amount)],
-        [payer],
-        `DEPOSIT\nVault: ${vault.address}\nStored recipient: ${vault.recipient}\nAmount: ${formatSol(amount)} SOL`,
-      )
-    )
-      await refreshAfterTransaction();
-  });
-el("withdraw").onclick = () =>
-  void action(async () => {
-    if (!loaded || loaded.address !== input("vault-address").value.trim())
-      throw new Error("Load the selected vault first.");
-    const signer = active(),
-      amount = parseSol(input("withdraw-amount").value),
-      vault = await rpc.vault(loaded.address);
+async function showCreatedVault(primary: string, vault: string) {
+  input("initial").value = "";
+  input("recipient").value = "";
+  desiredBackup = "";
+  select("backup").value = "";
+  updateBackup();
+  el<HTMLDetailsElement>("backup-panel").open = false;
+  created = { primary, vault };
+  el("creation-confirmation").textContent = "Vault created successfully";
+  el("created-hint").textContent =
+    short(vault) +
+    " is confirmed on devnet. You can open it even while the list updates.";
+  el<HTMLAnchorElement>("open-created").href = "/vaults/" + vault;
+  // A refresh is independent of confirmation, including after reload or a wallet switch.
+  const link = el<HTMLAnchorElement>("transaction");
+  const tx = el<HTMLAnchorElement>("created-tx");
+  tx.href = link.href;
+  tx.hidden = link.hidden;
+  link.hidden = true;
+  history.replaceState(null, "", "/");
+  const refresh = renderPage();
+  if (account() && account() !== primary) {
+    el("created").hidden = false;
+    el("created-hint").textContent =
+      short(vault) +
+      " was created by " +
+      short(primary) +
+      ". The list shows your current wallet.";
+  }
+  status("", "success");
+  await refresh;
+}
+async function operate() {
+  const version = contextVersion;
+  if (!loaded || loaded.address !== currentAddress())
+    throw new Error("Load the selected vault first.");
+  const previous = loaded;
+  const signer = active(),
+    amount = parseSol(input("amount").value);
+  const withdraw = withdrawing;
+  if (!withdraw && !input("confirm-config").checked)
+    throw new Error(
+      "Confirm the stored recipient and withdrawal wallets first.",
+    );
+  status("Checking the latest vault balance…");
+  const vault = await rpc.vault(previous.address);
+  checkContext(version);
+  if (
+    vault.recipient !== previous.recipient ||
+    vault.primary !== previous.primary ||
+    vault.backup !== previous.backup
+  )
+    throw new Error("Vault settings changed. Refresh and check them again.");
+  const details: Rows = [
+    ["Amount", sol(amount)],
+    ["Vault", vault.address],
+    ["Fixed recipient", vault.recipient],
+  ];
+  let instruction: Instruction;
+  if (withdraw) {
     if (signer.address !== vault.primary && signer.address !== vault.backup)
-      throw new Error("Choose the stored primary or backup authority account.");
+      throw new Error("Choose the primary or backup wallet.");
     const reserve = await rpc.reserve();
     if (amount > vault.balance - reserve)
       throw new Error(
-        "Amount exceeds spendable balance. Rent reserve must remain.",
+        "Amount exceeds the available balance. The rent reserve must remain.",
       );
     const recipient = await rpc.account(vault.recipient);
-    const recipientMinimum = await rpc.reserve(
+    const minimum = await rpc.reserve(
       recipient ? base64Bytes(recipient.data[0]).length : 0,
     );
-    if (safeLamports(recipient?.lamports ?? 0) + amount < recipientMinimum)
+    const balance = safeLamports(recipient?.lamports ?? 0);
+    if (balance + amount < minimum)
       throw new Error(
-        `Recipient needs a first credit of at least ${formatSol(recipientMinimum - safeLamports(recipient?.lamports ?? 0))} SOL to meet its current rent minimum.`,
+        "The recipient needs at least " +
+          sol(minimum - balance) +
+          " to meet its current rent minimum.",
       );
-    if (
-      await transact(
-        [
-          withdrawInstruction(
-            vault.address,
-            vault.recipient,
-            signer.address,
-            amount,
-          ),
-        ],
-        [signer],
-        `WITHDRAW\nVault: ${vault.address}\nExact stored recipient: ${vault.recipient}\nAuthority: ${signer.address}\nAmount: ${formatSol(amount)} SOL`,
-      )
-    )
-      await refreshAfterTransaction();
-  });
-el("full").onclick = () =>
-  void action(async () => {
-    if (!loaded || loaded.address !== input("vault-address").value.trim())
-      throw new Error("Load the selected vault first.");
-    const vault = await rpc.vault(loaded.address),
-      reserve = await rpc.reserve();
-    input("withdraw-amount").value = formatSol(
-      vault.balance > reserve ? vault.balance - reserve : 0n,
+    instruction = withdrawInstruction(
+      vault.address,
+      vault.recipient,
+      signer.address,
+      amount,
     );
-  });
-
+    details.push(["Withdrawal wallet", signer.address]);
+  } else {
+    instruction = transferInstruction(signer.address, vault.address, amount);
+    details.push(
+      ["Primary", vault.primary],
+      ["Backup", vault.backup ?? "None"],
+    );
+  }
+  if (
+    await transact(
+      [instruction],
+      [signer],
+      withdraw ? "Review withdrawal" : "Review deposit",
+      details,
+      withdraw ? 0n : amount,
+      version,
+    )
+  ) {
+    if (version === contextVersion) await refreshAfterTransaction();
+  }
+}
+async function refreshAfterTransaction() {
+  try {
+    return await loadVault();
+  } catch {
+    status(
+      "Transaction confirmed, but the balance refresh failed. Do not repeat the transaction. Retry loading the balance.",
+      "success",
+    );
+    return false;
+  }
+}
 function showPending() {
   try {
     const pending = readPending(localStorage);
-    el("check-pending").hidden = !pending;
+    el("check-pending").hidden = el("pending").hidden = !pending;
     if (pending) {
       const link = el<HTMLAnchorElement>("transaction");
       link.href = explorer(pending.signature, "tx");
       link.hidden = false;
+      el("notice").hidden = false;
     }
   } catch (error) {
-    status(error instanceof Error ? error.message : String(error));
+    status(message(error), "error");
   }
 }
 el("check-pending").onclick = () =>
@@ -589,35 +1108,43 @@ el("check-pending").onclick = () =>
     withTransactionLock(navigator.locks, async () => {
       const pending = readPending(localStorage);
       if (!pending) return;
-      status(`Checking ${pending.signature}…`);
+      status("Checking the saved transaction…");
       const outcome = await rpc.transactionStatus(
         pending.signature,
         pending.lastValidBlockHeight,
       );
       if (outcome === "pending") {
         status(
-          `Transaction ${pending.signature} is still unresolved. Do not repeat it. Check again shortly.`,
+          "Transaction still unresolved. Do not repeat it. Check again shortly.",
         );
         return;
       }
-      clearPending(localStorage, pending.signature);
-      status(
-        outcome === "confirmed"
-          ? `Previous transaction confirmed. Do not repeat it. Refresh the vault balance. ${pending.signature}`
-          : `Previous transaction ${outcome}. You may review a new transaction. ${pending.signature}`,
-      );
+      if (outcome === "confirmed") {
+        confirmed(pending.signature);
+        const primary = /^Primary: (.+)$/m.exec(pending.summary)?.[1];
+        const vault = /^Vault: (.+)$/m.exec(pending.summary)?.[1];
+        if (
+          /^(CREATE VAULT|Review creation)\n/.test(pending.summary) &&
+          primary &&
+          vault &&
+          isAddress(primary) &&
+          isAddress(vault)
+        )
+          await showCreatedVault(primary, vault);
+        else if (route.page === "details") await refreshAfterTransaction();
+        else if (route.page === "list") void refreshVaultList();
+      } else {
+        clearPending(localStorage, pending.signature);
+        status(
+          "Previous transaction " +
+            outcome +
+            ". You may review a new transaction.",
+          "error",
+        );
+      }
     }),
   );
-window.addEventListener("storage", showPending);
-showPending();
-
-async function refreshAfterTransaction() {
-  try {
-    return await loadVault();
-  } catch (error) {
-    status(
-      `Transaction confirmed, but the balance refresh failed. Do not repeat the transaction. Load the vault again. ${error instanceof Error ? error.message : String(error)}`,
-    );
-    return false;
-  }
-}
+window.addEventListener("storage", (event) => {
+  if (!busy && (event.key === PENDING_KEY || event.key === null)) resetStatus();
+});
+renderPage(false);

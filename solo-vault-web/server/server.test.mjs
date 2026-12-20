@@ -202,3 +202,79 @@ test("rate limiter recovers after a full bucket map expires", () => {
   assert(limit("d"));
   assert.equal(limit("d"), false);
 });
+
+test("discovery proxy permits only wallet-filtered Solo Vault queries", async (t) => {
+  const { request } = await fixture(t);
+  const query = async (params) =>
+    request("/rpc", {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getProgramAccounts",
+        params,
+      }),
+    });
+  const program = "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw";
+  const options = {
+    encoding: "base64",
+    commitment: "confirmed",
+    filters: [
+      { dataSize: 115 },
+      { memcmp: { offset: 42, bytes: "11111111111111111111111111111111" } },
+    ],
+  };
+  assert.equal((await query([program, options])).status, 200);
+  assert.equal(
+    (await query([program, { ...options, filters: [] }])).status,
+    400,
+  );
+  assert.equal(
+    (await query(["11111111111111111111111111111111", options])).status,
+    400,
+  );
+  assert.equal(
+    (
+      await query([
+        program,
+        {
+          ...options,
+          filters: [
+            { dataSize: 115 },
+            {
+              memcmp: { offset: 0, bytes: "11111111111111111111111111111111" },
+            },
+          ],
+        },
+      ])
+    ).status,
+    400,
+  );
+});
+test("only explicit vault pages serve the application on direct navigation", async (t) => {
+  const { request } = await fixture(t);
+  for (const path of [
+    "/vaults/new",
+    "/vaults/new/",
+    "/vaults/" + "1".repeat(32),
+  ]) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /<title>Test/);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal((await request(path, { method: "HEAD" })).status, 200);
+    assert.equal((await request(path, { method: "POST" })).status, 405);
+  }
+  for (const path of [
+    "/vaults/other",
+    "/vaults/new/file",
+    "/vaults/.env",
+    "/vaults/" + "0".repeat(44),
+    "/anything",
+  ])
+    assert.equal((await request(path)).status, 404);
+});

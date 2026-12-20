@@ -18,6 +18,9 @@ import {
   signTransaction,
   getSignatureFromTransaction,
 } from "@solana/kit";
+import * as kit from "@solana/kit";
+import * as routes from "../src/routes";
+import * as display from "../src/display";
 import * as vaultIdModule from "../src/vault-id";
 import * as vault from "../src/vault";
 import * as rpcModule from "../src/rpc";
@@ -53,6 +56,12 @@ class Element {
     if (this.children.length === 1) this.value = child.value;
   }
   setAttribute() {}
+  setCustomValidity() {}
+  addEventListener() {}
+  focus() {}
+  querySelectorAll() {
+    return [];
+  }
 }
 function ui(
   mockRpc: Partial<rpcModule.DevnetRpc> = {},
@@ -70,10 +79,21 @@ function ui(
     return elements.get(id)!;
   };
   const moduleExports = {};
+  const location = new URL("http://localhost/");
+  const change = (_: unknown, __: string, path: string) => {
+    location.href = new URL(path, location).href;
+  };
   const context = vm.createContext({
+    URL,
+    location,
+    history: { pushState: change, replaceState: change },
     exports: moduleExports,
     console,
-    window: { addEventListener() {} },
+    window: {
+      addEventListener() {},
+      scrollTo() {},
+      matchMedia: () => ({ matches: true }),
+    },
     navigator: {
       locks: {
         request: async (
@@ -90,6 +110,7 @@ function ui(
       removeItem: (key: string) => saved.delete(key),
     },
     document: {
+      addEventListener() {},
       getElementById: get,
       querySelector: () => get("app"),
       querySelectorAll: () => [],
@@ -103,6 +124,9 @@ function ui(
       }
     },
     require: (name: string) => {
+      if (name === "@solana/kit") return kit;
+      if (name === "./routes") return routes;
+      if (name === "./display") return display;
       if (name === "./coordination") return coordinationModule;
       if (name === "./pending") return pendingModule;
       if (name === "./vault-id") return vaultIdModule;
@@ -218,10 +242,9 @@ test("SVW-02: changing the address while load is pending discards the stale resu
       })) as rpcModule.DevnetRpc["vault"],
     reserve: async () => 10n,
   });
-  app.get("vault-address").value = a;
+  app.run(`route={page:"details",address:"${a}"}`);
   const loading = app.run("loadVault()");
-  app.get("vault-address").value = b;
-  app.get("vault-address").oninput!();
+  app.run(`invalidate(); route={page:"details",address:"${b}"}`);
   assert.equal(app.run("loaded"), undefined);
   complete({
     address: a,
@@ -232,7 +255,7 @@ test("SVW-02: changing the address while load is pending discards the stale resu
     balance: 100n,
   });
   await loading;
-  assert.equal(app.get("vault-address").value, b);
+  assert.equal(app.run("route.address"), b);
   assert.equal(app.run("loaded"), undefined);
   assert.equal(app.get("vault-info").hidden, true);
 });
@@ -373,10 +396,9 @@ test("SVW-02: newer load wins even when the older request completes last", async
     bump: 255,
     balance: 100n,
   });
-  app.get("vault-address").value = a;
+  app.run(`route={page:"details",address:"${a}"}`);
   const old = app.run("loadVault()");
-  app.get("vault-address").value = b;
-  app.get("vault-address").oninput!();
+  app.run(`invalidate(); route={page:"details",address:"${b}"}`);
   const current = app.run("loadVault()");
   resolvers.get(b)!(state(b));
   await current;
@@ -404,13 +426,98 @@ test("SVW-03: reconnecting the chosen backup restores it without changing the ch
 
 test("SVW-01: balance refresh failure preserves the confirmed outcome", async () => {
   const app = ui({
+    reserve: async () => 10n,
     vault: async () => {
       throw new Error("HTTP 503");
     },
   });
-  app.get("vault-address").value =
-    "9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c";
+  app.run(
+    'route={page:"details",address:"9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c"}',
+  );
   assert.equal(await app.run("refreshAfterTransaction()"), false);
   assert.match(app.get("status").textContent, /Transaction confirmed/);
   assert.match(app.get("status").textContent, /Do not repeat/);
+});
+
+test("vault listing discards responses after the lookup wallet changes", async () => {
+  let resolve!: (value: never[]) => void;
+  const app = ui({
+    myVaults: () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+    reserve: async () => 1n,
+  });
+  app.run(`route={page:"list",wallet:"${vault.PROGRAM}"}`);
+  const pending = app.run("refreshVaultList()");
+  app.run('navigate("/")');
+  resolve([]);
+  await pending;
+  assert.equal(app.get("welcome").hidden, false);
+  assert.equal(app.get("results").hidden, true);
+  assert.equal(app.get("vault-list").children.length, 0);
+});
+
+test("confirmed creation opens My vaults for the creating wallet and survives discovery failure", async () => {
+  const app = ui({
+    myVaults: async () => {
+      throw new Error("RPC unavailable");
+    },
+    reserve: async () => 1n,
+  });
+  app.run('history.pushState(null,"","/vaults/new")');
+  await app.run(`showCreatedVault("${vault.PROGRAM}", "${vault.SYSTEM}")`);
+  assert.equal(app.get("list-panel").hidden, false);
+  assert.equal(app.get("create-panel").hidden, true);
+  assert.equal(app.get("manage-panel").hidden, true);
+  assert.equal(app.run("location.pathname"), "/");
+  assert.equal(
+    app.get("view-wallet").children[0].children[0].textContent,
+    vault.PROGRAM,
+  );
+  assert.equal(app.get("created").hidden, false);
+  assert.match(
+    app.get("creation-confirmation").textContent,
+    /Vault created successfully/,
+  );
+  assert.match(app.get("list-status").textContent, /Creation confirmed/);
+  assert.match(
+    app.get("list-status").textContent,
+    /Only the list refresh failed/,
+  );
+});
+
+test("recovered creation returns to its vault without treating a disconnected wallet as active", async () => {
+  const saved = new Map<string, string>();
+  pendingModule.savePending(
+    {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+    },
+    {
+      signature: "1".repeat(64),
+      lastValidBlockHeight: 42,
+      summary:
+        "Review creation\nPrimary: " +
+        vault.PROGRAM +
+        "\nVault: " +
+        vault.SYSTEM,
+    },
+  );
+  const app = ui(
+    {
+      transactionStatus: async () => "confirmed",
+      myVaults: async () => [],
+      reserve: async () => 10n,
+    },
+    saved,
+  );
+  app.run('navigate("/vaults/new")');
+  app.get("check-pending").onclick!();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.run("location.pathname"), "/");
+  assert.equal(app.get("created").hidden, false);
+  assert.equal(app.run("account()"), "");
+  assert.match(app.get("view-label").textContent, /read only/);
+  assert.equal(saved.size, 0);
 });

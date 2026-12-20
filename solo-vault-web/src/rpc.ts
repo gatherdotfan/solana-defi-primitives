@@ -85,7 +85,9 @@ export class DevnetRpc {
     );
   }
   async vault(key: Address) {
-    const account = await this.account(key);
+    return this.validateVault(key, await this.account(key));
+  }
+  async validateVault(key: Address, account: Account | null) {
     if (!account || account.owner !== PROGRAM || account.executable)
       throw new Error("No valid Solo Vault at this address.");
     const bytes = base64Bytes(account.data[0]);
@@ -99,6 +101,41 @@ export class DevnetRpc {
       balance: safeLamports(account.lamports),
       bytes,
     };
+  }
+  async myVaults(wallet: Address) {
+    await this.assertDevnet();
+    const groups = await Promise.all(
+      [42, 74, 10].map((offset) =>
+        this.call<{ pubkey: string; account: Account }[]>(
+          "getProgramAccounts",
+          [
+            PROGRAM,
+            {
+              encoding: "base64",
+              commitment: "confirmed",
+              filters: [
+                { dataSize: STATE_SIZE },
+                { memcmp: { offset, bytes: wallet } },
+              ],
+            },
+          ],
+        ),
+      ),
+    );
+    const unique = new Map(groups.flat().map((row) => [row.pubkey, row]));
+    const vaults = await Promise.all(
+      [...unique.values()].map((row) =>
+        this.validateVault(publicAddress(row.pubkey), row.account),
+      ),
+    );
+    if (
+      vaults.some(
+        (v) =>
+          v.primary !== wallet && v.backup !== wallet && v.recipient !== wallet,
+      )
+    )
+      throw new Error("RPC returned a vault unrelated to the selected wallet.");
+    return vaults.sort((a, b) => a.address.localeCompare(b.address));
   }
   async prepare(
     payer: Address,
@@ -258,6 +295,7 @@ export class DevnetRpc {
   }
 }
 export type Simulation = {
+  fee?: number | null;
   err: unknown;
   logs: string[] | null;
   unitsConsumed?: number;

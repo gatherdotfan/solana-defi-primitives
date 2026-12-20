@@ -29,7 +29,7 @@ import {
   u64,
   withdrawInstruction,
 } from "../src/vault";
-import { DevnetRpc, safeLamports } from "../src/rpc";
+import { DevnetRpc, safeLamports, type Account } from "../src/rpc";
 import { mergeWalletSignature } from "../src/wallet";
 
 const primary = address("7WUn1YVXkBmsG1wBg2zpbVRCEqKfLVQXqvKRgtNA7oqq");
@@ -169,4 +169,42 @@ test("wrong genesis prevents transaction preparation", async () => {
   const rpc = new DevnetRpc();
   rpc.call = async <T>() => "wrong-genesis" as T;
   await assert.rejects(() => rpc.prepare(primary, []), /not Solana devnet/);
+});
+
+test("vault discovery filters wallet roles, validates state and rejects unrelated results", async () => {
+  const [key, bump] = await deriveVault(recipient, 7n);
+  const bytes = new Uint8Array(115);
+  bytes.set(new TextEncoder().encode("SOLOVLT1"));
+  bytes[8] = 1;
+  bytes.set(getAddressEncoder().encode(recipient), 10);
+  bytes.set(getAddressEncoder().encode(primary), 42);
+  bytes.set(u64(7n), 106);
+  bytes[114] = bump;
+  const account: Account = {
+    owner: PROGRAM,
+    executable: false,
+    lamports: 1000000,
+    data: [Buffer.from(bytes).toString("base64"), "base64"] as [string, string],
+  };
+  const rpc = new DevnetRpc("unused");
+  rpc.assertDevnet = async () => {};
+  const offsets: number[] = [];
+  rpc.call = async <T>(method: string, params: unknown[]) => {
+    assert.equal(method, "getProgramAccounts");
+    const options = params[1] as {
+      filters: [
+        { dataSize: number },
+        { memcmp: { offset: number; bytes: string } },
+      ];
+    };
+    assert.equal(params[0], PROGRAM);
+    assert.equal(options.filters[0].dataSize, 115);
+    offsets.push(options.filters[1].memcmp.offset);
+    return [{ pubkey: key, account }] as T;
+  };
+  assert.equal((await rpc.myVaults(primary)).length, 1);
+  assert.deepEqual(offsets, [42, 74, 10]);
+  await assert.rejects(rpc.myVaults(SYSTEM), /unrelated/);
+  account.owner = SYSTEM;
+  await assert.rejects(rpc.myVaults(primary), /No valid/);
 });

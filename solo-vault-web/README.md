@@ -11,6 +11,32 @@ recipient. Optional backup authorities are supported: connect both wallets
 before creation, select the backup account, and approve both signatures.
 Either authority can withdraw later. The recipient does not sign creation.
 
+## Pages and interaction design
+
+The earlier screen repeated the vault heading, put an address field ahead of
+wallet discovery, and showed deposit and withdrawal forms together. Its tabs
+lost the selected screen on reload. Each task now has a URL.
+
+| Page                 | What happens                                                                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                  | My vaults finds the connected wallet’s primary, backup and recipient roles automatically. Each row opens the vault.                                |
+| `/?wallet=<address>` | Public lookup is read-only. The address appears in history and never selects a signer.                                                             |
+| `/vaults/new`        | Choose the primary wallet, fixed recipient, initial deposit and optional backup. The app generates the ID.                                         |
+| `/vaults/<address>`  | Inspect available SOL and the fixed recipient. Choose Deposit or Withdraw. Technical details include the full vault address, ID, bump and program. |
+
+The browser history keeps page changes in the current wallet session. Reloading
+retains the page and any pending record. Reconnect to sign after a reload.
+Public wallet and vault lookups are available under **Look up a public address**.
+Discovery validates the owner, layout, canonical address and wallet role of each
+result from the filtered devnet queries. An unavailable RPC presents a retry.
+
+The creation estimate excludes fees until simulation. Review uses the fee from
+the [simulation response](https://solana.com/developers/docs/rpc/http/simulatetransaction)
+when available. Missing fees are labeled unavailable and no fee-inclusive
+total is shown. Compare the full addresses and final fee in the wallet.
+Confirmed creation replaces the form in history with My vaults. The confirmation
+links directly to the new vault even if discovery fails or lags.
+
 **Devnet only. Upgrade authority remains enabled.** This is a developer test
 deployment, not an immutable production release. The app never reads the
 repository's wallet key files and never asks for a seed phrase or private key.
@@ -27,8 +53,8 @@ npm run dev
 
 Open the localhost URL printed by Vite in your regular browser with Phantom,
 Solflare or Backpack installed. Enable Solana devnet in the wallet and fund it
-with devnet SOL. Use the provider’s branded connection card, approve connection,
-then enter the recipient and choose **Review & create vault**. The ChatGPT in-app
+with devnet SOL. Choose **Connect wallet** and approve the connection. Select **Create vault**
+to enter the recipient and deposit, then choose **Review creation**. The ChatGPT in-app
 browser does not share extensions from Chrome/Brave/Firefox; use the browser
 where your wallet is installed. Undetected wallets show official download links.
 The dev server binds to loopback. Both the development and production app use
@@ -51,7 +77,7 @@ See [deployment evidence](../solo-vault/deployments/2026-12-20-devnet.md).
 1. Connect the operational authority wallet. Optionally connect a second wallet
    and select its distinct account as backup. The wallets must expose the
    selected accounts concurrently for the two creation signatures.
-2. Enter the permanent recipient and a new vault ID. Confirm the full recipient
+2. Enter the permanent recipient and initial deposit. Confirm the full recipient
    address on a trusted device. Creation atomically prefunds and initializes the
    PDA; the live rent reserve is added to the initial spendable amount.
 3. Review the addresses, amounts, fee payer and network after simulation, then
@@ -60,7 +86,7 @@ See [deployment evidence](../solo-vault/deployments/2026-12-20-devnet.md).
 4. Withdraw a small test amount. A fresh recipient's first credit must meet its
    live rent minimum. Verify receipt and the ability to spend from the recipient
    using its own wallet before depositing significant funds.
-5. To deposit into an existing vault, load its address and check the stored
+5. To deposit into an existing vault, open its row and check the stored
    recipient and authorities. Anyone can occupy an unused recipient/ID first;
    knowing the PDA alone does not prove that you control its authority.
 
@@ -72,13 +98,21 @@ authority's signature. Fees are paid separately; the vault reserve cannot be
 withdrawn or closed. A confirmation timeout includes the transaction signature:
 check it before retrying to avoid duplicate operations.
 
-Browser smoke testing covered rendering and loading a real devnet vault.
-Automated client tests cover ABI, amounts, state decoding, signature merging,
-the devnet genesis guard, and Wallet Standard test doubles for Phantom, Solflare
-and Backpack (single-wallet creation, mixed-wallet backup creation, and disconnect
-handling). These test doubles are not tests of the actual vendor extensions. Real extension/hardware-wallet signing still needs
-manual acceptance testing with the intended wallets; the live lifecycle script
-uses local test signers rather than browser extensions.
+## Browser regression test
+
+After `npm run build`, run `npm run test:browser` with Google Chrome installed.
+The test opens the production server on loopback with an in-process RPC fixture.
+It uses Wallet Standard doubles and dummy signature bytes. It does not use keys
+or contact a blockchain. Set `VAULT_SCREENSHOTS=artifacts/screenshots` to record
+desktop, tablet and phone views. Screenshots contain simulated data.
+
+The journey exercises wallet discovery and switching, public lookup, direct
+entry, history and reload, transaction review, two-wallet creation, withdrawal,
+deposit, cross-tab exclusion, duplicate prevention, confirmation independent
+of refresh, and pending recovery. It also checks keyboard interaction, layout
+widths and automated accessibility rules with axe. Actual extension signing,
+hardware wallets, physical phone behavior and manual screen-reader testing
+remain separate acceptance steps.
 
 ## Explicit live lifecycle test
 

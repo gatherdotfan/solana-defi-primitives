@@ -3,11 +3,403 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0a1014" />
-    <title>DeFi Primitives · Vault</title>
+    <meta name="theme-color" content="#f7f8fb" />
+    <title>My vaults · DeFi Primitives</title>
   </head>
   <body>
-    <div id="app"></div>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="wallet-icon" viewBox="0 0 24 24">
+        <path
+          d="M20 11V7H5a2 2 0 0 1 0-4h13v4M3 5v14q0 2 2 2h15v-5M21 11h-5a2.5 2.5 0 0 0 0 5h5z"
+        />
+      </symbol>
+      <symbol id="chevron" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="13" height="13" rx="3" />
+        <path d="M15 5V4q0-2-2-2H5Q2 2 2 5v8q0 2 3 2" />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M4 12h16m-7-7 7 7-7 7" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="bar">
+        <a class="brand" href="/" data-route
+          ><svg
+            width="32"
+            height="32"
+            viewBox="0 0 32 32"
+            fill="#304edc"
+            aria-hidden="true"
+          >
+            <path d="M0 9L16 1l16 8-16 8zM0 13l16 8 16-8v10l-16 8-16-8z" /></svg
+          >DeFi Primitives</a
+        >
+        <a class="product" href="/" data-route>Vault</a>
+        <span class="network">Devnet</span>
+        <button id="wallet-open" class="secondary compact">
+          Connect wallet
+        </button>
+      </div>
+    </header>
+    <main>
+      <a id="back" class="back" href="/" data-route hidden
+        ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>My
+        vaults</a
+      >
+      <div class="heading">
+        <h1 id="page-title" tabindex="-1">My vaults</h1>
+        <a class="primary" data-route id="new" href="/vaults/new"
+          ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M5 12h14M12 5v14" /></svg
+          >Create vault</a
+        >
+      </div>
+      <div class="notice" id="notice" hidden>
+        <div id="status" role="status" tabindex="-1"></div>
+        <div id="pending" hidden>
+          Check the pending transaction before submitting another.
+        </div>
+        <button id="check-pending" class="secondary compact" hidden>
+          Check pending transaction
+        </button>
+        <a id="transaction" hidden target="_blank" rel="noopener noreferrer"
+          >View transaction ↗</a
+        >
+      </div>
+      <section id="list-panel" aria-label="Vaults">
+        <div class="notice success" id="created" hidden>
+          <div>
+            <strong id="creation-confirmation" role="status"></strong>
+            <p id="created-hint"></p>
+          </div>
+          <div class="actions">
+            <a id="created-tx" target="_blank" rel="noopener noreferrer"
+              >Transaction ↗</a
+            ><a id="open-created" data-route>Open new vault →</a>
+          </div>
+        </div>
+        <div class="surface welcome" id="welcome">
+          <div>
+            <h2 id="welcome-title">Find your vaults</h2>
+            <p id="welcome-text">
+              Connect a wallet to see its vaults and available SOL. You don’t
+              need to sign to view balances.
+            </p>
+            <button id="discover" class="primary">
+              <svg class="icon" aria-hidden="true">
+                <use href="#wallet-icon" /></svg
+              >Connect wallet
+            </button>
+          </div>
+          <img src="/src/safe.svg" alt="" width="390" height="273" />
+        </div>
+        <div id="view-context" hidden>
+          <div>
+            <strong id="view-label"></strong>
+            <div id="view-wallet"></div>
+          </div>
+          <div class="actions">
+            <a href="/" data-route id="exit-view">Exit lookup</a
+            ><button class="secondary compact" id="list-refresh">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 11a8 8 0 1 0-2 7m2-13v6h-6" /></svg
+              >Refresh
+            </button>
+          </div>
+        </div>
+        <div id="results" class="surface" hidden>
+          <div class="state" id="list-state">
+            <div role="status" id="list-status"></div>
+            <button id="list-retry" class="secondary" hidden>Try again</button>
+          </div>
+          <div id="vault-list"></div>
+        </div>
+        <details id="lookup">
+          <summary>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.5" />
+              <path d="m16 16 6 6" /></svg
+            >Look up a public address<svg class="icon down" aria-hidden="true">
+              <use href="#chevron" />
+            </svg>
+          </summary>
+          <form id="search" class="surface">
+            <label for="lookup-kind">Look up by</label>
+            <select id="lookup-kind">
+              <option value="wallet">Wallet address</option>
+              <option value="vault">Vault address</option>
+            </select>
+            <label for="list-address">Public address</label>
+            <input
+              id="list-address"
+              placeholder="Paste a Solana address"
+              autocomplete="off"
+              spellcheck="false"
+              required
+              aria-describedby="search-help"
+            />
+            <button class="secondary" id="find">Find vaults</button>
+            <p id="search-help" class="hint">
+              Viewing an address doesn’t connect it or grant permission to
+              withdraw.
+            </p>
+          </form>
+        </details>
+      </section>
+      <section id="create-panel" hidden aria-label="New vault">
+        <form id="setup" class="layout">
+          <div class="surface pad stack">
+            <div>
+              <div class="line">
+                <h2>Primary wallet</h2>
+                <button class="text" type="button" id="primary-select">
+                  Connect wallet
+                </button>
+              </div>
+              <div id="primary-address"></div>
+              <p class="hint">
+                This wallet funds the vault and can authorize withdrawals. It
+                can only send vault funds to the recipient below.
+              </p>
+            </div>
+            <div>
+              <label for="recipient">Recipient address</label>
+              <textarea
+                id="recipient"
+                rows="2"
+                placeholder="Enter a different Solana wallet address"
+                required
+                autocomplete="off"
+                spellcheck="false"
+                aria-describedby="recipient-help"
+              ></textarea>
+              <p id="recipient-help" class="hint">
+                The recipient receives every withdrawal and doesn’t sign
+                creation. <strong>The vault can’t change this address.</strong>
+              </p>
+            </div>
+            <div>
+              <label for="initial">Initial deposit</label>
+              <div class="amount">
+                <input
+                  id="initial"
+                  inputmode="decimal"
+                  placeholder="0.00"
+                  required
+                  autocomplete="off"
+                  aria-describedby="deposit-help"
+                /><span>SOL</span>
+              </div>
+              <p id="deposit-help" class="hint">
+                Use devnet SOL only. Start with a small test deposit.
+              </p>
+            </div>
+            <details class="fold" id="backup-panel">
+              <summary>
+                Backup wallet
+                <span class="optional" id="backup-label">Optional</span
+                ><svg class="icon down" aria-hidden="true">
+                  <use href="#chevron" />
+                </svg>
+              </summary>
+              <p class="hint">
+                Both wallets sign creation. After that, either can authorize a
+                withdrawal to the same fixed recipient.
+              </p>
+              <button id="wallet-add" type="button" class="text">
+                Connect another wallet
+              </button>
+              <label for="backup">Choose a backup</label
+              ><select id="backup">
+                <option value="">No backup</option>
+              </select>
+              <div id="backup-address"></div>
+            </details>
+          </div>
+          <aside class="surface pad stack">
+            <div>
+              <h2>Creation costs</h2>
+              <dl class="costs">
+                <dt>Initial deposit</dt>
+                <dd id="estimate-deposit">—</dd>
+                <dt>Rent reserve</dt>
+                <dd id="estimate-reserve">Checking…</dd>
+                <dt>Network fee</dt>
+                <dd>At review</dd>
+              </dl>
+              <div class="subtotal">
+                <strong>Before fees</strong><strong id="subtotal">—</strong>
+              </div>
+              <p class="hint">
+                Only the deposit is available to withdraw. The reserve stays
+                locked. You’ll see an updated estimate before signing.
+              </p>
+            </div>
+            <label class="check"
+              ><input type="checkbox" required id="confirm-recipient" /><span
+                >I checked the full recipient address on a trusted device.</span
+              ></label
+            >
+            <button id="create" class="primary">Review creation →</button>
+          </aside>
+        </form>
+      </section>
+      <section id="manage-panel" hidden aria-label="Selected vault">
+        <div class="state surface" id="detail-state">
+          <div id="detail-status" role="status"></div>
+          <button class="secondary" id="load">Try again</button>
+        </div>
+        <div class="layout" id="vault-info" hidden>
+          <div class="surface pad stack">
+            <div>
+              <div class="line">
+                <span class="hint">Available to withdraw</span
+                ><button class="text" id="reload">Refresh</button>
+              </div>
+              <div class="balance">
+                <strong id="metric-spendable"></strong> SOL
+              </div>
+              <p class="hint" id="reserve-note"></p>
+            </div>
+            <div class="divided">
+              <h2>Fixed recipient</h2>
+              <div id="destination"></div>
+              <p class="hint">
+                All withdrawals go here. The vault can’t change this address.
+              </p>
+            </div>
+            <details class="fold access" id="access" open>
+              <summary>
+                Withdrawal wallets<svg class="icon down" aria-hidden="true">
+                  <use href="#chevron" />
+                </svg>
+              </summary>
+              <dl class="addresses" id="vault-details"></dl>
+            </details>
+            <details class="fold">
+              <summary>
+                Technical details<svg class="icon down" aria-hidden="true">
+                  <use href="#chevron" />
+                </svg>
+              </summary>
+              <dl class="addresses" id="technical"></dl>
+              <a id="program-link" target="_blank" rel="noopener noreferrer"
+                >View program on Explorer ↗</a
+              >
+            </details>
+          </div>
+          <aside class="surface pad stack">
+            <div class="switch" role="group" aria-label="Choose an action">
+              <button id="deposit-choice" aria-pressed="true">Deposit</button
+              ><button id="withdraw-choice" aria-pressed="false">
+                Withdraw
+              </button>
+            </div>
+            <div>
+              <strong id="role"></strong>
+              <p id="permissions" class="hint"></p>
+            </div>
+            <button class="primary" id="action-connect">Connect wallet</button>
+            <form id="operation" class="stack" hidden>
+              <div id="fixed" hidden>
+                <strong>Send only to</strong>
+                <div id="fixed-address"></div>
+              </div>
+              <div>
+                <div class="line">
+                  <label for="amount" id="amount-label">Deposit amount</label
+                  ><button id="full" type="button" class="text">Use max</button>
+                </div>
+                <div class="amount">
+                  <input
+                    id="amount"
+                    inputmode="decimal"
+                    placeholder="0.00"
+                    autocomplete="off"
+                    required
+                  /><span>SOL</span>
+                </div>
+              </div>
+              <label class="check" id="config"
+                ><input id="confirm-config" type="checkbox" required /><span
+                  >I verified the recipient and withdrawal wallets before
+                  depositing.</span
+                ></label
+              >
+              <button id="review-action" class="primary">Review deposit</button>
+            </form>
+          </aside>
+        </div>
+      </section>
+      <section id="missing" hidden>
+        <p>Check the address in the link or return to My vaults.</p>
+      </section>
+    </main>
+    <footer>
+      <span
+        ><strong>Solana devnet</strong> · Use test SOL only. Upgrade authority
+        remains enabled.</span
+      ><a
+        href="https://faucet.solana.com/"
+        target="_blank"
+        rel="noopener noreferrer"
+        >Get devnet SOL ↗</a
+      >
+    </footer>
+    <dialog id="wallet-dialog" aria-labelledby="wallet-title">
+      <div class="line">
+        <h2 id="wallet-title">Connect wallet</h2>
+        <button
+          id="wallet-close"
+          class="icon-button"
+          aria-label="Close wallet selector"
+        >
+          ×
+        </button>
+      </div>
+      <div id="account-box" hidden>
+        <label for="account">Active wallet · pays transaction fees</label
+        ><select id="account"></select>
+        <div id="active-address"></div>
+        <button class="text" id="disconnect">
+          Disconnect all from this app
+        </button>
+      </div>
+      <p id="wallet-help" class="hint"></p>
+      <div id="wallet-options"></div>
+      <p id="wallet-error" role="alert"></p>
+      <details id="other" class="fold">
+        <summary>
+          Other detected wallets<svg class="icon down" aria-hidden="true">
+            <use href="#chevron" />
+          </svg>
+        </summary>
+        <div class="actions">
+          <select id="wallet" aria-label="Available wallet"></select
+          ><button id="connect" class="secondary">Connect</button>
+        </div>
+      </details>
+    </dialog>
+    <dialog id="review" aria-labelledby="review-title">
+      <form method="dialog" class="stack">
+        <div>
+          <h2 id="review-title" tabindex="-1" autofocus>Review transaction</h2>
+          <p class="hint">
+            Simulation passed on Solana devnet. Upgrade authority remains
+            enabled.
+          </p>
+        </div>
+        <dl class="addresses" id="review-text"></dl>
+        <p class="hint" id="review-hint"></p>
+        <div class="actions">
+          <button value="cancel" class="secondary">Cancel</button
+          ><button value="confirm" class="primary">Continue to wallet</button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
