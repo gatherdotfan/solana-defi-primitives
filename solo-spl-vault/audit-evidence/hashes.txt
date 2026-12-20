@@ -1,0 +1,5 @@
+28561bb483f2dbb539efca3e9f7939cc14642f93afc369efbaf4d7dd17c309c2  solo-spl-vault/program/target/deploy/solo_spl_vault.so
+41c11c31b820720d430ec84f338795eb9e5c283e97310704be60a58ed53f8af1  solo-spl-vault/tests/cpi-caller/target/deploy/solo_spl_vault_cpi_caller.so
+7b44674b9704fa7640fbebfac68389f338b500b8c2bc29175c27ed66838b5a3c  /Users/haythem/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/litesvm-0.18.4/src/programs/elf/spl_token-3.5.0.so
+53e587eee80c786bcfba1450397d92179a0f01def776d19fb4ddf690d64431cc  /Users/haythem/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/litesvm-0.18.4/src/programs/elf/pinocchio_token_program.so
+6804554e69fd3a58caa191dc4a58f4c67223d30ca28ab8987f39fc18d2f7374d  /Users/haythem/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/litesvm-0.18.4/src/programs/elf/spl_associated_token_account-1.1.1.so

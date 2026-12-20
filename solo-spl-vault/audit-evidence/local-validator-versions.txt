@@ -1,0 +1,4 @@
+solana-test-validator 4.1.2 (src:182084b8; feat:c763ae0a, client:Agave)
+cargo-build-sbf 4.1.0
+platform-tools v1.54
+rustc 1.89.0

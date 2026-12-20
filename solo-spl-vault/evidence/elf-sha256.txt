@@ -1,0 +1,2 @@
+28561bb483f2dbb539efca3e9f7939cc14642f93afc369efbaf4d7dd17c309c2  /Users/haythem/Documents/projects/defi_primitives/solo-spl-vault/program/target/deploy/solo_spl_vault.so
+41c11c31b820720d430ec84f338795eb9e5c283e97310704be60a58ed53f8af1  /Users/haythem/Documents/projects/defi_primitives/solo-spl-vault/tests/cpi-caller/target/deploy/solo_spl_vault_cpi_caller.so

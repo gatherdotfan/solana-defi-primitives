@@ -1,0 +1,25 @@
+7b44674b9704fa7640fbebfac68389f338b500b8c2bc29175c27ed66838b5a3c  artifacts/token-fixtures/spl_token-3.5.0.so
+53e587eee80c786bcfba1450397d92179a0f01def776d19fb4ddf690d64431cc  artifacts/token-fixtures/pinocchio_token_program.so
+6804554e69fd3a58caa191dc4a58f4c67223d30ca28ab8987f39fc18d2f7374d  artifacts/token-fixtures/spl_associated_token_account-1.1.1.so
+Local-only run artifacts: /Users/haythem/Documents/projects/solo-spl-vault-audit-c606994/solo-spl-vault/artifacts/local-validator.RGkHKR
+Token uses upgradeable loader; programdata=3gvYRKWyXRR9xKWe1ZjPhLY5ZJRN7KDB4rFZFGoJfFk2 authority_option=1
+RPC vault and classic Token executable bytes match pinned local ELFs
+signature="zZh2o5YcqU7222W2zPgPAJeXYhsVGUe2dzotfscqsMdNyuhi2wgup6bt7eYRKqfLtanXRGwGcbxHdaweqSNbwxy" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":4,"status":{"Ok":null}}
+signature="DtMH2cfoFLVbtqYUz1mSprGpZaUeFiQc7pfcY3m8SdzGGHpYQfB2PH53Z5aUUTwLWvyFnu2TwuHphFqFQ4bNsgh" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":5,"status":{"Ok":null}}
+signature="25MZcmwVSNmCKHTdjhe5Gvd53j4esmjbN6XgyHhysRihxvakXqG92LDaJ4fyTBh8TzckDJcX9N8SVMPNyNVjofhG" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":6,"status":{"Ok":null}}
+signature="5xmvCQV6m5ai4YrzjttkdmVDq9Gdp3ysL5nzKAeveMTZdpbUci1QM1S5paZLGUzAQcsGEeom6tzsQwpMLoAfS5MA" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":7,"status":{"Ok":null}}
+signature="5K4yt278844CHJQukRENhedstGnDr6yRLekjiRJws8tUvBnVzu6Bj89bBhZcrrUdM31Sd4YbD772nzzwk9HXgLbu" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":8,"status":{"Ok":null}}
+signature="3qDeNEoDs62bKi9uB6YQQkwiKBhsdFZz7uwgWviXebcr2GyWPCvdfWsp2ELWhuWifSuiTUrbGGDJ6SVLgqJ86gPt" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":9,"status":{"Ok":null}}
+signature="4BySzf1JBWfc92AiMUE1Bw1k7rGnVafsCFuQqrauenavd5KzQrs7PMH9rtKzGTWDhUnSgnAiUqKWzHra7SCsySLq" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":10,"status":{"Ok":null}}
+signature="2TfYiUSpZye6Q37rpTMFDVccXhYKtsAkiX3jYnbKchSn9zkhEDiEyQpRaMjzS86rdLXdreb9s3tRTb3oEekLEtcH" status={"confirmationStatus":"confirmed","confirmations":1,"err":{"InstructionError":[0,{"Custom":15}]},"slot":11,"status":{"Err":{"InstructionError":[0,{"Custom":15}]}}}
+signature="419pSx5DAij45wYSKKMwf7BSaoVMDofTta5QgTg89ccnpVhdUCYoyeoJSU1WzQWkv5HqgE6Y4EgxnisrYGexP2S1" status={"confirmationStatus":"confirmed","confirmations":1,"err":{"InstructionError":[0,{"Custom":16}]},"slot":12,"status":{"Err":{"InstructionError":[0,{"Custom":16}]}}}
+signature="497Tyej1hbF77fxwMSptiKyJfkzsokDiohqFwEir5Xxs85DQ5juHbrWmzc8bS2uyc6gKySb8mkhMhVJq3mm9q1sy" status={"confirmationStatus":"confirmed","confirmations":1,"err":{"InstructionError":[0,{"Custom":19}]},"slot":13,"status":{"Err":{"InstructionError":[0,{"Custom":19}]}}}
+signature="Ewt6gxCRFmuHjnE89g4Uz97XKuwmxPyUT9NvQicw7FVKCqU2fSwMi5qQw36ivdpS4q8uz2MN3QjFbnGkKtAtKvV" status={"confirmationStatus":"confirmed","confirmations":1,"err":{"InstructionError":[1,{"Custom":19}]},"slot":14,"status":{"Err":{"InstructionError":[1,{"Custom":19}]}}}
+signature="eKhs8VsddgsrACjQgecfzrz5AsgkpLLEbBPoYTLQFkh2ae6xtWkheFBqxtBDSmLycSyuxXZfdxut5XwRoDd4cBU" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":15,"status":{"Ok":null}}
+signature="3DaZfHfWUgZ6cGLQSfcdo2QaEuFp7VdrXcv58bEKCrBte3AhGPfkLGzADVXjujsR2KwaM3iTNDWpb7nw3GyBovmD" status={"confirmationStatus":"confirmed","confirmations":1,"err":{"InstructionError":[0,{"Custom":10}]},"slot":16,"status":{"Err":{"InstructionError":[0,{"Custom":10}]}}}
+signature="4WZgU4MrwmzN3d86numvh4WLC4THNLEnyeXUotvFhsPwgD4JtXNsisAQ8arjoRPDdu6k6amvbXBsHs6wJrT3mcU5" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":17,"status":{"Ok":null}}
+signature="4nFwzDFU1MFJrQupxSmry1DVmr4WUD7RfVs3X6sx6wWFYAQAvj3jmc3U7u6UZ4qY5uJ4k71ZQCXxtUWBvreVXKrF" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":18,"status":{"Ok":null}}
+signature="mBJnu6y9N1udZYUUc4zd4j2LEbk8igiUU47XsyH9VA9EXytEqdWX1RK4nch2Jc4rPvNFCfgTDtfgcd53jVGLQT3" status={"confirmationStatus":"confirmed","confirmations":1,"err":null,"slot":19,"status":{"Ok":null}}
+PASS local validator lifecycle, confirmed failures, rollback, freeze/thaw, full withdrawal, immutable state
+28561bb483f2dbb539efca3e9f7939cc14642f93afc369efbaf4d7dd17c309c2  program/target/deploy/solo_spl_vault.so
+Complete; validator stopped on exit. Evidence: /Users/haythem/Documents/projects/solo-spl-vault-audit-c606994/solo-spl-vault/artifacts/local-validator.RGkHKR
