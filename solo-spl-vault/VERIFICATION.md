@@ -1,5 +1,13 @@
 # Verification
 
+## Current version-2 scope
+
+Recipient account address and token owner are now fixed at creation. State is
+212 bytes with `SOLOSPL2` / version 2; 180-byte version-1 state is rejected.
+See [the owner-check verification report](audit-notes/recipient-owner-followup.md) for
+current results and ELF hashes. Earlier logs and audit reports describe version 1
+and do not certify this version-2 binary. See SPEC.md for deployment compatibility.
+
 ## Reproduction
 
 Run `scripts/verify.sh` from any directory. Requires Rust/Cargo with Clippy,
@@ -19,7 +27,9 @@ campaign. Deterministic campaigns additionally use 0, 1, 42, 0xdeadbeef and u64:
 200 actions each; proptest runs 16 generated seeds with 50 actions each. Every
 step checks vault/recipient/donor token deltas, conservation, initialized state
 bytes and rejected-withdrawal rollback. Reinitialization is exercised as a
-sequence action. Failed transactions' payer fees are outside these invariants.
+sequence action. The main sequence campaign also executes real recipient-owner
+changes and restoration and requires owner equality for successful withdrawals.
+Failed transactions' payer fees are outside these invariants.
 
 ## Evidence and scope
 
@@ -39,7 +49,8 @@ in the same transaction and checks that all four tracked accounts revert.
 | unit | Exact wire lengths, layout roundtrip and malformed state, arithmetic, PDA seeds |
 | runtime | Single/dual authorities, partial/full withdrawals, deposits, multiple IDs, signer/address/state/PDA/decimals failures, delegate/close rechecks, Token-2022 rejection, native flag rejection, freeze/rollback/thaw, real initialization, atomic rollback |
 | nested_cpi | Primary PDA, backup PDA, both PDAs, unsigned calls, signer/writable privilege escalation, other-program PDA rejection |
-| sequences | Deterministic and proptest action sequences with exact balance and immutable-state checks |
+| sequences | Deterministic and proptest action sequences with exact balance, recipient-owner equality, restoration and immutable-state checks |
+| audit_runtime | Actual owner changes, close/recreate with different and original owners, both-authority mismatch rejection, legacy-state rejection, real ATA initialization and rollback |
 
 Adversarial state edits in tests (wrong stored decimals/bump, custody delegates,
 Token-2022 owner) are defensive validation tests, not claims that those states
@@ -53,7 +64,7 @@ by audit_runtime.rs against both pinned Token implementations.
 creation/withdrawal/deposit/rejection steps and traces. It proves `immutable`,
 `no_reinitialization`, `authorization`, `conservation`, `destination_confinement`,
 `positive_transfer`, `mint_confinement`, and `trace_immutable`, plus eight
-strengthening theorems listed below.
+strengthening theorems listed below and three version-2 owner-policy theorems.
 
 Conservation includes donor funds for external deposits. Destination confinement
 uses a complete single-mint ledger effect: only the configured destination can
@@ -66,7 +77,13 @@ rent, privileges, and creation signatures. These predicates are explicit premise
 not proofs of the Rust checks. Successful classic SPL Token transfers are modeled
 as exact debit/credit; runtime rollback is modeled as identity. The model excludes
 external recipient spending, minting/burning, freezing and account lifecycle
-changes; these can alter the environment between modeled operations. This is
+changes as explicit steps; these can alter the environment between modeled operations.
+The current token owner is an explicit Context field, which may vary between steps.
+Creation records it, and every withdrawal requires equality with immutable Config.
+`creation_records_recipient_owner`, `recipient_owner_confinement` and
+`changed_recipient_owner_rejected` prove these model properties. These do not prove
+exclusive control of received tokens: delegates and compromised owners remain outside
+the guarantee. This is
 not a Rust-to-Lean, compiler, sBPF, SPL Token or Solana runtime refinement proof.
 It does not prove availability or token economic value. Byte immutability follows
 from fixed configuration in the model and is separately checked in runtime tests.
@@ -74,7 +91,7 @@ from fixed configuration in the model and is separately checked in runtime tests
 The audit rejects custom axioms and proof placeholders and allows only the standard
 foundational axioms `propext`, `Classical.choice`, and `Quot.sound` in dependencies.
 
-## Local verification result — 2026-12-20
+## Historical version-1 verification result — 2026-12-20
 
 The complete script passed: 18 tests (8 runtime, 6 nested CPI, 2 sequence,
 2 unit), all three Clippy checks with `-D warnings`, Lean build and eight axiom
@@ -109,14 +126,14 @@ See REMEDIATION.md for follow-up changes, results and explicit exclusions.
 
 ## Strengthened formal model
 
-The model now audits 16 theorems. New results establish u64 balance-bound
+Version 1 audited 16 theorems; version 2 audits 19. New results establish u64 balance-bound
 preservation for steps and traces, conservation across traces, and a ledger/state
 correspondence theorem: given initial agreement at custody and recipient, the
 modeled ledger update agrees with resulting state balances and leaves all other
 keys unchanged. Creation explicitly requires both enabled signer identities and
 signature flags, rather than hiding them entirely in a runtime predicate.
 
-An explicit 180-byte model encoding has proved length and step/trace immutability.
+An explicit 212-byte version-2 model encoding has proved length and step/trace immutability.
 Keys are modeled as 256-bit integers encoded little-endian. No proof connects this
 representation to Rust's raw public-key arrays, no encoder/decoder roundtrip is
 proved, and no Rust/compiler refinement is claimed. Runtime authentication and
@@ -124,7 +141,7 @@ actual token semantics remain external premises. See
 [audit-notes/proof-strengthening.md](audit-notes/proof-strengthening.md).
 
 The verification script requires exactly one axiom report for every declared
-theorem and retains the original eight mandatory theorem names. New results
+theorem and requires all 19 currently claimed theorem names. New results
 cannot silently escape the axiom audit.
 
 ## Local validator
@@ -135,5 +152,5 @@ freeze/thaw, full withdrawal and immutable state on a disposable loopback Agave
 validator. The vault is loaded at genesis; no deployment transaction is used.
 RPC-loaded vault and Token ELF bytes are verified. See
 [LOCAL_VALIDATOR.md](LOCAL_VALIDATOR.md) for reproduction, execution evidence and
-remaining boundaries. The full in-process gate still runs 32 tests against each
-of two pinned Token implementations and now audits 16 Lean theorems.
+remaining boundaries. The full in-process gate runs 35 tests against each
+of two pinned Token implementations and audits 19 Lean theorems.

@@ -84,8 +84,10 @@ for line in lines:
         signature, status = line[len('signature='):].split(' status=', 1)
         transactions.append({'signature': json.loads(signature), 'status': json.loads(status)})
 assert any(line.startswith('PASS local validator') for line in lines)
-assert len(transactions) == 16
-assert sum(t['status']['err'] is None for t in transactions) == 11
+assert len(transactions) == 21
+assert len({t["signature"] for t in transactions}) == 21, "duplicate transaction signatures"
+assert all(t["status"]["confirmationStatus"] in ("confirmed", "finalized") for t in transactions)
+assert sum(t['status']['err'] is None for t in transactions) == 13
 (root / 'results.json').write_text(json.dumps({'passed': True, 'transactions': transactions}, indent=2)+'\n')
 PYRESULT
 shasum -a 256 program/target/deploy/solo_spl_vault.so | tee "$run_dir/program.sha256"

@@ -1,4 +1,4 @@
-# Solo SPL Vault — version 1
+# Solo SPL Vault — version 2
 
 An immutable, single-mint classic SPL Token custody vault. Either fixed enabled
 withdrawal authority may transfer exact positive amounts only to the fixed
@@ -53,6 +53,7 @@ Recipient must be non-executable, classic-Token-owned, exactly 165 bytes,
 initialized and unfrozen, match the mint, and have no native reserve. Its token
 owner must differ from primary, enabled backup and vault PDA. Recipient delegates
 and close authorities are permitted; they are outside vault custody policy.
+Store the recipient token owner in immutable state; no owner signature is required.
 
 The pre-created custody token account must meet the same token format/mint/state
 checks and have token owner equal to the vault PDA, delegate None, delegated amount
@@ -61,8 +62,8 @@ are checked without requiring stale payload bytes behind None to be zero.
 
 The state candidate must be System-owned, empty and non-executable. Program-owned
 state is AlreadyInitialized. Require canonical PDA and lamports at least the
-current Rent sysvar minimum for 180 bytes, and strictly positive. Signed System
-Allocate(180), then Assign(program_id), then write immutable state. No payer or
+current Rent sysvar minimum for 212 bytes, and strictly positive. Signed System
+Allocate(212), then Assign(program_id), then write immutable state. No payer or
 funding CPI occurs inside this program.
 
 ## Withdrawal
@@ -72,8 +73,9 @@ stored recipient, mint and custody addresses, an enabled signer, canonical PDA
 and stored bump. Recheck mint initialization and decimals; recheck recipient and
 custody token formats, unfrozen status and mint. Recheck custody PDA owner,
 **delegate None, delegated amount zero, and close authority None**, every time.
-Recipient token owner separation is creation-only: the fixed address is the
-promise, not a permanently fixed owner identity.
+Require the current recipient token owner to equal the owner recorded at creation;
+otherwise reject with `RecipientOwnerMismatch` before any CPI. Both the recipient
+account address and its token owner are immutable vault configuration.
 
 Reject zero amount, checked source underflow and checked destination overflow.
 Invoke classic Token TransferChecked (tag 12) with source, mint, destination,
@@ -81,12 +83,12 @@ and vault PDA authority, signing with the canonical seeds and stored decimals.
 No vault state bytes or lamports are changed. All token balances may be withdrawn,
 including down to zero. State/token-account rent remains locked.
 
-## State — exactly 180 bytes
+## State — exactly 212 bytes
 
 | Offset | Bytes | Field |
 |---|---|---|
-| 0 | 8 | ASCII SOLOSPL1 |
-| 8 | 1 | Version 1 |
+| 0 | 8 | ASCII SOLOSPL2 |
+| 8 | 1 | Version 2 |
 | 9 | 1 | Backup flag 0 or 1 |
 | 10 | 32 | Mint |
 | 42 | 1 | Decimals |
@@ -96,9 +98,11 @@ including down to zero. State/token-account rent remains locked.
 | 139 | 32 | Backup authority; zero when disabled |
 | 171 | 8 | Vault ID, LE |
 | 179 | 1 | Canonical bump |
+| 180 | 32 | Recipient token owner at creation |
 
 Decode rejects bad length/magic/version/flag, nonzero disabled-backup bytes,
 and aliases among mint, recipient, custody, primary and enabled backup.
+The stored recipient owner must differ from primary and enabled backup.
 No padding, casts or allocator. The serialized layout is independent of Rust
 struct layout.
 
@@ -116,6 +120,7 @@ struct layout.
 | 8 | InvalidMint | 18 | DecimalsMismatch |
 | 9 | InvalidRecipient | 19 | InsufficientFunds |
 | 10 | InvalidVaultTokenAccount | 20 | Overflow |
+| 21 | RecipientOwnerMismatch | | |
 
 Common order: decode, count, duplicate addresses. Creation: writable state,
 primary signature, optional backup signature, Token program, System program,
@@ -124,7 +129,7 @@ state candidate, canonical PDA, rent, CPIs, state write.
 Withdrawal: recipient writable, custody writable, signer, Token program,
 vault owner/executable, state decode, recipient address, mint address, custody
 address, authorization, canonical PDA/bump, mint validity, decimals, recipient
-format, custody format/permissions, zero amount, source subtraction, destination
+format, recipient owner equality, custody format/permissions, zero amount, source subtraction, destination
 addition, CPI. Thus malformed custody beats ZeroAmount, and malformed recipient
 beats malformed custody. Sysvar, borrow and CPI failures propagate unchanged;
 their error namespace is not this program's stable custom enum.
@@ -139,15 +144,18 @@ Initialize token owner to the derived vault PDA and provide no delegate or close
 authority. Prefer atomic token setup, state prefunding and CreateVault.
 
 Anyone can occupy an unused (recipient, mint, ID) without recipient consent.
-Verify stored authorities, mint, decimals, custody address and recipient before
+Verify stored authorities, mint, decimals, custody address, recipient and recipient owner before
 material funding; use another ID on collision. Confirm the recipient address
 out of band and execute a small deposit/withdraw/spend test first.
 
 Mint freeze authority can freeze source or destination, blocking withdrawals;
 thawing can restore liveness. Mint issuance/dilution, issuer policy and value are
 external risks. Recipient owner can change, delegate spending or close the token
-account; closure blocks withdrawal until a valid account exists again at the
-same address. An address reused with a new owner still receives withdrawals.
+account. Closure or an owner change blocks withdrawals until a valid account with
+the original owner exists again at the same address. A different owner at the
+same address cannot receive withdrawals. Restoration requires the relevant
+authority/account control and is not guaranteed. This check does not stop delegates
+from spending received tokens or protect a compromised recipient owner.
 No recovery or redirection exists. Losing all enabled authority control or
 recipient control may permanently strand assets.
 
@@ -159,3 +167,16 @@ token conservation and are charged even for failed transactions. Solana runtime
 transaction rollback is relied upon; runtime and token-program upgrades remain
 external boundaries. Never describe a deployment as immutable until loader
 upgrade-authority revocation and deployed ELF identity are verified off chain.
+
+## Version compatibility
+
+Version 2 uses 212 bytes, magic `SOLOSPL2` and version byte 2. Version 1's
+180-byte state is rejected; there is no migration instruction. Instruction data,
+account lists and PDA seeds are unchanged, but clients must use the new state
+length and rent minimum. Do not upgrade a deployment containing funded version-1
+vaults to this binary: those vaults would become unreadable. Use a separate program
+deployment for version 2 if any version-1 vaults exist.
+
+This policy is SPL-specific. Native `solo-vault` stores a destination address,
+without a separate token-owner field. Its creation-only System-owner check remains
+an intentional liveness choice; this change does not alter that contract.

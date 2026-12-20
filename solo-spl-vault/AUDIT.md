@@ -1,5 +1,9 @@
 # Independent execution audit — Solo SPL Vault
 
+> Historical version-1 record. Version 2 changes recipient-owner policy and state
+> layout; see [recipient-owner-v2.md](audit-notes/recipient-owner-v2.md) and SPEC.md.
+
+
 > Historical audit of c606994. Subsequent local follow-up changes and current
 > closure status are recorded in [REMEDIATION.md](REMEDIATION.md). The statements
 > below describe the original audit, before those changes.

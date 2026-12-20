@@ -1,7 +1,14 @@
 use proptest::prelude::*;
+use solana_instruction::{AccountMeta, Instruction};
+use solana_signer::Signer;
 use solo_spl_vault_tests::*;
 fn campaign(seed: u64, steps: usize) {
     let mut h = Harness::default();
+    let original_owner = h.stranger.pubkey();
+    let mut recipient = h.account(h.recipient);
+    recipient.data[32..64].copy_from_slice(original_owner.as_ref());
+    h.svm.set_account(h.recipient, recipient).unwrap();
+    let mut owner_key = 2u8;
     let mut rng = seed;
     let mut initialized = false;
     let mut v = 0u64;
@@ -12,7 +19,7 @@ fn campaign(seed: u64, steps: usize) {
         rng = rng
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        let op = (rng >> 32) % 5;
+        let op = (rng >> 32) % 7;
         let amount = (rng >> 40) % 300;
         let before = [
             h.account(h.vault),
@@ -42,10 +49,28 @@ fn campaign(seed: u64, steps: usize) {
             h.deposit(amount);
             v += amount;
             d -= amount;
+        } else if op >= 5 && initialized {
+            let new_key = if op == 5 { (rng % 2) as u8 } else { 2 };
+            let keys = [h.primary.pubkey(), h.backup.pubkey(), original_owner];
+            let mut data = vec![6, 2, 1];
+            data.extend(keys[new_key as usize].as_ref());
+            h.send(
+                Instruction {
+                    program_id: solo_spl_vault::TOKEN,
+                    accounts: vec![
+                        AccountMeta::new(h.recipient, false),
+                        AccountMeta::new_readonly(keys[owner_key as usize], true),
+                    ],
+                    data,
+                },
+                &[owner_key],
+            )
+            .unwrap();
+            owner_key = new_key;
         } else {
             let key = if op == 4 { 2 } else { (op % 2) as u8 };
             let result = h.send(h.withdraw_ix(amount, key), &[key]);
-            if initialized && key < 2 && amount > 0 && amount <= v {
+            if initialized && owner_key == 2 && key < 2 && amount > 0 && amount <= v {
                 result.unwrap();
                 v -= amount;
                 r += amount;

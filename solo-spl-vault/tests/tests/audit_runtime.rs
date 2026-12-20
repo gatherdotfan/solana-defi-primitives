@@ -39,18 +39,32 @@ fn audit_real_recipient_owner_change_and_close() {
     h.create(0, false);
     h.deposit(100);
     let state = h.account(h.vault);
-    // SetAuthority(AccountOwner), Some(primary); recipient separation is creation-only.
-    let mut data = vec![6, 2, 1];
-    data.extend(h.primary.pubkey().as_ref());
-    let ix = Instruction {
-        program_id: TOKEN,
-        accounts: vec![
-            AccountMeta::new(h.recipient, false),
-            AccountMeta::new_readonly(h.stranger.pubkey(), true),
-        ],
-        data,
+    assert_eq!(h.state().recipient_owner, h.stranger.pubkey().to_bytes());
+    // Real SetAuthority changes the owner without changing the account address.
+    let set_owner = |h: &Harness, current: Address, new: Address| {
+        let mut data = vec![6, 2, 1];
+        data.extend(new.as_ref());
+        Instruction {
+            program_id: TOKEN,
+            accounts: vec![
+                AccountMeta::new(h.recipient, false),
+                AccountMeta::new_readonly(current, true),
+            ],
+            data,
+        }
     };
-    h.send(ix, &[2]).unwrap();
+    h.send(set_owner(&h, h.stranger.pubkey(), h.primary.pubkey()), &[2])
+        .unwrap();
+    h.reject(
+        h.withdraw_ix(10, 0),
+        &[0],
+        Error::RecipientOwnerMismatch as u32,
+    );
+    assert_eq!(h.balance(h.custody), 100);
+    assert_eq!(h.balance(h.recipient), 0);
+    // Restoring the original owner permits a withdrawal again.
+    h.send(set_owner(&h, h.primary.pubkey(), h.stranger.pubkey()), &[0])
+        .unwrap();
     h.send(h.withdraw_ix(10, 0), &[0]).unwrap();
     assert_eq!(h.balance(h.recipient), 10);
     assert_eq!(h.account(h.vault), state);
@@ -64,21 +78,21 @@ fn audit_real_recipient_owner_change_and_close() {
             AccountMeta::new(h.recipient, false),
             AccountMeta::new_readonly(h.mint, false),
             AccountMeta::new(h.donor, false),
-            AccountMeta::new_readonly(h.primary.pubkey(), true),
+            AccountMeta::new_readonly(h.stranger.pubkey(), true),
         ],
         data,
     };
-    h.send(ix, &[0]).unwrap();
+    h.send(ix, &[2]).unwrap();
     let close = Instruction {
         program_id: TOKEN,
         accounts: vec![
             AccountMeta::new(h.recipient, false),
-            AccountMeta::new(h.primary.pubkey(), false),
-            AccountMeta::new_readonly(h.primary.pubkey(), true),
+            AccountMeta::new(h.stranger.pubkey(), false),
+            AccountMeta::new_readonly(h.stranger.pubkey(), true),
         ],
         data: vec![9],
     };
-    h.send(close, &[0]).unwrap();
+    h.send(close, &[2]).unwrap();
     let before = h.account(h.custody);
     let failure = h.send(h.withdraw_ix(1, 0), &[0]).unwrap_err();
     assert!(format!("{:?}", failure.err)
@@ -205,12 +219,67 @@ fn audit_recipient_recreation_same_address_new_owner() {
     h.svm
         .send_transaction(initialize(&h, h.backup.pubkey()))
         .unwrap();
+    h.reject(
+        h.withdraw_ix(50, 0),
+        &[0],
+        Error::RecipientOwnerMismatch as u32,
+    );
+    assert_eq!(h.balance(h.custody), 50);
+    assert_eq!(h.balance(h.recipient), 0);
+    assert_eq!(h.account(h.vault), state);
+    // Close the replacement and recreate at the same address with the original owner.
+    h.send(
+        Instruction {
+            program_id: TOKEN,
+            accounts: vec![
+                AccountMeta::new(h.recipient, false),
+                AccountMeta::new(h.backup.pubkey(), false),
+                AccountMeta::new_readonly(h.backup.pubkey(), true),
+            ],
+            data: vec![9],
+        },
+        &[1],
+    )
+    .unwrap();
+    h.svm.expire_blockhash();
+    h.svm
+        .send_transaction(initialize(&h, h.stranger.pubkey()))
+        .unwrap();
     h.send(h.withdraw_ix(50, 0), &[0]).unwrap();
     assert_eq!(h.balance(h.custody), 0);
     assert_eq!(h.balance(h.recipient), 50);
     assert_eq!(
         &h.account(h.recipient).data[32..64],
-        h.backup.pubkey().as_ref()
+        h.stranger.pubkey().as_ref()
     );
     assert_eq!(h.account(h.vault), state);
+}
+
+#[test]
+fn changed_owner_blocks_both_authorities_and_legacy_state_is_rejected() {
+    let mut h = classic_harness();
+    h.create(0, true);
+    h.deposit(20);
+    let original = h.account(h.recipient);
+    assert_eq!(h.state().recipient_owner, original.data[32..64]);
+    // Snapshot injection also covers a different cold owner (not an authority).
+    let mut changed = original.clone();
+    changed.data[32..64].copy_from_slice(&[99; 32]);
+    h.svm.set_account(h.recipient, changed).unwrap();
+    for key in [0, 1] {
+        h.reject(
+            h.withdraw_ix(1, key),
+            &[key],
+            Error::RecipientOwnerMismatch as u32,
+        );
+    }
+    h.svm.set_account(h.recipient, original).unwrap();
+    h.send(h.withdraw_ix(10, 0), &[0]).unwrap();
+    h.send(h.withdraw_ix(10, 1), &[1]).unwrap();
+    let mut legacy = h.account(h.vault);
+    legacy.data.truncate(180);
+    legacy.data[..8].copy_from_slice(b"SOLOSPL1");
+    legacy.data[8] = 1;
+    h.svm.set_account(h.vault, legacy).unwrap();
+    h.reject(h.withdraw_ix(1, 0), &[0], Error::InvalidState as u32);
 }

@@ -5,6 +5,7 @@ fn layout_and_rejections() {
         mint: [1; 32],
         decimals: 6,
         recipient: [2; 32],
+        recipient_owner: [6; 32],
         token: [3; 32],
         authority: [4; 32],
         backup: None,
@@ -12,19 +13,33 @@ fn layout_and_rejections() {
         bump: 255,
     };
     let d = s.encode();
-    assert_eq!(d.len(), 180);
+    assert_eq!(d.len(), 212);
     assert_eq!(State::decode(&d), Ok(s.clone()));
     for index in [0, 8, 9, 139] {
         let mut bad = d;
         bad[index] = 3;
         assert_eq!(State::decode(&bad), Err(Error::InvalidState));
     }
-    for len in 0..180 {
+    for len in 0..LEN {
         assert_eq!(State::decode(&d[..len]), Err(Error::InvalidState));
     }
+    let mut oversized = d.to_vec();
+    oversized.push(0);
+    assert_eq!(State::decode(&oversized), Err(Error::InvalidState));
     let mut bad = s.clone();
     bad.token = bad.mint;
     assert_eq!(State::decode(&bad.encode()), Err(Error::InvalidState));
+    assert_eq!(&d[180..212], &[6; 32]);
+    let mut legacy = d;
+    legacy[..8].copy_from_slice(b"SOLOSPL1");
+    legacy[8] = 1;
+    assert_eq!(State::decode(&legacy), Err(Error::InvalidState));
+    let mut bad_owner = s.clone();
+    bad_owner.recipient_owner = bad_owner.authority;
+    assert_eq!(State::decode(&bad_owner.encode()), Err(Error::InvalidState));
+    bad_owner.recipient_owner = [5; 32];
+    bad_owner.backup = Some([5; 32]);
+    assert_eq!(State::decode(&bad_owner.encode()), Err(Error::InvalidState));
     let mut dual = s;
     dual.backup = Some([5; 32]);
     assert_eq!(State::decode(&dual.encode()), Ok(dual));

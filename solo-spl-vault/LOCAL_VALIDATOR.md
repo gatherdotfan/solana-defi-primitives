@@ -18,7 +18,25 @@ or user's Solana CLI configuration is used. The launcher stops its own validator
 PID on success or failure. Ignored local ledger/key files are retained for diagnosis;
 they are disposable local-test keys, not wallet credentials.
 
-## Executed result
+## Version-2 owner-check lifecycle
+
+The current runner checks 21 landed transactions: 13 successes and eight expected
+failures. In addition to the original lifecycle below, it changes the recipient
+owner using real SetAuthority, verifies `RecipientOwnerMismatch` (21) for both
+primary and backup, restores the original owner, then completes both withdrawals.
+It also executes SetAuthority plus withdrawal in a single transaction and checks
+that failure at instruction 1 rolls back both operations. State and destination
+snapshots are compared immediately after every rejected transaction, including
+vault, custody, recipient and donor account data, lamports and metadata. Frozen
+custody must return error 10. The launcher requires 21 distinct confirmed/finalized
+transaction signatures.
+
+See [current verification evidence](audit-notes/recipient-owner-followup.md). The latest
+run's disposable keys and ledger were removed after stopping its validator;
+compact evidence is retained. The launcher itself retains failed-run files for
+manual diagnosis and cleanup.
+
+## Historical version-1 executed result
 
 Agave test-validator 4.1.2; cargo-build-sbf 4.1.0 / platform-tools v1.54. The compiled
 vault is the unchanged c606994 ELF. RPC checks compare its executable flag, loader
@@ -55,9 +73,10 @@ retained in the run directory printed in the log.
 ## Complementary proof and integration gate
 
 `scripts/verify.sh` remains the lighter in-process gate: both Token implementations,
-32 tests each, formatting/Clippy for all targets (including the local-validator
-example), sBPF builds and all 16 Lean theorem audits. Latest evidence is
-[strengthened-verification.log](audit-evidence/strengthened-verification.log).
+35 tests each, formatting/Clippy for all targets (including the local-validator
+example), sBPF builds and all 19 Lean theorem audits. Version-1 historical evidence is
+[strengthened-verification.log](audit-evidence/strengthened-verification.log);
+current results are in [recipient-owner-v2.md](audit-notes/recipient-owner-followup.md).
 The local-validator gate is separate because it requires binding local ports and
 starting a validator. Run both for this verification scope.
 

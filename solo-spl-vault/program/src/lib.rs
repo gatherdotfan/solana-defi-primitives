@@ -13,8 +13,8 @@ pinocchio::no_allocator!();
 #[cfg(not(feature = "no-entrypoint"))]
 pinocchio::nostd_panic_handler!();
 
-pub const LEN: usize = 180;
-pub const MAGIC: &[u8; 8] = b"SOLOSPL1";
+pub const LEN: usize = 212;
+pub const MAGIC: &[u8; 8] = b"SOLOSPL2";
 pub const SYSTEM: Address = Address::new_from_array([0; 32]);
 pub const SEED: &[u8] = b"solo-spl-vault";
 #[repr(u32)]
@@ -40,6 +40,7 @@ pub enum Error {
     DecimalsMismatch,
     InsufficientFunds,
     Overflow,
+    RecipientOwnerMismatch,
 }
 impl From<Error> for ProgramError {
     fn from(e: Error) -> Self {
@@ -70,6 +71,7 @@ pub struct State {
     pub decimals: u8,
     pub token: [u8; 32],
     pub recipient: [u8; 32],
+    pub recipient_owner: [u8; 32],
     pub authority: [u8; 32],
     pub backup: Option<[u8; 32]>,
     pub id: u64,
@@ -79,7 +81,7 @@ impl State {
     pub fn encode(&self) -> [u8; LEN] {
         let mut d = [0; LEN];
         d[..8].copy_from_slice(MAGIC);
-        d[8] = 1;
+        d[8] = 2;
         d[9] = self.backup.is_some() as u8;
         d[10..42].copy_from_slice(&self.mint);
         d[42] = self.decimals;
@@ -91,10 +93,11 @@ impl State {
         }
         d[171..179].copy_from_slice(&self.id.to_le_bytes());
         d[179] = self.bump;
+        d[180..212].copy_from_slice(&self.recipient_owner);
         d
     }
     pub fn decode(d: &[u8]) -> Result<Self> {
-        if d.len() != LEN || &d[..8] != MAGIC || d[8] != 1 || d[9] > 1 {
+        if d.len() != LEN || &d[..8] != MAGIC || d[8] != 2 || d[9] > 1 {
             return Err(Error::InvalidState);
         }
         let s = Self {
@@ -102,6 +105,7 @@ impl State {
             decimals: d[42],
             token: d[75..107].try_into().unwrap(),
             recipient: d[43..75].try_into().unwrap(),
+            recipient_owner: d[180..212].try_into().unwrap(),
             authority: d[107..139].try_into().unwrap(),
             backup: if d[9] == 1 {
                 Some(d[139..171].try_into().unwrap())
@@ -111,7 +115,9 @@ impl State {
             id: u64::from_le_bytes(d[171..179].try_into().unwrap()),
             bump: d[179],
         };
-        if s.recipient == s.authority
+        if s.recipient_owner == s.authority
+            || s.backup == Some(s.recipient_owner)
+            || s.recipient == s.authority
             || s.backup
                 .is_some_and(|b| b == s.recipient || b == s.authority)
             || (s.backup.is_none() && d[139..171] != [0; 32])
@@ -287,6 +293,7 @@ pub fn process_instruction(
                 decimals,
                 token: *custody.address().as_array(),
                 recipient: *recipient.address().as_array(),
+                recipient_owner: owner,
                 authority: *authority.address().as_array(),
                 backup: if backup {
                     Some(*rest[6].address().as_array())
@@ -368,7 +375,10 @@ pub fn process_instruction(
             if mint_decimals(mint)? != state.decimals {
                 return Err(Error::DecimalsMismatch.into());
             }
-            let (_, r) = token(recipient, mint.address(), None)?;
+            let (owner, r) = token(recipient, mint.address(), None)?;
+            if owner != state.recipient_owner {
+                return Err(Error::RecipientOwnerMismatch.into());
+            }
             let (_, v) = token(custody, mint.address(), Some(vault.address()))?;
             balances(v, r, amount)?;
             let id_bytes = state.id.to_le_bytes();

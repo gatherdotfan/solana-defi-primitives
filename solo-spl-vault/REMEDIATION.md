@@ -1,5 +1,9 @@
 # Audit follow-up and disposition
 
+> Historical version-1 record. Version 2 changes recipient-owner policy and state
+> layout; see [recipient-owner-v2.md](audit-notes/recipient-owner-v2.md) and SPEC.md.
+
+
 Local follow-up to the independent audit of c606994. Changes are in the detached
 `solo-spl-vault-audit-c606994` worktree only, uncommitted and unpushed. No production
 program or protected primitive was modified. The original audit/evidence is retained.

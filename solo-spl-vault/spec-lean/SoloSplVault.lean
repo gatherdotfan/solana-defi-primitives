@@ -5,6 +5,7 @@ def maxTokens : Nat := 2^64 - 1
 structure Config where
   mint : Key
   recipient : Key
+  recipientOwner : Key
   custody : Key
   authority : Key
   backup : Option Key
@@ -23,6 +24,7 @@ structure Context where
   signed : Bool
   mint : Key
   recipient : Key
+  recipientOwner : Key
   custody : Key
   /-- Runtime checks: exact ABI, privileges, owners, valid token layouts, canonical
       PDA, unfrozen non-native accounts and clean custody permissions. -/
@@ -41,6 +43,7 @@ structure WithdrawAllowed (s : State) (c : Config) (e : Context) (n : Nat) : Pro
   runtime : e.runtimeValid
   mint : e.mint = c.mint
   recipient : e.recipient = c.recipient
+  recipientOwner : e.recipientOwner = c.recipientOwner
   custody : e.custody = c.custody
   separated : c.custody ≠ c.recipient
   positive : 0 < n
@@ -54,8 +57,11 @@ structure CreateAllowed (s : State) (c : Config) (e : Context) : Prop where
   backup : e.backupSigner = c.backup
   backupSigned : c.backup.isSome = true → e.backupSigned = true
   recipient : e.recipient = c.recipient
+  recipientOwner : e.recipientOwner = c.recipientOwner
   mint : e.mint = c.mint
   custody : e.custody = c.custody
+  ownerSeparated : c.recipientOwner ≠ c.authority ∧
+    ∀ b, c.backup = some b → c.recipientOwner ≠ b
   separated : c.authority ≠ c.recipient ∧ c.custody ≠ c.recipient ∧
     ∀ b, c.backup = some b → b ≠ c.authority ∧ b ≠ c.recipient
 
@@ -204,14 +210,14 @@ def leBytes (width value : Nat) : List (Fin 256) :=
   (List.range width).map (fun i => ⟨value / 256^i % 256, Nat.mod_lt _ (by decide)⟩)
 
 def configBytes (c : Config) : List (Fin 256) :=
-  [83, 79, 76, 79, 83, 80, 76, 49, 1, if c.backup.isSome then 1 else 0] ++
+  [83, 79, 76, 79, 83, 80, 76, 50, 2, if c.backup.isSome then 1 else 0] ++
   leBytes 32 c.mint.val ++ [c.decimals] ++
   leBytes 32 c.recipient.val ++ leBytes 32 c.custody.val ++
   leBytes 32 c.authority.val ++
   leBytes 32 (c.backup.map Fin.val |>.getD 0) ++
-  leBytes 8 c.vaultId.val ++ [c.bump]
+  leBytes 8 c.vaultId.val ++ [c.bump] ++ leBytes 32 c.recipientOwner.val
 
-theorem configBytes_length (c : Config) : (configBytes c).length = 180 := by
+theorem configBytes_length (c : Config) : (configBytes c).length = 212 := by
   simp [configBytes, leBytes]
 
 def stateBytes (s : State) : Option (List (Fin 256)) := s.config.map configBytes
@@ -224,6 +230,28 @@ theorem trace_bytes_immutable {s t c} (h : Trace s t)
     (initialized : s.config = some c) : stateBytes t = stateBytes s := by
   simp [stateBytes, initialized, trace_immutable h initialized]
 
+/-- The runtime-supplied current token owner must equal the immutable owner. -/
+theorem recipient_owner_confinement {e s t n} (h : Step e s (.withdraw n) t) :
+    ∃ c, s.config = some c ∧ e.recipientOwner = c.recipientOwner := by
+  cases h with
+  | withdraw c n allowed => exact ⟨c, allowed.initialized, allowed.recipientOwner⟩
+
+theorem changed_recipient_owner_rejected {e s t n c}
+    (initialized : s.config = some c) (changed : e.recipientOwner ≠ c.recipientOwner) :
+    ¬ Step e s (.withdraw n) t := by
+  intro h
+  obtain ⟨stored, hs, ho⟩ := recipient_owner_confinement h
+  have same : stored = c := Option.some.inj (hs.symm.trans initialized)
+  exact changed (same ▸ ho)
+
+theorem creation_records_recipient_owner {e s t c} (h : Step e s (.create c) t) :
+    t.config = some c ∧ e.recipientOwner = c.recipientOwner := by
+  cases h with
+  | create c allowed => exact ⟨rfl, allowed.recipientOwner⟩
+
+#print axioms recipient_owner_confinement
+#print axioms changed_recipient_owner_rejected
+#print axioms creation_records_recipient_owner
 #print axioms immutable
 #print axioms no_reinitialization
 #print axioms authorization

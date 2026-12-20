@@ -1,6 +1,7 @@
 //! Both caller and callee execute compiled sBPF. Signature verification stays enabled.
 use solana_address::Address;
 use solana_instruction::{AccountMeta, Instruction};
+use solana_signer::Signer;
 use solo_spl_vault::Error;
 use solo_spl_vault_tests::*;
 
@@ -205,4 +206,102 @@ fn other_programs_signed_pda_is_not_an_authority() {
         &[],
         Error::Unauthorized as u32,
     );
+}
+
+#[test]
+fn nested_creation_rejects_recipient_owned_by_either_authority_or_vault() {
+    for role in 0..3 {
+        let mut h = harness();
+        let owner = match role {
+            0 | 1 => authority(CALLER, role),
+            _ => h.vault,
+        };
+        let mut recipient = h.account(h.recipient);
+        recipient.data[32..64].copy_from_slice(owner.as_ref());
+        h.svm.set_account(h.recipient, recipient).unwrap();
+        h.reject(
+            wrap(create(&h, true, true), CALLER, 3),
+            &[],
+            Error::InvalidRecipient as u32,
+        );
+    }
+}
+
+#[test]
+fn nested_owner_change_blocks_both_pdas_until_original_owner_restored() {
+    let mut h = harness();
+    // Only the starting fixture is injected. Owner changes use real SetAuthority.
+    let original_owner = h.stranger.pubkey();
+    let mut recipient = h.account(h.recipient);
+    recipient.data[32..64].copy_from_slice(original_owner.as_ref());
+    h.svm.set_account(h.recipient, recipient).unwrap();
+    h.send(wrap(create(&h, true, true), CALLER, 3), &[])
+        .unwrap();
+    assert_eq!(h.state().recipient_owner, original_owner.to_bytes());
+    let state = h.account(h.vault);
+    let set_owner = |h: &Harness, current: Address, new: Address| {
+        let mut data = vec![6, 2, 1];
+        data.extend(new.as_ref());
+        Instruction {
+            program_id: solo_spl_vault::TOKEN,
+            accounts: vec![
+                AccountMeta::new(h.recipient, false),
+                AccountMeta::new_readonly(current, true),
+            ],
+            data,
+        }
+    };
+    h.send(set_owner(&h, original_owner, h.primary.pubkey()), &[2])
+        .unwrap();
+    for role in [0, 1] {
+        let before = [
+            h.account(h.vault),
+            h.account(h.custody),
+            h.account(h.recipient),
+            h.account(h.donor),
+        ];
+        let failure = h
+            .send(
+                wrap(withdraw(&h, CALLER, role, 500), CALLER, 1 << role),
+                &[],
+            )
+            .unwrap_err();
+        assert_eq!(
+            format!("{:?}", failure.err),
+            "InstructionError(0, Custom(21))"
+        );
+        assert!(failure
+            .meta
+            .logs
+            .iter()
+            .any(|line| line == &format!("Program {PROGRAM} invoke [2]")));
+        assert!(!failure
+            .meta
+            .logs
+            .iter()
+            .any(|line| line.starts_with(&format!("Program {} invoke [", solo_spl_vault::TOKEN))));
+        assert_eq!(
+            before,
+            [
+                h.account(h.vault),
+                h.account(h.custody),
+                h.account(h.recipient),
+                h.account(h.donor)
+            ]
+        );
+    }
+    h.send(set_owner(&h, h.primary.pubkey(), original_owner), &[0])
+        .unwrap();
+    for role in [0, 1] {
+        let result = h
+            .send(
+                wrap(withdraw(&h, CALLER, role, 500), CALLER, 1 << role),
+                &[],
+            )
+            .unwrap();
+        assert_nested(&result.logs, false);
+    }
+    assert_eq!(h.balance(h.custody), 0);
+    assert_eq!(h.balance(h.recipient), 1000);
+    assert_eq!(h.account(h.vault), state);
 }

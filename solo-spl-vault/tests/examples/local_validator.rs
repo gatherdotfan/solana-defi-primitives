@@ -277,7 +277,7 @@ fn main() {
         false,
     );
     let state = bytes(&rpc, vault);
-    assert_eq!(state.len(), 180);
+    assert_eq!(state.len(), solo_spl_vault::LEN);
     let mut transfer = 100u64.to_le_bytes().to_vec();
     transfer.push(6);
     send(
@@ -312,13 +312,19 @@ fn main() {
             data,
         }
     };
+    // Full account snapshots exclude only the fee payer, whose fees are expected.
+    let snapshot = || {
+        [vault, custody.pubkey(), recipient.pubkey(), donor.pubkey()].map(|key| rpc.account(key))
+    };
     for (n, key, extra) in [
         (1, payer.pubkey(), None),
         (0, primary.pubkey(), Some(&primary)),
         (101, primary.pubkey(), Some(&primary)),
     ] {
         let keys = extra.into_iter().collect::<Vec<_>>();
+        let before = snapshot();
         let error = send(&rpc, &payer, vec![withdraw(n, key)], &keys, true);
+        assert_eq!(snapshot(), before);
         assert_eq!(
             error,
             json!({"InstructionError":[0,{"Custom":if n==0 {16} else if n==101 {19} else {15}}]})
@@ -327,6 +333,66 @@ fn main() {
         assert_eq!(amount(&rpc, custody.pubkey()), 100);
         assert_eq!(amount(&rpc, recipient.pubkey()), 0);
     }
+    assert_eq!(
+        solo_spl_vault::State::decode(&state)
+            .unwrap()
+            .recipient_owner,
+        owner.pubkey().to_bytes()
+    );
+    let set_owner = |current: Address, new: Address| {
+        let mut tail = vec![2, 1];
+        tail.extend(new.as_ref());
+        token_ix(
+            6,
+            vec![
+                AccountMeta::new(recipient.pubkey(), false),
+                AccountMeta::new_readonly(current, true),
+            ],
+            tail,
+        )
+    };
+    // Ownership change and rejected withdrawal in one transaction must both roll back.
+    let original_recipient = bytes(&rpc, recipient.pubkey());
+    let before = snapshot();
+    let error = send(
+        &rpc,
+        &payer,
+        vec![
+            set_owner(owner.pubkey(), primary.pubkey()),
+            withdraw(1, primary.pubkey()),
+        ],
+        &[&owner, &primary],
+        true,
+    );
+    assert_eq!(snapshot(), before);
+    assert_eq!(error, json!({"InstructionError":[1,{"Custom":21}]}));
+    assert_eq!(bytes(&rpc, recipient.pubkey()), original_recipient);
+    send(
+        &rpc,
+        &payer,
+        vec![set_owner(owner.pubkey(), primary.pubkey())],
+        &[&owner],
+        false,
+    );
+    let changed_recipient = bytes(&rpc, recipient.pubkey());
+    for key in [&primary, &backup] {
+        let before = snapshot();
+        let error = send(&rpc, &payer, vec![withdraw(1, key.pubkey())], &[key], true);
+        assert_eq!(snapshot(), before);
+        assert_eq!(error, json!({"InstructionError":[0,{"Custom":21}]}));
+        assert_eq!(bytes(&rpc, vault), state);
+        assert_eq!(bytes(&rpc, recipient.pubkey()), changed_recipient);
+        assert_eq!(amount(&rpc, custody.pubkey()), 100);
+    }
+    send(
+        &rpc,
+        &payer,
+        vec![set_owner(primary.pubkey(), owner.pubkey())],
+        &[&primary],
+        false,
+    );
+    assert_eq!(bytes(&rpc, recipient.pubkey()), original_recipient);
+    let before = snapshot();
     let rollback_error = send(
         &rpc,
         &payer,
@@ -337,6 +403,7 @@ fn main() {
         &[&primary],
         true,
     );
+    assert_eq!(snapshot(), before);
     assert_eq!(amount(&rpc, custody.pubkey()), 100);
     assert_eq!(amount(&rpc, recipient.pubkey()), 0);
     assert_eq!(
@@ -356,13 +423,16 @@ fn main() {
         )
     };
     send(&rpc, &payer, vec![frozen(10)], &[], false);
-    send(
+    let before = snapshot();
+    let error = send(
         &rpc,
         &payer,
         vec![withdraw(2, primary.pubkey())],
         &[&primary],
         true,
     );
+    assert_eq!(snapshot(), before);
+    assert_eq!(error, json!({"InstructionError":[0,{"Custom":10}]}));
     send(&rpc, &payer, vec![frozen(11)], &[], false);
     send(
         &rpc,
@@ -382,5 +452,5 @@ fn main() {
     assert_eq!(amount(&rpc, recipient.pubkey()), 100);
     assert_eq!(amount(&rpc, donor.pubkey()), 0);
     assert_eq!(bytes(&rpc, vault), state);
-    println!("PASS local validator lifecycle, confirmed failures, rollback, freeze/thaw, full withdrawal, immutable state");
+    println!("PASS local validator lifecycle, confirmed failures, rollback, recipient owner confinement/restoration, freeze/thaw, full withdrawal, immutable state");
 }

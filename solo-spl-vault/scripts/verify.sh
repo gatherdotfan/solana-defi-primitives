@@ -31,7 +31,11 @@ lines=[line for line in text.splitlines() if 'axioms' in line]
 source=Path('spec-lean/SoloSplVault.lean').read_text()
 declared=set(re.findall(r'^theorem\s+(\w+)', source, re.MULTILINE))
 required={'immutable','no_reinitialization','authorization','conservation',
-          'destination_confinement','positive_transfer','mint_confinement','trace_immutable'}
+          'destination_confinement','positive_transfer','mint_confinement','trace_immutable',
+          'creation_authorization','step_wellFormed','trace_wellFormed','trace_conservation',
+          'withdrawal_ledger_correspondence','configBytes_length','step_bytes_immutable',
+          'trace_bytes_immutable','creation_records_recipient_owner',
+          'recipient_owner_confinement','changed_recipient_owner_rejected'}
 assert required <= declared, required - declared
 reported=[re.search(r"'SoloSplVault\.(\w+)'",line).group(1) for line in lines]
 assert len(reported)==len(set(reported)), 'duplicate axiom reports'

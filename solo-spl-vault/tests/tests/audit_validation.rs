@@ -1,5 +1,5 @@
 //! Independent validation audit. Injected states test defensive checks, not reachability.
-use solo_spl_vault::Error;
+use solo_spl_vault::{Error, LEN};
 use solo_spl_vault_tests::Harness;
 
 #[test]
@@ -81,7 +81,7 @@ fn audit_every_state_length_and_disabled_backup_tail() {
     let mut h = Harness::default();
     h.create(0, false);
     let original = h.account(h.vault);
-    for length in [0, 1, 8, 9, 10, 179, 181, 512] {
+    for length in [0, 1, 8, 9, 10, 179, 180, 181, LEN - 1, LEN + 1, 512] {
         let mut a = original.clone();
         a.data.resize(length, 0);
         h.svm.set_account(h.vault, a).unwrap();
