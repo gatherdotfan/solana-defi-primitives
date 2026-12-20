@@ -9,8 +9,8 @@ Solana cargo-build-sbf/platform-tools, Python 3, shasum and the Lean version in
 Lake executable. Lockfiles are committed inputs; verification uses `--locked`.
 
 The script builds both sBPF ELFs, checks formatting and Clippy with `-D warnings`
-for all three crates, runs the test suite, builds Lean, audits all eight theorem
-axiom reports, and prints SHA-256 for both ELFs. The program uses cdylib and rlib
+for all three crates, runs the test suite, builds Lean, audits every declared theorem
+axiom report, and prints SHA-256 for both ELFs. The program uses cdylib and rlib
 for deployment and host tests; build-sbf warns that this disables LTO. This is a
 build-tool warning, not a suppressed Clippy warning.
 
@@ -24,8 +24,10 @@ sequence action. Failed transactions' payer fees are outside these invariants.
 ## Evidence and scope
 
 Tests run the compiled vault and nested caller ELFs in LiteSVM with signature
-verification enabled. Classic Token is LiteSVM's bundled executable program,
-not a mocked transfer function. Most tests inject valid initial mint/token
+verification enabled. The verification gate explicitly loads hash-pinned original SPL Token 3.5.0 and
+p-token ELFs from locked LiteSVM 0.18.4 and runs the entire suite against each.
+The ATA ELF is also selected explicitly and hash-pinned. No mocked transfer
+function is used. See scripts/token-fixtures.py for the expected hashes. Most tests inject valid initial mint/token
 snapshots for isolation; a separate test runs actual System allocation and SPL
 InitializeAccount3 followed by vault creation in one signed transaction.
 Freeze/thaw and third-party deposits execute real classic Token instructions.
@@ -42,15 +44,16 @@ in the same transaction and checks that all four tracked accounts revert.
 Adversarial state edits in tests (wrong stored decimals/bump, custody delegates,
 Token-2022 owner) are defensive validation tests, not claims that those states
 are reachable through this program. No live-cluster deployment or upgrade
-revocation has been performed. ATA compatibility follows the ordinary classic
-Token account interface; the real initialization test uses a regular account.
+revocation has been performed. ATA compatibility and recipient closure/recreation are additionally executed
+by audit_runtime.rs against both pinned Token implementations.
 
 ## Lean abstraction boundary
 
 `SoloSplVault.lean` defines fixed configuration, balances, authenticated context,
 creation/withdrawal/deposit/rejection steps and traces. It proves `immutable`,
 `no_reinitialization`, `authorization`, `conservation`, `destination_confinement`,
-`positive_transfer`, `mint_confinement`, and `trace_immutable`.
+`positive_transfer`, `mint_confinement`, and `trace_immutable`, plus eight
+strengthening theorems listed below.
 
 Conservation includes donor funds for external deposits. Destination confinement
 uses a complete single-mint ledger effect: only the configured destination can
@@ -90,3 +93,47 @@ Branch `codex/solo-spl-vault` was created from `codex/solo-vault` at `d1de5de`.
 Neither `solo-vault/` nor `vault-v1/` was edited. Other worktrees may subsequently
 advance the source branch independently; this primitive has no dependency on
 those subsequent changes.
+
+## Audit follow-up verification
+
+The current script resolves fixtures through locked Cargo metadata, checks their
+SHA-256 against fixed expected values, prints the identities, and runs all tests
+against both SPL Token 3.5.0 and p-token. A hash mismatch fails the gate before
+tests run. Direct cargo test runs require SOLO_SPL_TOKEN_SO, SOLO_SPL_ATA_SO and
+AUDIT_CLASSIC_TOKEN_SO; prefer scripts/verify.sh, which sets them automatically.
+The latter variable is a historical audit name and selects the current matrix
+ELF, including p-token on the second pass.
+
+The original audit and its evidence remain historical records for c606994.
+See REMEDIATION.md for follow-up changes, results and explicit exclusions.
+
+## Strengthened formal model
+
+The model now audits 16 theorems. New results establish u64 balance-bound
+preservation for steps and traces, conservation across traces, and a ledger/state
+correspondence theorem: given initial agreement at custody and recipient, the
+modeled ledger update agrees with resulting state balances and leaves all other
+keys unchanged. Creation explicitly requires both enabled signer identities and
+signature flags, rather than hiding them entirely in a runtime predicate.
+
+An explicit 180-byte model encoding has proved length and step/trace immutability.
+Keys are modeled as 256-bit integers encoded little-endian. No proof connects this
+representation to Rust's raw public-key arrays, no encoder/decoder roundtrip is
+proved, and no Rust/compiler refinement is claimed. Runtime authentication and
+actual token semantics remain external premises. See
+[audit-notes/proof-strengthening.md](audit-notes/proof-strengthening.md).
+
+The verification script requires exactly one axiom report for every declared
+theorem and retains the original eight mandatory theorem names. New results
+cannot silently escape the axiom audit.
+
+## Local validator
+
+A separate `scripts/local-validator.sh` gate now exercises real mint/account
+initialization, deposits, both authorities, exact confirmed failures, rollback,
+freeze/thaw, full withdrawal and immutable state on a disposable loopback Agave
+validator. The vault is loaded at genesis; no deployment transaction is used.
+RPC-loaded vault and Token ELF bytes are verified. See
+[LOCAL_VALIDATOR.md](LOCAL_VALIDATOR.md) for reproduction, execution evidence and
+remaining boundaries. The full in-process gate still runs 32 tests against each
+of two pinned Token implementations and now audits 16 Lean theorems.

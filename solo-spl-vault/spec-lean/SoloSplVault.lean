@@ -30,6 +30,8 @@ structure Context where
   /-- Creation additionally checks System-empty state, current rent, separated
       keys and recipient owner, and both enabled authority signatures. -/
   creationValid : Config → Prop
+  backupSigner : Option Key
+  backupSigned : Bool
 
 def Authorized (c : Config) (e : Context) : Prop :=
   e.signed = true ∧ (e.signer = c.authority ∨ c.backup = some e.signer)
@@ -44,13 +46,26 @@ structure WithdrawAllowed (s : State) (c : Config) (e : Context) (n : Nat) : Pro
   positive : 0 < n
   available : n ≤ s.vault
   bounded : s.recipient + n ≤ maxTokens
+structure CreateAllowed (s : State) (c : Config) (e : Context) : Prop where
+  empty : s.config = none
+  runtime : e.creationValid c
+  primary : e.signer = c.authority
+  primarySigned : e.signed = true
+  backup : e.backupSigner = c.backup
+  backupSigned : c.backup.isSome = true → e.backupSigned = true
+  recipient : e.recipient = c.recipient
+  mint : e.mint = c.mint
+  custody : e.custody = c.custody
+  separated : c.authority ≠ c.recipient ∧ c.custody ≠ c.recipient ∧
+    ∀ b, c.backup = some b → b ≠ c.authority ∧ b ≠ c.recipient
+
 inductive Action where
   | create (c : Config)
   | withdraw (n : Nat)
   | deposit (n : Nat)
   | reject
 inductive Step (e : Context) : State → Action → State → Prop where
-  | create (s c) (empty : s.config = none) (valid : e.creationValid c) :
+  | create (s c) (allowed : CreateAllowed s c e) :
       Step e s (.create c) { s with config := some c }
   | withdraw (s c n) (allowed : WithdrawAllowed s c e n) :
       Step e s (.withdraw n) { s with vault := s.vault - n, recipient := s.recipient + n }
@@ -61,7 +76,7 @@ inductive Step (e : Context) : State → Action → State → Prop where
 theorem immutable {e s a t c} (h : Step e s a t) (initialized : s.config = some c) :
     t.config = some c := by
   cases h with
-  | create s c empty => simp_all
+  | create c allowed => have h := allowed.empty; simp_all
   | withdraw => exact initialized
   | deposit => exact initialized
   | reject => exact initialized
@@ -70,7 +85,7 @@ theorem no_reinitialization {e s t c newConfig} (initialized : s.config = some c
     ¬ Step e s (.create newConfig) t := by
   intro h
   cases h with
-  | create s c empty => simp_all
+  | create c allowed => have h := allowed.empty; simp_all
 
 theorem authorization {e s a t} (h : Step e s a t) (decreased : t.vault < s.vault) :
     ∃ c, s.config = some c ∧ Authorized c e := by
@@ -127,6 +142,88 @@ theorem trace_immutable {s t c} (h : Trace s t) (initialized : s.config = some c
   | refl => exact initialized
   | next step _ ih => exact ih (immutable step initialized)
 
+theorem creation_authorization {e s t c} (h : Step e s (.create c) t) :
+    e.signer = c.authority ∧ e.signed = true ∧
+      e.backupSigner = c.backup ∧ (c.backup.isSome = true → e.backupSigned = true) := by
+  cases h with
+  | create c allowed =>
+    exact ⟨allowed.primary, allowed.primarySigned, allowed.backup, allowed.backupSigned⟩
+
+/-- The modeled balances lie in the classic token account u64 range. -/
+def WellFormed (s : State) : Prop :=
+  s.vault ≤ maxTokens ∧ s.recipient ≤ maxTokens ∧ s.donor ≤ maxTokens
+
+theorem step_wellFormed {e s a t} (h : Step e s a t) (wf : WellFormed s) :
+    WellFormed t := by
+  rcases wf with ⟨hv, hr, hd⟩
+  cases h with
+  | create => exact ⟨hv, hr, hd⟩
+  | withdraw c n allowed =>
+    exact ⟨Nat.le_trans (Nat.sub_le _ _) hv, allowed.bounded, hd⟩
+  | deposit n available bounded =>
+    exact ⟨bounded, hr, Nat.le_trans (Nat.sub_le _ _) hd⟩
+  | reject => exact ⟨hv, hr, hd⟩
+
+theorem trace_wellFormed {s t} (h : Trace s t) (wf : WellFormed s) :
+    WellFormed t := by
+  induction h with
+  | refl => exact wf
+  | next step _ ih => exact ih (step_wellFormed step wf)
+
+theorem trace_conservation {s t} (h : Trace s t) :
+    t.vault + t.recipient + t.donor = s.vault + s.recipient + s.donor := by
+  induction h with
+  | refl => rfl
+  | next step _ ih => exact ih.trans (conservation step)
+
+/-- Connect the separate full ledger effect to the transition's two balances.
+    Other accounts remain unchanged; donor is not a withdrawal account. -/
+theorem withdrawal_ledger_correspondence {e s t n}
+    (h : Step e s (.withdraw n) t) (ledger : Key → Nat)
+    (ledgerMatches : ∀ c, s.config = some c →
+      ledger c.custody = s.vault ∧ ledger c.recipient = s.recipient) :
+    ∃ c, s.config = some c ∧
+      withdrawalLedger c n ledger c.custody = t.vault ∧
+      withdrawalLedger c n ledger c.recipient = t.recipient ∧
+      ∀ key, key ≠ c.custody → key ≠ c.recipient →
+        withdrawalLedger c n ledger key = ledger key := by
+  cases h with
+  | withdraw c n allowed =>
+    obtain ⟨hv, hr⟩ := ledgerMatches c allowed.initialized
+    refine ⟨c, allowed.initialized, ?_, ?_, ?_⟩
+    · simp [withdrawalLedger, hv]
+    · simp [withdrawalLedger, Ne.symm allowed.separated, hr]
+    · intro key hc hr
+      simp [withdrawalLedger, hc, hr]
+
+/-- Explicit little-endian byte serialization, independent of Rust's encoder.
+    Keys are abstract integers serialized as 32 little-endian bytes. Rust keys
+    are raw arrays: their correspondence to these integers is not proved.
+    Equality preservation is proved, not correspondence to compiled Rust. -/
+def leBytes (width value : Nat) : List (Fin 256) :=
+  (List.range width).map (fun i => ⟨value / 256^i % 256, Nat.mod_lt _ (by decide)⟩)
+
+def configBytes (c : Config) : List (Fin 256) :=
+  [83, 79, 76, 79, 83, 80, 76, 49, 1, if c.backup.isSome then 1 else 0] ++
+  leBytes 32 c.mint.val ++ [c.decimals] ++
+  leBytes 32 c.recipient.val ++ leBytes 32 c.custody.val ++
+  leBytes 32 c.authority.val ++
+  leBytes 32 (c.backup.map Fin.val |>.getD 0) ++
+  leBytes 8 c.vaultId.val ++ [c.bump]
+
+theorem configBytes_length (c : Config) : (configBytes c).length = 180 := by
+  simp [configBytes, leBytes]
+
+def stateBytes (s : State) : Option (List (Fin 256)) := s.config.map configBytes
+
+theorem step_bytes_immutable {e s a t c} (h : Step e s a t)
+    (initialized : s.config = some c) : stateBytes t = stateBytes s := by
+  simp [stateBytes, initialized, immutable h initialized]
+
+theorem trace_bytes_immutable {s t c} (h : Trace s t)
+    (initialized : s.config = some c) : stateBytes t = stateBytes s := by
+  simp [stateBytes, initialized, trace_immutable h initialized]
+
 #print axioms immutable
 #print axioms no_reinitialization
 #print axioms authorization
@@ -135,4 +232,12 @@ theorem trace_immutable {s t c} (h : Trace s t) (initialized : s.config = some c
 #print axioms positive_transfer
 #print axioms mint_confinement
 #print axioms trace_immutable
+#print axioms step_wellFormed
+#print axioms trace_wellFormed
+#print axioms trace_conservation
+#print axioms withdrawal_ledger_correspondence
+#print axioms configBytes_length
+#print axioms step_bytes_immutable
+#print axioms trace_bytes_immutable
+#print axioms creation_authorization
 end SoloSplVault

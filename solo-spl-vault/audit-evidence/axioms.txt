@@ -1,0 +1,8 @@
+'SoloSplVault.immutable' depends on axioms: [propext]
+'SoloSplVault.no_reinitialization' depends on axioms: [propext]
+'SoloSplVault.authorization' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SoloSplVault.conservation' depends on axioms: [propext, Quot.sound]
+'SoloSplVault.destination_confinement' depends on axioms: [propext, Quot.sound]
+'SoloSplVault.positive_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SoloSplVault.mint_confinement' does not depend on any axioms
+'SoloSplVault.trace_immutable' depends on axioms: [propext]

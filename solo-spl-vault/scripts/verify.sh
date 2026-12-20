@@ -12,7 +12,14 @@ for manifest in program/Cargo.toml tests/Cargo.toml tests/cpi-caller/Cargo.toml;
   cargo fmt --manifest-path "$manifest" -- --check
   cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
 done
-cargo test --locked --manifest-path tests/Cargo.toml
+python3 scripts/token-fixtures.py | tee artifacts/token-elf-sha256.txt
+export SOLO_SPL_ATA_SO="$PWD/artifacts/token-fixtures/spl_associated_token_account-1.1.1.so"
+for token_elf in spl_token-3.5.0.so pinocchio_token_program.so; do
+  export SOLO_SPL_TOKEN_SO="$PWD/artifacts/token-fixtures/$token_elf"
+  export AUDIT_CLASSIC_TOKEN_SO="$SOLO_SPL_TOKEN_SO"
+  echo "Executing complete suite against $token_elf"
+  cargo test --locked --manifest-path tests/Cargo.toml
+done
 (cd spec-lean && "${LAKE:-lake}" build)
 (cd spec-lean && "${LAKE:-lake}" env lean SoloSplVault.lean) | tee artifacts/axioms.txt
 python3 - <<'PY'
@@ -21,7 +28,14 @@ from pathlib import Path
 text=Path('artifacts/axioms.txt').read_text()
 assert 'sorryAx' not in text
 lines=[line for line in text.splitlines() if 'axioms' in line]
-assert len(lines)==8, lines
+source=Path('spec-lean/SoloSplVault.lean').read_text()
+declared=set(re.findall(r'^theorem\s+(\w+)', source, re.MULTILINE))
+required={'immutable','no_reinitialization','authorization','conservation',
+          'destination_confinement','positive_transfer','mint_confinement','trace_immutable'}
+assert required <= declared, required - declared
+reported=[re.search(r"'SoloSplVault\.(\w+)'",line).group(1) for line in lines]
+assert len(reported)==len(set(reported)), 'duplicate axiom reports'
+assert set(reported)==declared, (declared-set(reported),set(reported)-declared)
 for line in lines:
     match=re.search(r'axioms: \[(.*?)\]',line)
     if match:

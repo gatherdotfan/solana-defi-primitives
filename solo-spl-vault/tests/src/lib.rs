@@ -28,6 +28,17 @@ impl Default for Harness {
 impl Harness {
     pub fn new(id: u64) -> Self {
         let mut svm = LiteSVM::new();
+        let token_path = std::env::var("SOLO_SPL_TOKEN_SO")
+            .expect("run scripts/verify.sh to select a pinned Token ELF");
+        svm.add_program(solo_spl_vault::TOKEN, &std::fs::read(token_path).unwrap())
+            .unwrap();
+        let ata_path = std::env::var("SOLO_SPL_ATA_SO")
+            .expect("run scripts/verify.sh to select a pinned ATA ELF");
+        svm.add_program(
+            Address::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"),
+            &std::fs::read(ata_path).unwrap(),
+        )
+        .unwrap();
         let path = std::env::var("SOLO_SPL_VAULT_SO").unwrap_or_else(|_| {
             format!(
                 "{}/../program/target/deploy/solo_spl_vault.so",
