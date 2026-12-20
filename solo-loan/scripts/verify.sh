@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_TERM_COLOR=never
+export CARGO_TERM_COLOR=never PYTHONDONTWRITEBYTECODE=1
 export LAKE="${LAKE:-lake}" NO_DNA=1
 unset CARGO_TARGET_DIR
 mkdir -p artifacts
@@ -17,6 +17,7 @@ grep -Fx 'platform-tools v1.54' artifacts/sbf-version.txt
 grep -Fx 'rustc 1.89.0' artifacts/sbf-version.txt
 solana-test-validator --version | grep '^solana-test-validator 4.1.2 '
 (cd spec-lean && "$LAKE" --version | grep 'Lean version 4.36.0)')
+python3 scripts/test-verification.py
 for dir in program tests/cpi-caller; do
   cargo build-sbf --manifest-path "$dir/Cargo.toml" -- --locked
 done
@@ -49,7 +50,7 @@ PY
 done
 (cd spec-lean && "$LAKE" build && python3 ../scripts/axioms.py)
 scripts/local-validator.sh | tee artifacts/validator.txt
-grep -Fx 'PASS local validator' artifacts/validator.txt
+python3 scripts/validator-results.py artifacts/validator.txt artifacts/validator-results.json
 shasum -a 256 -c artifacts/candidate.sha256
 cp artifacts/candidate.sha256 artifacts/verified.sha256
 echo 'PASS local verification'

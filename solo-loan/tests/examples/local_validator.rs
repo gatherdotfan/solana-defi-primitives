@@ -94,7 +94,29 @@ impl Rpc {
         .unwrap()
     }
 }
-fn send(rpc: &Rpc, payer: &Keypair, ix: Vec<Instruction>, extra: &[&Keypair], fail: bool) -> Value {
+fn send(
+    rpc: &Rpc,
+    payer: &Keypair,
+    ix: Vec<Instruction>,
+    extra: &[&Keypair],
+    expected_error: Option<u32>,
+) -> Value {
+    let mut watched = Vec::new();
+    if expected_error.is_some() {
+        for instruction in &ix {
+            for account in &instruction.accounts {
+                // Fee payer lamports change even on rejection. All other writable
+                // accounts, including absent accounts, must remain identical.
+                if account.is_writable
+                    && account.pubkey != payer.pubkey()
+                    && !watched.contains(&account.pubkey)
+                {
+                    watched.push(account.pubkey);
+                }
+            }
+        }
+    }
+    let before: Vec<_> = watched.iter().map(|key| rpc.account(*key)).collect();
     let result = rpc.call("getLatestBlockhash", json!([{"commitment":"confirmed"}]));
     let mut keys = vec![payer];
     keys.extend_from_slice(extra);
@@ -111,7 +133,18 @@ fn send(rpc: &Rpc, payer: &Keypair, ix: Vec<Instruction>, extra: &[&Keypair], fa
     let signature=rpc.call("sendTransaction",json!([STANDARD.encode(bincode::serialize(&tx).unwrap()),{"encoding":"base64","skipPreflight":true}]));
     let status = rpc.confirmed(signature.as_str().unwrap());
     println!("signature={} status={}", signature, status);
-    assert_eq!(!status["err"].is_null(), fail);
+    let after: Vec<_> = watched.iter().map(|key| rpc.account(*key)).collect();
+    assert_eq!(
+        after, before,
+        "rejected transaction changed a writable account"
+    );
+    assert_eq!(
+        status["err"],
+        expected_error.map_or(
+            Value::Null,
+            |code| json!({"InstructionError": [0, {"Custom": code}]})
+        )
+    );
     status["err"].clone()
 }
 fn bytes(rpc: &Rpc, key: Address) -> Vec<u8> {
@@ -121,6 +154,35 @@ fn bytes(rpc: &Rpc, key: Address) -> Vec<u8> {
 }
 fn amount(rpc: &Rpc, key: Address) -> u64 {
     u64::from_le_bytes(bytes(rpc, key)[64..72].try_into().unwrap())
+}
+fn verify_executable(rpc: &Rpc, key: Address, path: &str, label: &str) {
+    let account = rpc.account(key);
+    assert_eq!(account["executable"], true);
+    let data = bytes(rpc, key);
+    let executable = if account["owner"] == "BPFLoaderUpgradeab1e11111111111111111111111" {
+        assert_eq!(data.len(), 36);
+        assert_eq!(&data[..4], &[2, 0, 0, 0]);
+        let address = Address::new_from_array(data[4..36].try_into().unwrap());
+        let programdata = rpc.account(address);
+        assert_eq!(programdata["owner"], account["owner"]);
+        assert_eq!(programdata["executable"], false);
+        let data = bytes(rpc, address);
+        assert!(data.len() >= 45);
+        assert_eq!(&data[..4], &[3, 0, 0, 0]);
+        data[45..].to_vec()
+    } else {
+        assert_eq!(
+            account["owner"],
+            "BPFLoader2111111111111111111111111111111111"
+        );
+        data
+    };
+    assert_eq!(
+        executable,
+        std::fs::read(path).unwrap(),
+        "{label} executable mismatch"
+    );
+    println!("verified executable={label}");
 }
 fn main() {
     let arg = std::env::args().nth(1).unwrap();
@@ -138,13 +200,14 @@ fn main() {
         url: format!("http://127.0.0.1:{port}"),
     };
     let elf_path = std::env::args().nth(3).unwrap();
-    let loaded = rpc.account(PROGRAM);
-    assert_eq!(loaded["executable"], true);
-    assert_eq!(
-        loaded["owner"],
-        "BPFLoader2111111111111111111111111111111111"
+    verify_executable(&rpc, PROGRAM, &elf_path, "loan");
+    verify_executable(
+        &rpc,
+        TOKEN,
+        &std::env::var("AUDIT_CLASSIC_TOKEN_SO").unwrap(),
+        "token",
     );
-    assert_eq!(bytes(&rpc, PROGRAM), std::fs::read(elf_path).unwrap());
+    verify_executable(&rpc, ATA, &std::env::var("AUDIT_ATA_SO").unwrap(), "ata");
     let payer = Keypair::new();
     let borrower = Keypair::new();
     let lender = Keypair::new();
@@ -162,13 +225,13 @@ fn main() {
         &payer,
         vec![ix(TOKEN, vec![w(MINT)], init)],
         &[],
-        false,
+        None,
     );
     for k in [n, b, REV] {
-        send(&rpc, &payer, vec![prepare(f, k)], &[], false);
+        send(&rpc, &payer, vec![prepare(f, k)], &[], None);
     }
     for k in [n, b] {
-        send(&rpc, &payer, vec![mint_to(f, k, 100_000_000)], &[], false);
+        send(&rpc, &payer, vec![mint_to(f, k, 100_000_000)], &[], None);
     }
     let now = || {
         std::time::SystemTime::now()
@@ -189,39 +252,39 @@ fn main() {
             allowed: n,
         };
         if d.ct {
-            send(&rpc, &payer, vec![prepare(f, d.l())], &[], false);
+            send(&rpc, &payer, vec![prepare(f, d.l())], &[], None);
         }
-        let run = |op: u8, fail: bool| {
+        let run = |op: u8, expected_error: Option<u32>| {
             let signers = match op {
                 0 | 1 | 4 => vec![&borrower],
                 3 => vec![&lender],
                 _ => vec![],
             };
-            let error = send(&rpc, &payer, vec![d.call(op, 0, b)], &signers, fail);
-            if fail {
-                assert!(
-                    error["InstructionError"][1]["Custom"].is_number(),
-                    "{error}"
-                )
-            }
+            send(
+                &rpc,
+                &payer,
+                vec![d.call(op, 0, b)],
+                &signers,
+                expected_error,
+            );
         };
-        run(0, false);
+        run(0, None);
         assert_eq!(bytes(&rpc, d.l()).len(), LEN);
         if d.ct {
             assert_eq!(amount(&rpc, at(d.l())), C)
         }
         if end == 2 {
             sleep(Duration::from_secs(8));
-            run(3, true)
+            run(3, Some(7))
         } else if end == 1 {
-            run(2, true)
+            run(2, Some(7))
         } else {
             let rev = if d.pt {
                 amount(&rpc, at(REV))
             } else {
                 rpc.account(REV)["lamports"].as_u64().unwrap()
             };
-            run(3, false);
+            run(3, None);
             assert_eq!(
                 if d.pt {
                     amount(&rpc, at(REV))
@@ -231,10 +294,10 @@ fn main() {
                 rev + 100001
             );
             if end == 4 {
-                run(5, true)
+                run(5, Some(7))
             } else {
                 sleep(Duration::from_secs(5));
-                run(4, true)
+                run(4, Some(7))
             }
         }
         if id == 4 {
@@ -243,33 +306,33 @@ fn main() {
                 &payer,
                 vec![prepare(f, d.h()), change(n, n, f)],
                 &[&lender],
-                false,
+                None,
             );
-            run(4, true);
+            run(4, Some(9));
             let before = amount(&rpc, at(n));
-            send(&rpc, &payer, vec![d.call(4, 1, b)], &[&borrower], false);
+            send(&rpc, &payer, vec![d.call(4, 1, b)], &[&borrower], None);
             assert_eq!(amount(&rpc, at(d.h())), R);
-            run(9, true);
-            send(&rpc, &payer, vec![change(n, f, n)], &[], false);
-            run(9, false);
+            run(9, Some(9));
+            send(&rpc, &payer, vec![change(n, f, n)], &[], None);
+            run(9, None);
             assert_eq!(amount(&rpc, at(n)), before + R);
-            send(&rpc, &payer, vec![d.call(8, 2, b)], &[], false);
+            send(&rpc, &payer, vec![d.call(8, 2, b)], &[], None);
             assert!(rpc.account(at(d.h())).is_null())
         } else {
-            run(end, false);
+            run(end, None);
         }
 
         let receipt = bytes(&rpc, d.l());
         assert_eq!(receipt.len(), END);
         assert_eq!(receipt[9], if end <= 2 { end + 1 } else { end });
-        run(7, false);
+        run(7, None);
         assert_eq!(
             rpc.account(d.l())["lamports"].as_u64().unwrap(),
             rpc.rent(END)
         );
-        run(0, true);
+        run(0, Some(4));
         if d.ct {
-            send(&rpc, &payer, vec![d.call(8, 1, b)], &[], false);
+            send(&rpc, &payer, vec![d.call(8, 1, b)], &[], None);
             assert!(rpc.account(at(d.l())).is_null())
         }
     }

@@ -9,7 +9,7 @@ The checked candidate source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfd
 ## Layers
 
 - Unit tests cover exact tag lengths and fields, rounding, overflow and wire offsets.
-- Compiled sBPF LiteSVM tests cover all four asset pairs and four exits, malformed instructions and accounts, unauthorized actors, state injection, rent, donations, fallback, frozen accounts, and transaction rollback. The seeded sequence test runs 64 traces of 24 calls against all assets and checks expected balance deltas, phase and immutable state. It requires coverage of all noncreation lifecycle transitions. Mint and token account setup uses real Token and ATA instructions in the runtime tests. The local mint is genesis injected only as a testing prerequisite.
+- Compiled sBPF LiteSVM tests cover all four asset pairs and four exits, malformed instructions and accounts, unauthorized actors, state injection, rent, donations, fallback, frozen accounts, and transaction rollback. The seeded sequence test runs 64 traces of 24 calls against all assets and checks expected balance deltas, phase and immutable state. It requires coverage of all noncreation lifecycle transitions. LiteSVM injects an initialized mint; token-account setup uses real Token and ATA instructions. The local validator starts with an uninitialized genesis mint account and executes real Token mint initialization.
 - Nested CPI tests sign from a test caller PDA for SOL and USDC payments and a mock Squads program ID. Missing signer and writable privilege escalation fail. Mock Squads account bytes are injected solely to exercise custody derivation and CPI wiring. They do not prove compatibility with the actual Squads binary or policy.
 - The local validator loads the compiled Loan, classic Token and ATA ELFs and executes creation, funding, cancellation, expiry, repayment, default, rent refund, token closure and the wrong-owner fallback. Its rejected cases use real submitted transactions.
 - The Lean model proves individual and sequence properties, including irreversible terminal status, lender stability, exact fee rounding, mutually exclusive time windows, rejection as an identity transition, destination and accounting equations for the modeled move list, and one-time claims. The 31 theorem dependency reports allow only `propext`, `Classical.choice` and `Quot.sound` from Lean core. There are no `sorry`s or custom axioms.
@@ -19,3 +19,23 @@ The checked candidate source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfd
 The Lean model assumes atomic effects once a Step is accepted and treats environment feasibility as the `ok` flag. It abstracts bytes, account runtime ownership, rent sysvar values, Token and System program behavior, CPI privilege propagation, Squads member policy, issuer freezes and transaction fees. No refinement proof connects Lean to Rust or the ELF. The compiled tests are finite, and the 64 seeded traces are reproducible sampling. State byte mutation tests are defensive injections. A normal transaction cannot write the program-owned state. A normal transaction can change token ownership, freeze token accounts, create ATAs and donate balances as shown in the tests.
 
 This checkout pins local-only USDC and treasury fixture addresses. It is not a Devnet or Mainnet release artifact. Before deployment the actual canonical mint and two distinct Devnet wallet addresses or two distinct Mainnet Squads multisigs must be chosen and fixed in a network-specific build. Mainnet also requires real Squads V4 binary integration tests, independent audit, final reproducible artifact review, and permanent upgrade authority revocation. No deployment or authority revocation occurred.
+
+## External audit follow-up gates
+
+All 31 theorem names are required by `scripts/required-theorems.txt`. The dependency
+checker audits every declaration, including any additions. The verification script
+runs permanent negative controls for removing each required theorem and corrupting
+validator transcripts before building the programs.
+
+The local lifecycle must produce exactly 46 distinct confirmed/finalized transaction
+signatures with 34 successes and 12 exact failures at the reviewed positions. Both
+the Rust runner and transcript checker require the expected custom error and
+instruction index. Immediately after each rejection, every writable instruction
+account except the fee payer is compared against its full pre-transaction RPC
+snapshot (including absent accounts). Fee payer lamports are excluded because fees
+are charged on failure. Loan, Token and ATA executable bytes are read through RPC
+and compared to the local binaries, following loader-v3 ProgramData where needed.
+
+See `AUDIT-FOLLOWUP.md` for the latest results. Network fixture constants, real
+Squads V4 integration and model-to-Rust refinement remain unresolved release
+boundaries. This follow-up changes verification only, not the contract or proofs.

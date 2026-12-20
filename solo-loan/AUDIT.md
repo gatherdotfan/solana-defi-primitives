@@ -2,7 +2,7 @@
 
 ## Scope and method
 
-Reviewed the source, specification and compiled local candidate on branch `codex/solo-loan` after the design commit `48bc769`. The first full run covered an earlier candidate. Review of serialized account invariants then found two invalid account states. I reproduced both with defensive LiteSVM byte injection, added state checks and regression tests in `d740cafd`, then rebuilt and reran the full gate. The latest full gate passed for ELF SHA-256 `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9`. The exact reviewed source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit does not change compiled source. No external auditor has reviewed this work.
+Reviewed the source, specification and compiled local candidate on branch `codex/solo-loan` after the design commit `48bc769`. The first full run covered an earlier candidate. Review of serialized account invariants then found two invalid account states. I reproduced both with defensive LiteSVM byte injection, added state checks and regression tests in `d740cafd`, then rebuilt and reran the full gate. The latest full gate passed for ELF SHA-256 `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9`. The exact reviewed source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit does not change compiled source. An independent audit of `a9211ff` subsequently reproduced local verification and identified verification-gate weaknesses; see `AUDIT-FOLLOWUP.md` for their remediation.
 
 ## Confirmed finding and fix
 
@@ -22,7 +22,7 @@ The initial live-state decoder accepted a zero rent payer, and the terminal deco
 2. Squads authentication checks the pinned program owner, PDA and selected account fields. A mocked Squads CPI tests derivation, but a real Squads V4 end-to-end execution has not been run. A release must pin and test the actual Squads binary and review the current account schema.
 3. Lender or borrower account owner changes, issuer freezes, absent ATAs or network outages can block settlement. The wrong-owner fallback addresses only the stated lender USDC case. Pending repayment can stay locked indefinitely if the lender cannot restore a valid account.
 4. The Lean proof is over an abstract state machine. Rust and ELF behavior are supported by finite compiled tests, with no formal refinement proof.
-5. The program and test caller crates define both `cdylib` and `rlib`, which disables LTO in cargo-build-sbf. Freeze the final release artifact only after reviewing size and reproducibility.
+5. Only the Loan program crate defines both `cdylib` and `rlib`, which disables its LTO in cargo-build-sbf. The CPI caller is `cdylib` only. Freeze the final release artifact only after reviewing size and reproducibility.
 
 ## Final evidence
 

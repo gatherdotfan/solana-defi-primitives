@@ -18,6 +18,7 @@ for kind, ports in [(socket.SOCK_STREAM, [port, port+1, port+2]),
 PY
 mkdir -p artifacts
 python3 scripts/token-fixtures.py
+export AUDIT_ATA_SO="$PWD/artifacts/token-fixtures/spl_associated_token_account-1.1.1.so"
 export AUDIT_CLASSIC_TOKEN_SO="$PWD/artifacts/token-fixtures/spl_token-3.5.0.so"
 run_dir="$(mktemp -d "$PWD/artifacts/local-validator.XXXXXX")"
 validator_pid=""
@@ -81,3 +82,5 @@ done
 [[ "$ready" == true ]] || { echo 'Validator readiness timeout' >&2; exit 1; }
 cargo run --quiet --locked --manifest-path tests/Cargo.toml --example local_validator -- \
   "$port" "$run_dir/results.json" "$PWD/program/target/deploy/solo_loan.so" | tee "$run_dir/lifecycle.log"
+
+python3 scripts/validator-results.py "$run_dir/lifecycle.log" artifacts/validator-results.json
