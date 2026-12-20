@@ -1,0 +1,5 @@
+name = "SoloLoan"
+version = "0.1.0"
+defaultTargets = ["SoloLoan"]
+[[lean_lib]]
+name = "SoloLoan"
