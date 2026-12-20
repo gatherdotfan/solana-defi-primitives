@@ -20,7 +20,7 @@ html {
 }
 body {
   margin: 0;
-  background: radial-gradient(ellipse at 70% 0, #12282c80, transparent 50%);
+  background: #0a1014;
   min-height: 100vh;
 }
 button,
@@ -134,7 +134,7 @@ summary:focus-visible {
   width: 6px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 10px #9de8d030;
+  box-shadow: none;
 }
 .primary {
   background: var(--accent);
@@ -231,7 +231,7 @@ h1 {
   margin-bottom: 26px;
 }
 .metric {
-  background: linear-gradient(130deg, #16232b, #101a21);
+  background: #111b22;
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 20px 24px;
@@ -447,7 +447,7 @@ summary {
 }
 .info-card {
   border: 1px solid var(--border);
-  background: linear-gradient(145deg, #15242b, #101a21);
+  background: #111b22;
   padding: 25px;
   border-radius: 14px;
 }
@@ -863,5 +863,62 @@ dialog pre {
   }
   button {
     transition: none;
+  }
+}
+
+/* Product explanation is visible before a vault is loaded. */
+.custody-flow {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  margin: 30px 0;
+}
+.custody-flow > div {
+  padding: 24px 24px 24px 0;
+}
+.custody-flow > div + div {
+  border-left: 1px solid var(--border);
+  padding-left: 24px;
+}
+.custody-flow span {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.custody-flow strong {
+  font-size: 17px;
+  font-weight: 550;
+}
+.custody-flow p {
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 290px;
+  margin-bottom: 0;
+}
+.workspace,
+.info-card,
+.metric {
+  border-radius: 4px;
+}
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 720px) {
+  .custody-flow {
+    grid-template-columns: 1fr;
+  }
+  .custody-flow > div,
+  .custody-flow > div + div {
+    padding: 18px 0;
+    border-left: 0;
+  }
+  .custody-flow > div + div {
+    border-top: 1px solid var(--border);
+  }
+  .custody-flow p {
+    max-width: none;
   }
 }

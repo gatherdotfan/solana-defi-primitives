@@ -35,9 +35,10 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <div class="header-actions"><span class="network"><i></i> Devnet</span><button id="wallet-open" class="primary connect-top">Connect wallet</button></div>
 </header>
 <main>
-  <section class="page-heading"><div><p class="eyebrow">ON-CHAIN FINANCE, MADE SIMPLE</p><h1>More control.<br>Fewer moving parts.</h1><p class="lead">Straightforward tools for your assets on Solana. Start with a dedicated SOL vault and a destination you control.</p></div><a class="faucet-link" href="https://faucet.solana.com/" target="_blank" rel="noopener noreferrer">Get devnet SOL <span>↗</span></a></section>
+  <section class="page-heading"><div><p class="eyebrow">SOLANA / VAULT</p><h1>Control access.<br>Keep custody.</h1><p class="lead">Use one wallet to authorize withdrawals. Keep the receiving wallet separate. Every withdrawal goes to the destination you choose at creation.</p></div><a class="faucet-link" href="https://faucet.solana.com/" target="_blank" rel="noopener noreferrer">Get devnet SOL <span>↗</span></a></section>
   <div class="network-notice"><span class="notice-dot"></span><span><b>Devnet preview</b> · Use test SOL only. Program upgrades are enabled.</span></div>
-  <section class="metrics" aria-label="Vault balances">
+  <section class="custody-flow" id="custody-flow" aria-label="How custody works"><div><span>01 / AUTHORIZE</span><strong>Your withdrawal wallet</strong><p>Approves the amount. An optional backup can do the same.</p></div><div><span>02 / HOLD</span><strong>Your SOL vault</strong><p>Holds the funds with one recipient set at creation.</p></div><div><span>03 / RECEIVE</span><strong>Your recipient wallet</strong><p>Receives every withdrawal. It never needs to sign creation.</p></div></section>
+  <section class="metrics" id="vault-metrics" aria-label="Vault balances" hidden>
     <div class="metric"><span class="metric-label">Vault balance <span class="sol-symbol">◎</span></span><strong id="metric-balance">—</strong><span>SOL in the loaded vault</span></div>
     <div class="metric"><span class="metric-label">Available to withdraw <span class="metric-arrow">↗</span></span><strong id="metric-spendable">—</strong><span>Sent only to your recipient</span></div>
     <div class="metric"><span class="metric-label">Rent reserve <span class="metric-arrow">◇</span></span><strong id="metric-reserve">—</strong><span>Remains in the vault</span></div>
@@ -68,7 +69,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="transaction-status"><div id="status" role="status" aria-live="polite">Connect your wallet to get started.</div><button id="check-pending" class="secondary" hidden>Check pending transaction</button><a id="transaction" hidden target="_blank" rel="noopener noreferrer">View transaction ↗</a></div>
     </section>
     <aside class="sidebar">
-      <section class="info-card"><span class="card-icon">◇</span><h2>One vault.<br>One destination.</h2><p>Withdraw with your primary or backup wallet. SOL always goes to the recipient chosen at creation.</p><div class="rule"><span>Asset</span><b>Native SOL</b></div><div class="rule"><span>Recipient</span><b>Fixed at creation</b></div><div class="rule"><span>Backup wallet</span><b>Optional</b></div><div class="rule"><span>Close or rotate</span><b>Not supported</b></div></section>
+      <section class="info-card"><p class="eyebrow">THE VAULT RULE</p><h2>Withdrawal access.<br>Without destination control.</h2><p>Your withdrawal key can release SOL to the stored recipient. It cannot choose a different destination.</p><div class="rule"><span>Asset</span><b>Native SOL</b></div><div class="rule"><span>Recipient</span><b>Fixed at creation</b></div><div class="rule"><span>Backup wallet</span><b>Optional</b></div><div class="rule"><span>Close or rotate</span><b>Not supported</b></div></section>
       <section class="info-card how-card" id="how-it-works"><h3>Start with a small test</h3><ol><li><span>1</span><div><b>Create & deposit</b><p>Confirm the recipient. Start with a small amount of test SOL.</p></div></li><li><span>2</span><div><b>Make a withdrawal</b><p>Check that SOL reaches the exact recipient.</p></div></li><li><span>3</span><div><b>Verify you can spend</b><p>Use the recipient’s own wallet to verify access before adding more.</p></div></li></ol><p class="hint">The recipient’s first credit may need to meet its current rent minimum. The app checks this before withdrawal.</p></section>
     </aside>
   </div>
@@ -288,6 +289,8 @@ el("connect").onclick = () =>
     await connectWallet(wallet);
   });
 function tab(manage: boolean) {
+  el("custody-flow").hidden = manage;
+  el("vault-metrics").hidden = !manage;
   el("create-panel").hidden = manage;
   el("manage-panel").hidden = !manage;
   el("new-tab").setAttribute("aria-selected", String(!manage));
