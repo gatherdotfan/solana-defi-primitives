@@ -11,7 +11,8 @@ coverage, not exhaustive input coverage. No live deployment was performed.
 
 Prerequisites: Rust/Cargo (host verification used rustc 1.100.0), Solana
 cargo-build-sbf 4.1.0 / platform-tools v1.54 (sBPF rustc 1.89.0), and Lean
-4.36.0 with Lake. Both Cargo.lock files and lake-manifest.json are included.
+4.36.0 with Lake. All three Cargo.lock files (program, host tests, and CPI caller) and
+lake-manifest.json are included.
 The program's only direct production dependency is Pinocchio 0.12.0, with
 allocation disabled. System CPI instructions are encoded locally. Pinocchio
 itself depends on small Solana interface crates; this is not a zero-transitive-
@@ -37,7 +38,7 @@ LAKE="$PWD/artifacts/toolchain/lean-4.36.0-darwin_aarch64/bin/lake" scripts/veri
 ```
 
 On other machines install the version in `spec-lean/lean-toolchain`. No shared
-Vault V1 toolchain is changed. The script builds the ELF, runs all host/runtime
+Vault V1 toolchain is changed. The script builds both the production and test-caller ELFs, runs all host/runtime
 and fuzz tests, builds Lean, prints theorem axioms, and hashes the ELF. Tests
 fail if the binary is absent; they never silently replace it with a native
 processor. `SOLO_VAULT_SO` can select an explicit binary for separate testing.
@@ -47,6 +48,7 @@ Manual commands:
 
 ```sh
 NO_DNA=1 cargo build-sbf --manifest-path program/Cargo.toml -- --locked
+NO_DNA=1 cargo build-sbf --manifest-path tests/cpi-caller/Cargo.toml -- --locked
 cargo test --locked --manifest-path tests/Cargo.toml
 (cd spec-lean && lake build)
 (cd spec-lean && lake env lean SoloVault.lean)
@@ -94,8 +96,8 @@ Abstraction boundaries:
 
 ## Empirical coverage
 
-The standard gate runs 27 named tests: 14 runtime groups, five audit regression
-tests, six unit/property tests, and two stateful fuzz tests. Groups include multiple negative cases.
+The standard gate runs 33 named tests: 14 runtime groups, five audit regression
+tests, six nested-CPI tests, six unit/property tests, and two stateful fuzz tests. Groups include multiple negative cases.
 
 Unit/property coverage: exact lengths and opcodes, arbitrary byte decoder
 robustness, state offsets and canonical encodings, u64 arithmetic boundaries,
@@ -144,7 +146,7 @@ values; fuzzing is complemented by deterministic reserve and overflow cases.
 ## Recorded verification
 
 The complete local gate passed on 2026-12-20. Default sequence campaigns exercised
-4,800 operations across 48 cases. All 27 named tests passed; the Lean build and
+4,800 operations across 48 cases. All 33 named tests passed; the Lean build and
 all nine printed theorem axiom checks passed.
 
 ELF SHA-256:
@@ -187,3 +189,36 @@ Sequence fuzzing now checks exact vault/recipient/depositor balances for every
 successful action, alongside conservation and rollback. The audit-only half-
 transfer mutant is expected to **fail** the strengthened sequence tests.
 See [audit remediation evidence](audit/REMEDIATION-1.md) for the recorded rerun.
+
+## Nested-CPI verification and LTO limitation
+
+`tests/cpi-caller/` is a minimal, **test-only permissionless forwarding program**.
+It is not a production authority policy and must not be used to protect funds.
+The verification script builds it from source and loads both caller and callee
+ELFs into LiteSVM with signature verification enabled. `SOLO_VAULT_CPI_SO` may
+select a caller artifact for manual testing; the full gate overrides it to the
+freshly built caller, just as it does for the vault binary.
+
+Six tests in `tests/tests/nested_cpi.rs` verify primary-PDA creation/withdrawal,
+backup-PDA creation with a regular primary, two PDA authorities with both
+required at creation and either at withdrawal, unsigned rejection, runtime
+signer/writable privilege-escalation rejection, and rejection of a different
+program's correctly signed PDA and a disabled backup. They check exact amounts,
+immutable bytes and rollback. Log assertions establish vault invocation at depth
+2 and both System CPIs at depth 3. Unsigned mode uses an empty signer-seed list,
+equivalent to ordinary `invoke`; signer flags are not forged in host fixtures.
+
+Production `program/Cargo.toml` deliberately emits both `cdylib` (deployment)
+and `rlib` (host test imports). `cargo-build-sbf` warns that this combination
+precludes LTO despite `lto = true`. The current artifact therefore makes **no
+claim of effective LTO**, optimized binary size, or minimum compute cost. The
+warning is accepted to retain the single program crate and shared host helpers;
+no security/correctness guarantee depends on LTO. The caller fixture emits only
+`cdylib`. Changing production crate structure or optimization settings would
+require rebuilding and re-verifying the artifact.
+
+This closes external finding SV-E01 and documents SV-E04. SV-E02 (failure
+specifically between Allocate and Assign) remains a documented runtime-atomicity
+boundary; nested happy-path execution does not constitute that injection test.
+SV-E03 remains the documented Lean model abstraction, with no refinement claim.
+See [external audit follow-up](audit/EXTERNAL-FOLLOWUP-1.md).

@@ -1,0 +1,102 @@
+[2026-12-20T16:56:19.894874000Z WARN  cargo_build_sbf] Package 'solo-vault' has two crate types defined: cdylib and rlib. This setting precludes link-time optimizations (LTO). Use cdylib for programs to be deployed and rlib for packages to be imported by other programs as libraries.
+    Finished `release` profile [optimized] target(s) in 0.08s
+   Compiling solo-vault-cpi-caller v0.1.0 (/Users/haythem/Documents/projects/solo-vault/solo-vault/tests/cpi-caller)
+    Finished `release` profile [optimized] target(s) in 0.18s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running unittests src/lib.rs (tests/target/debug/build/solo-vault-tests/a008bf7dcbd281fe/out/solo_vault_tests-a008bf7dcbd281fe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/audit_round1.rs (tests/target/debug/build/solo-vault-tests/e2a11a6f80da80b5/out/audit_round1-e2a11a6f80da80b5)
+
+running 5 tests
+test operational_authority_can_also_pay_transaction_fees ... ok
+test wrong_recipient_rejected_even_with_real_backup_signature ... ok
+test first_creator_controls_authority_but_cannot_redirect ... ok
+test fresh_recipient_requires_rent_sized_first_credit ... ok
+test three_account_alias_pairs_rejected_before_writes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/nested_cpi.rs (tests/target/debug/build/solo-vault-tests/629c5e731115584d/out/nested_cpi-629c5e731115584d)
+
+running 6 tests
+test pda_primary_creates_and_withdraws_via_nested_cpi ... ok
+test other_programs_signed_pda_is_not_an_authority ... ok
+test runtime_rejects_signer_and_writable_privilege_escalation ... ok
+test pda_backup_creates_with_primary_signature_and_withdraws_independently ... ok
+test unsigned_cpi_cannot_create_or_withdraw_with_pda_authority ... ok
+test two_pda_authorities_require_both_at_creation_either_at_withdrawal ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/runtime.rs (tests/target/debug/build/solo-vault-tests/03b6a35d4765c369/out/runtime-03b6a35d4765c369)
+
+running 14 tests
+test atomic_prefund_and_create ... ok
+test encoded_state_exactly_matches_configuration ... ok
+test failed_create_rolls_back_prefunding ... ok
+test noncanonical_address_fixture ... ok
+test creation_rejections ... ok
+test multiple_vaults ... ok
+test later_failure_rolls_back_allocate_assign_and_state ... ok
+test overflow_fixture ... ok
+test zero_prefunding_and_wrong_backup_recipient ... ok
+test lifecycle_and_backup ... ok
+test withdrawal_rejections ... ok
+test preallocated_or_foreign_vault_rejected ... ok
+test invalid_recipient_at_creation_and_changed_recipient_afterward ... ok
+test malformed_vault_fixtures ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests/sequences.rs (tests/target/debug/build/solo-vault-tests/0be37762fba7cea9/out/sequences-0be37762fba7cea9)
+
+running 2 tests
+test generated_sequence_seeds ... ok
+test randomized_sequences ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+
+     Running tests/unit.rs (tests/target/debug/build/solo-vault-tests/640ecf35fcfa095d/out/unit-640ecf35fcfa095d)
+
+running 6 tests
+test arithmetic_boundaries ... ok
+test state_layout ... ok
+test exact_decoder ... ok
+test pda_seeds ... ok
+test successful_arithmetic_conserves ... ok
+test arbitrary_payloads_never_panic ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests solo_vault_tests
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ℹ [2/4] Replayed SoloVault
+info: SoloVault.lean:161:0: 'SoloVault.immutable' depends on axioms: [propext]
+info: SoloVault.lean:162:0: 'SoloVault.no_reinitialization' depends on axioms: [propext]
+info: SoloVault.lean:163:0: 'SoloVault.authorization' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: SoloVault.lean:164:0: 'SoloVault.reserve_preservation' does not depend on any axioms
+info: SoloVault.lean:165:0: 'SoloVault.conservation' depends on axioms: [propext, Quot.sound]
+info: SoloVault.lean:166:0: 'SoloVault.destination_confinement' depends on axioms: [propext, Quot.sound]
+info: SoloVault.lean:167:0: 'SoloVault.only_recipient_credited' depends on axioms: [propext]
+info: SoloVault.lean:168:0: 'SoloVault.positive_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: SoloVault.lean:169:0: 'SoloVault.trace_immutable' depends on axioms: [propext]
+Build completed successfully (4 jobs).
+'SoloVault.immutable' depends on axioms: [propext]
+'SoloVault.no_reinitialization' depends on axioms: [propext]
+'SoloVault.authorization' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SoloVault.reserve_preservation' does not depend on any axioms
+'SoloVault.conservation' depends on axioms: [propext, Quot.sound]
+'SoloVault.destination_confinement' depends on axioms: [propext, Quot.sound]
+'SoloVault.only_recipient_credited' depends on axioms: [propext]
+'SoloVault.positive_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SoloVault.trace_immutable' depends on axioms: [propext]
+b886c7194c18356a5c44306acb768251c96686edcd60d288d5089edb3cb5a0e1  program/target/deploy/solo_vault.so
+f629c9a71855bc08ca23047c10e8dad8d03899c8593b8bc2329eddec3ba4bd0b  tests/cpi-caller/target/deploy/solo_vault_cpi_caller.so

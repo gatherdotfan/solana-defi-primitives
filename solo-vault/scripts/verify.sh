@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p artifacts
 NO_DNA=1 cargo build-sbf --manifest-path program/Cargo.toml -- --locked
+NO_DNA=1 cargo build-sbf --manifest-path tests/cpi-caller/Cargo.toml -- --locked
+export SOLO_VAULT_CPI_SO="$PWD/tests/cpi-caller/target/deploy/solo_vault_cpi_caller.so"
 export SOLO_VAULT_SO="$PWD/program/target/deploy/solo_vault.so"
 cargo test --locked --manifest-path tests/Cargo.toml
 (cd spec-lean && "${LAKE:-lake}" build)
@@ -24,4 +26,4 @@ for line in lines:
 source = Path("spec-lean/SoloVault.lean").read_text()
 assert not re.search(r"\b(sorry|axiom)\b", source)
 PYTHON
-shasum -a 256 program/target/deploy/solo_vault.so
+shasum -a 256 program/target/deploy/solo_vault.so tests/cpi-caller/target/deploy/solo_vault_cpi_caller.so
