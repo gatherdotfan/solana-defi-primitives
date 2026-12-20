@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running tests/sequences.rs (solo-vault/tests/target/debug/build/solo-vault-tests/0be37762fba7cea9/out/sequences-0be37762fba7cea9)
+
+running 2 tests
+test generated_sequence_seeds ... ok
+test randomized_sequences ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.88s
