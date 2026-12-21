@@ -27,13 +27,31 @@ squads = load('squads-results')
 record = load('verification-record')
 
 
+def encoded(number, size=32):
+    raw = number.to_bytes(size, 'big')
+    value = int.from_bytes(raw, 'big')
+    alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+    text = ''
+    while value:
+        value, remainder = divmod(value, 58)
+        text = alphabet[remainder] + text
+    return '1' * (len(raw)-len(raw.lstrip(b'\0'))) + text
+
+
 class VerificationGates(unittest.TestCase):
     def squads_report(self, profile='devnet'):
         pins = json.loads((ROOT / 'profiles/release-hashes.json').read_text())
-        rows = [dict(row, signature=f'test-signature-{i}',
+        rows = [dict(row, signature=encoded(i, 64),
                      status={'confirmationStatus': 'confirmed', 'err': row['error'], 'slot': i},
                      slot=i, rollbackChecked=row['error'] is not None, bytes=500, units=1000)
                 for i, row in enumerate(squads.EXPECTED, 1)]
+        for row in rows:
+            role, vault = row['approvalRole'], row['approvalVaultIndex']
+            member = encoded(10 if role == 'all-permissions' else 11) if role else None
+            row.update(approvalMember=member,
+                       approvalMultisig=encoded(100+vault) if role else None,
+                       approvalProposal=encoded(1000+100* vault+int(row['approvalIndex'])) if role else None,
+                       transactionSigners=[encoded(1)] + ([member] if role else []))
         return dict(profile=profile, programSha256=pins[profile]['program/target/deploy/solo_loan.so'],
                     squadsPin=json.loads((ROOT / 'fixtures/squads-devnet.json').read_text()),
                     scenarios=8, completed=squads.SCENARIOS, custodyReceiptsChecked=squads.SCENARIOS,
@@ -86,6 +104,62 @@ class VerificationGates(unittest.TestCase):
         for field in ('completed', 'custodyReceiptsChecked'):
             report = self.squads_report()
             report[field] = report[field][:-1]
+            with self.assertRaises(ValueError):
+                squads.validate(report, 'devnet')
+
+    def test_squads_required_fields_cannot_be_omitted_even_when_null(self):
+        for i in range(103):
+            original = self.squads_report()
+            for field in original['evidence'][i]:
+                report = copy.deepcopy(original)
+                del report['evidence'][i][field]
+                with self.subTest(row=i+1, field=field), self.assertRaises(ValueError):
+                    squads.validate(report, 'devnet')
+
+    def test_squads_repeated_approvals_cannot_be_reordered(self):
+        report = self.squads_report()
+        report['evidence'][20], report['evidence'][21] = report['evidence'][21], report['evidence'][20]
+        with self.assertRaises(ValueError):
+            squads.validate(report, 'devnet')
+        # Even if the ordinal is rewritten and both approvals share a slot,
+        # the distinct expected voter roles must reject this swap.
+        for i in (20, 21):
+            report['evidence'][i]['sequence'] = i+1
+            report['evidence'][i]['slot'] = 21
+            report['evidence'][i]['status']['slot'] = 21
+        with self.assertRaises(ValueError):
+            squads.validate(report, 'devnet')
+
+    def test_squads_slots_are_chronological_but_may_be_equal(self):
+        report = self.squads_report()
+        report['evidence'][1]['slot'] = 1
+        report['evidence'][1]['status']['slot'] = 1
+        self.assertTrue(squads.validate(report, 'devnet')['passed'])
+        report = self.squads_report()
+        report['evidence'][2]['slot'] = 1
+        report['evidence'][2]['status']['slot'] = 1
+        with self.assertRaises(ValueError):
+            squads.validate(report, 'devnet')
+
+    def test_squads_approval_identities_are_distinct_bound_and_stable(self):
+        for field, value in [('approvalMember', encoded(10)),
+                             ('approvalProposal', encoded(9999)),
+                             ('approvalMultisig', encoded(9999)),
+                             ('approvalIndex', '99'),
+                             ('approvalVaultIndex', 99),
+                             ('scenario', 'timelock'),
+                             ('transactionSigners', [encoded(1)])]:
+            report = self.squads_report()
+            report['evidence'][12][field] = value
+            if field == 'approvalMember':
+                report['evidence'][12]['transactionSigners'] = [encoded(1),value]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                squads.validate(report, 'devnet')
+
+    def test_squads_signatures_require_real_encoding(self):
+        for value in ['', 'test-signature', '0'*88, '1'*64, encoded(1,32)]:
+            report = self.squads_report()
+            report['evidence'][0]['signature'] = value
             with self.assertRaises(ValueError):
                 squads.validate(report, 'devnet')
 

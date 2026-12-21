@@ -106,3 +106,20 @@ configuration and all release-manifest entries remain unchanged from 391437a.
 Compute usage varies with generated keys and PDA derivations: historical observed
 peaks (including the auditor's 83,826 CU) are not caps. Current per-transaction
 measurements remain in the evidence and must fit the explicit transaction budget.
+
+## Final transcript-completeness follow-up
+
+Every ordered Squads row must explicitly contain its manifest fields, including
+`error: null` on success. A fixed sequence ordinal and scenario identify every
+row; observed slots must be nondecreasing (same-slot transactions are valid).
+Approval rows additionally bind the expected proposal index and vault index,
+distinct all-permissions/vote-only voter roles, stable proposal/multisig public
+identities, and observed transaction signers. Signatures must decode to 64 bytes
+and be distinct. The transcript remains trusted-runner evidence, not an
+independently authenticated ledger.
+
+Sixteen gate tests include deleting each row field, the auditor's swapped
+approval rows 21/22, a same-slot swap with rewritten ordinals, backwards slots,
+misattributed voters/proposals and invalid signature encodings. These are
+verification-only changes: production Rust, Lean sources, build configuration,
+network constants and all pinned executable hashes remain unchanged.

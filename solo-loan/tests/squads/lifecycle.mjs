@@ -36,6 +36,7 @@ const payer = Keypair.generate(),
   b = Keypair.generate(),
   executor = Keypair.generate();
 const evidence = [];
+let scenario = "setup";
 let serial = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
@@ -54,7 +55,7 @@ const snapshot = async (keys) =>
         : null;
     }),
   );
-async function send(label, instructions, signers = [], expected = null) {
+async function send(label, instructions, signers = [], expected = null, approval = null) {
   const writable = [
     ...new Map(
       instructions
@@ -130,7 +131,21 @@ async function send(label, instructions, signers = [], expected = null) {
   );
   assert.deepEqual(observedStatus.err, result.value.err);
   assert.equal(observedStatus.slot, detail.slot);
+  assert.equal(detail.transaction.signatures[0], sig);
+  const transactionSigners = detail.transaction.message.accountKeys
+    .slice(0, detail.transaction.message.header.numRequiredSignatures)
+    .map(key => key.toBase58());
+  if (approval) assert(transactionSigners.includes(approval.member));
   evidence.push({
+    sequence: serial,
+    scenario,
+    approvalRole: approval?.role ?? null,
+    approvalIndex: approval?.index ?? null,
+    approvalVaultIndex: approval?.vaultIndex ?? null,
+    approvalMember: approval?.member ?? null,
+    approvalProposal: approval?.proposal ?? null,
+    approvalMultisig: approval?.multisig ?? null,
+    transactionSigners,
     label,
     signature: sig,
     status: observedStatus,
@@ -313,6 +328,13 @@ async function approve(s, n, member) {
       }),
     ],
     [member],
+    null,
+    {
+      role: member.publicKey.equals(a.publicKey) ? "all-permissions" : "vote-only",
+      member: member.publicKey.toBase58(), index: n.toString(), vaultIndex: s.index,
+      multisig: s.q.toBase58(),
+      proposal: sq.getProposalPda({ multisigPda: s.q, transactionIndex: n })[0].toBase58(),
+    },
   );
 }
 async function execute(s, n, label, expected = null, member = executor) {
@@ -451,6 +473,7 @@ async function checkTokenCustody(loan, amount, lamports) {
 for (const role of ["borrower", "lender"])
   for (const pt of [0, 1])
     for (const ct of [0, 1]) {
+      scenario = `${role} principal=${pt} collateral=${ct}`;
       const s = squads[ct],
         wallet = Keypair.generate();
       await drop(wallet.publicKey);
@@ -590,6 +613,7 @@ for (const role of ["borrower", "lender"])
       custodyReceiptsChecked.push(label);
     }
 // Timelocked governance uses actual on-chain time and retries the same proposal.
+scenario = "timelock";
 const delayed = await makeSquad(3, 10),
   wallet = Keypair.generate();
 await drop(wallet.publicKey);

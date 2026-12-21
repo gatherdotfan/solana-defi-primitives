@@ -64,7 +64,7 @@ Run both profiles as documented in `VERIFICATION.md`. Each full run includes:
 - 17 Rust tests for each of two pinned Token binaries, including 2,368 total
   differential comparisons and the required acceptance/rejection histogram.
 - 35 Lean theorem dependency audits; no proof placeholders or custom axioms.
-- Eleven verification-gate tests, including deletion of mandatory proof declarations,
+- Sixteen verification-gate tests, including deletion of mandatory proof declarations,
   corrupted validator transcripts and removal of required release hashes.
 - 46 submitted lifecycle transactions: 34 successes and 12 exact rejections,
   with executable identity and rollback checks.
@@ -122,3 +122,20 @@ profile binding, and complete custody/receipt assertions are documented in the
 release-audit follow-up section of `VERIFICATION.md`. They address both low findings
 and promote the auditor's supplemental accounting checks into permanent tests.
 No production Rust, Lean, build configuration or pinned ELF hash changes.
+
+## Final transcript-completeness follow-up
+
+Every ordered Squads row must explicitly contain its manifest fields, including
+`error: null` on success. A fixed sequence ordinal and scenario identify every
+row; observed slots must be nondecreasing (same-slot transactions are valid).
+Approval rows additionally bind the expected proposal index and vault index,
+distinct all-permissions/vote-only voter roles, stable proposal/multisig public
+identities, and observed transaction signers. Signatures must decode to 64 bytes
+and be distinct. The transcript remains trusted-runner evidence, not an
+independently authenticated ledger.
+
+Sixteen gate tests include deleting each row field, the auditor's swapped
+approval rows 21/22, a same-slot swap with rewritten ordinals, backwards slots,
+misattributed voters/proposals and invalid signature encodings. These are
+verification-only changes: production Rust, Lean sources, build configuration,
+network constants and all pinned executable hashes remain unchanged.
