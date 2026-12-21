@@ -63,7 +63,9 @@ The app uses program `62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV`
 and classic six-decimal devnet USDC `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`.
 Anyone can browse without connecting. Wallet signing is supported. Squads proposal creation and execution are unavailable.
 
-- Select **Create loan**, choose SOL or USDC independently for principal and collateral, then set the exact repayment, UTC funding deadline and term. Restricted offers are accessible by link and remain visible on-chain. Only the chosen lender can fund one.
+- Select **Create loan**, and enter the amount to borrow and collateral. Choosing SOL switches the other asset to USDC and vice versa. Select **Use the same asset for both** for SOL/SOL or USDC/USDC.
+- Set full-term interest (0% or higher, up to two decimals). Interest rounds up to the smallest principal unit. The offer stores the exact repayment, so existing loans retain their terms.
+- Pick a repayment period starting at funding and an offer expiry. Custom dates use your local time zone and the review shows UTC. Restricted offers are accessible by link and remain visible on-chain. Only the chosen lender can fund one.
 - Creation locks collateral. Before the deadline the borrower may cancel or a lender can fund. Funding binds the complete original terms, starts the clock and charges the lender the principal plus a separately rounded-up 1% fee. After the deadline, anyone may return an unfunded pledge to the borrower.
 - Before maturity a payer other than the lender may repay in full to release collateral to the borrower. At or after maturity anyone can submit settlement to the lender. There is no automatic liquidation.
 - For a reassigned, initialized and unfrozen lender USDC account only, review shows the repayment custody account and sole final destination. After restoration, submit delivery from the receipt. Frozen or invalid accounts can prevent settlement.

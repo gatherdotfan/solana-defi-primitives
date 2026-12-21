@@ -39,6 +39,7 @@ import {
   planLoan,
   unchanged,
 } from "../src/loan-data";
+import { parseRate, formatRate, repaymentFor } from "../src/loan-interest";
 import { reviewRows, debit } from "../src/loan-screen";
 const B = address("3n8sBwM63yBwUeoq1yTgiCg1ihsLtpmMeDryZW3E1bmq"),
   N = address("83mWTManrJ9VY7uk53oSgVcCYudSY3keFcjA8iyK1JeU"),
@@ -136,6 +137,86 @@ test("SOL and USDC exact units, checked fee ceiling and overflow", () => {
   ]);
   assert.throws(() => fee(MAX_U64));
 });
+test("full-term SOL interest excludes the separate lender fee", () => {
+  const principal = units("0.1", 0);
+  const quote = repaymentFor(principal, parseRate("5"));
+  assert.equal(money(quote.interest, 0), "0.005 SOL");
+  assert.equal(money(quote.repayment, 0), "0.105 SOL");
+  assert.equal(money(fee(principal), 0), "0.001 SOL");
+  assert.equal(
+    repaymentFor(9007199254740993n, parseRate("100")).interest,
+    9007199254740993n,
+  );
+});
+
+test("zero and fractional percentages round once, up to the smallest SOL or USDC unit", () => {
+  for (const asset of [0, 1] as const) {
+    const principal = units("1.2", asset);
+    assert.deepEqual(repaymentFor(principal, parseRate("0.00")), {
+      interest: 0n,
+      repayment: principal,
+    });
+    assert.equal(
+      repaymentFor(principal, parseRate("2.35")).interest,
+      units("0.0282", asset),
+    );
+    assert.deepEqual(repaymentFor(1n, parseRate("0.01")), {
+      interest: 1n,
+      repayment: 2n,
+    });
+    assert.equal(repaymentFor(10001n, parseRate("0.01")).interest, 2n);
+  }
+  assert.equal(formatRate(parseRate("005.50")), "5.5%");
+  assert.equal(formatRate(parseRate("0.01")), "0.01%");
+  assert.equal(formatRate(parseRate("0")), "0%");
+});
+
+test("new loan interest rejects malformed percentages and checked repayment overflow", () => {
+  for (const invalid of [
+    "",
+    " ",
+    " 5",
+    "5 ",
+    "-0",
+    "-2",
+    "+2",
+    ".1",
+    "5.",
+    "1,5",
+    "1.001",
+    "2..2",
+    "1e2",
+    "5%",
+    "Infinity",
+    "0".repeat(1000),
+  ]) {
+    assert.throws(() => parseRate(invalid));
+  }
+  assert.throws(() => repaymentFor(0n, 1n));
+  assert.throws(() => repaymentFor(1n, -1n));
+  assert.throws(() => repaymentFor(MAX_U64, parseRate("0.01")), /too large/);
+  assert.throws(
+    () => repaymentFor(1n, parseRate("9999999999999999999999")),
+    /too large/,
+  );
+  assert.equal(repaymentFor(MAX_U64 / 3n, parseRate("200")).repayment, MAX_U64);
+  assert.throws(
+    () => repaymentFor(MAX_U64 / 3n + 1n, parseRate("200")),
+    /too large/,
+  );
+});
+
+test("existing below-principal repayments are displayed and payable unchanged", async () => {
+  const { L, d, l } = await fixture(0, 0, 1);
+  const plan = await planLoan(rpcFor(L, d), "repay", B, l);
+  const rows = new Map(await reviewRows(plan));
+  assert.equal(rows.get("Principal"), "0.000000101 SOL");
+  assert.equal(rows.get("Exact repayment"), "0.000000099 SOL");
+  assert.equal(rows.get("You pay now"), rows.get("Exact repayment"));
+  assert(!rows.has("Term interest rate"));
+  assert.equal(debit(plan), 99n);
+});
+
 test("reject noncanonical loan and receipt data, wrong program, role, phase, asset and bump", async () => {
   const { L, d } = await fixture();
   for (const a of [

@@ -211,13 +211,65 @@ header {
 .products a[aria-current]:not([aria-current="false"]) {
   box-shadow: inset 0 -3px var(--blue);
 }
-.product-status {
-  padding: 5px 12px;
-  border-radius: 20px;
-  color: #2846c8;
-  background: var(--soft);
-  font-size: 14px;
-  font-weight: 650;
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 7px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 999px;
+  color: #394862;
+  background: #f2f4f8;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.pill::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pill[data-tone="open"] {
+  background: #edf2ff;
+  color: #2646bf;
+}
+.pill[data-tone="active"] {
+  background: #e2f7f5;
+  color: #006660;
+}
+.pill[data-tone="success"],
+.badge {
+  background: #e7f8e9;
+  color: #216333;
+}
+.pill[data-tone="warning"] {
+  background: #fff5dc;
+  color: #834603;
+}
+.pill[data-tone="danger"] {
+  background: #ffebed;
+  color: #a32039;
+}
+.pill[data-tone="closed"] {
+  background: #f1f3f6;
+  color: #505d72;
+}
+.pill[data-tone="closed"]::before {
+  background: transparent;
+  border: 1.5px solid currentColor;
+}
+#pending .pill {
+  margin-right: 6px;
+}
+#status {
+  flex: 1 1 18rem;
 }
 .intro {
   text-align: center;
@@ -355,7 +407,7 @@ header {
 }
 .loan-row {
   display: grid;
-  grid-template-columns: 1.1fr 1fr 1fr 1.45fr auto;
+  grid-template-columns: 1.1fr 1fr 1fr 1.5fr 146px;
   align-items: center;
   gap: 15px;
   padding: 21px 24px;
@@ -384,15 +436,129 @@ header {
   display: block;
   font-size: 18px;
 }
-.loan-row .product-status {
-  white-space: normal;
+.loan-row .pill {
+  font-size: 12.5px;
+  padding-inline: 8px;
+  justify-self: end;
   text-align: center;
+}
+.loan-row small:last-child {
+  margin: 4px 0 0;
 }
 #loan-progress .text {
   margin: 8px auto;
 }
 #loan-form .amount input:not([type="checkbox"]) {
-  font-size: 16px;
+  font-size: 18px;
+}
+#loan-form .asset-input {
+  padding: 5px 6px 5px 14px;
+}
+#loan-form .asset-input select {
+  flex: 0 0 96px;
+  min-height: 40px;
+  padding: 7px 10px;
+  font-size: 15px;
+  font-weight: 700;
+  border: none;
+  background-color: var(--soft);
+  color: #233eaa;
+}
+#loan-form .asset-input:has(select:focus) {
+  outline: none;
+}
+#loan-form .check {
+  margin-top: 10px;
+}
+#loan-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+#loan-form legend {
+  margin-bottom: 9px;
+  padding: 0;
+  font-weight: 650;
+}
+#loan-form fieldset fieldset {
+  margin-top: 12px;
+}
+#loan-form fieldset fieldset legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.choices {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 7px;
+}
+.choices label {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+.choices input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  min-height: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.choices span {
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  min-height: 44px;
+  color: #384663;
+  border: 1px solid #c4ccdc;
+  border-radius: 9px;
+}
+.choices input:is(:hover, :checked) + span {
+  color: #223fba;
+  background: var(--soft);
+  border-color: var(--blue);
+}
+.choices input:checked + span {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.choices input:focus-visible + span {
+  outline: 2px solid #162865;
+  outline-offset: 3px;
+}
+#mobile-total {
+  display: none;
+  margin-top: 9px;
+  font-weight: 700;
+  color: #243fae;
+}
+#loan-form #rounding {
+  margin-top: 0;
+}
+#loan-form #review-offer + p {
+  margin-top: -9px;
+  text-align: center;
+}
+@media (max-width: 760px) {
+  #mobile-total:not(:empty) {
+    display: block;
+  }
+}
+@media (max-width: 420px) {
+  .choices {
+    gap: 5px;
+  }
+  .choices span {
+    font-size: 13px;
+  }
+}
+@media (max-width: 365px) {
+  .choices {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .loan-input select,
 #duration-unit {
@@ -423,6 +589,10 @@ header {
 #loan-facts dt {
   margin: 0;
 }
+#loan-facts.funded :is(dt, dd):first-of-type {
+  color: #233eaa;
+  font-weight: 700;
+}
 .loan-facts dd {
   text-align: right;
 }
@@ -436,9 +606,47 @@ header {
 #loan-actions {
   gap: 16px;
 }
-#repay-unit {
-  white-space: nowrap;
-  flex-shrink: 0;
+#expires {
+  white-space: pre-line;
+}
+#loan-form .input-error {
+  color: #a32039;
+}
+.amount:has([aria-invalid="true"]) {
+  border-color: #a32039;
+}
+#loan-form aside {
+  gap: 18px;
+}
+#loan-form h3 {
+  margin: 0;
+  font-size: 16px;
+}
+#loan-form aside dl {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 11px 8px;
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+#loan-form aside dd {
+  text-align: right;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: #161e32;
+}
+#loan-form #offer-summary :is(dt:last-of-type, dd:last-of-type) {
+  font-size: 16px;
+  font-weight: 750;
+  color: #243fae;
+}
+#loan-form aside .divided {
+  padding-top: 16px;
+}
+#loan-form aside > p.hint {
+  margin: 0;
 }
 #maintenance > button {
   width: 100%;
@@ -474,8 +682,11 @@ header {
     grid-template-columns: 1fr 1fr;
     gap: 16px;
   }
-  .loan-row .product-status {
-    justify-self: start;
+  .loan-row .pill {
+    grid-area: 1 / 2;
+  }
+  .loan-row > span:nth-child(4) {
+    grid-column: 1/-1;
   }
 }
 @media (max-width: 760px) {
@@ -514,16 +725,7 @@ header {
 }
 .network {
   margin-left: auto;
-  color: #835010;
-  font-size: 13px;
-  font-weight: 650;
-}
-.network::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #a8620d;
+  flex: none;
 }
 main,
 footer {
@@ -693,23 +895,23 @@ a.vault-row:hover,
   color: var(--muted);
   padding-block: 15px;
 }
-.glyph,
-.badge {
+.glyph {
   display: inline-grid;
   place-items: center;
   background: var(--soft);
   color: var(--blue);
   border-radius: 10px;
-}
-.glyph {
   width: 38px;
   height: 38px;
 }
 .badge {
   font-size: 12px;
   padding: 3px 7px;
-  background: #d9f6ec;
-  color: #0c614b;
+}
+.role::before,
+.badge::before,
+#role::before {
+  display: none;
 }
 .quantity {
   font-size: 18px;
@@ -729,10 +931,6 @@ code {
   min-width: 0;
 }
 .role {
-  font-size: 14px;
-  border: 1px solid var(--line);
-  padding: 3px 10px;
-  border-radius: 7px;
   justify-self: start;
 }
 .layout {
@@ -770,7 +968,7 @@ label,
   font-weight: 650;
   margin-bottom: 8px;
 }
-input:not([type="checkbox"]),
+input:not([type="checkbox"], [type="radio"]),
 select,
 .amount {
   display: block;
@@ -803,7 +1001,7 @@ input::placeholder {
 }
 /* The SOL suffix and amount input share one focus indicator. */
 .amount:focus-within,
-input:not([type="checkbox"], .amount input):focus,
+input:not([type="checkbox"], [type="radio"], .amount input):focus,
 select:focus {
   outline: 2px solid var(--blue);
   outline-offset: -1px;
@@ -1128,7 +1326,7 @@ dialog h2 {
     grid-row: 2;
     max-width: 285px;
   }
-  #home-panel .product-status {
+  #home-panel .pill {
     font-size: 13px;
     padding: 3px 9px;
   }
@@ -1241,6 +1439,7 @@ dialog h2 {
 }
 @media (max-width: 480px) {
   .network {
+    padding: 3px 6px;
     gap: 5px;
     font-size: 12px;
   }
@@ -1284,6 +1483,9 @@ dialog h2 {
   .brand svg {
     width: 20px;
   }
+  .network {
+    padding: 2px 4px;
+  }
   .network::before {
     display: none;
   }
@@ -1318,6 +1520,7 @@ dialog h2 {
 }
 #review-text {
   display: grid;
+  font-variant-numeric: tabular-nums;
   grid-template-columns: auto 1fr;
   gap: 8px 12px;
   padding: 14px 0;
@@ -1333,6 +1536,22 @@ dialog h2 {
 #review-text dd:has(.address) {
   grid-column: 1/-1;
   text-align: left;
+}
+#review-text .review-note,
+#review-text .review-note + dd {
+  grid-column: 1/-1;
+  text-align: left;
+}
+#review-text .review-note + dd {
+  margin-top: -6px;
+  color: #384663;
+  font-size: 14px;
+  font-weight: 450;
+}
+#review-text .review-total,
+#review-text .review-total + dd {
+  color: #243fae;
+  font-weight: 750;
 }
 #review-text .address {
   margin-top: -7px;

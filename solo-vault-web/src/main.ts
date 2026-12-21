@@ -108,12 +108,20 @@ function rows(id: string, values: Rows) {
       const term = node("dt", label),
         data = node("dd", value);
       if (isAddress(value)) data.replaceChildren(addressLine(value, label));
+      else if (id === "review-text" && value.length > 40)
+        term.className = "review-note";
+      if (id === "review-text" && label === "Total repayment")
+        term.className = "review-total";
       return [term, data];
     }),
   );
 }
 function status(text: string, tone = "") {
   el("notice").className = "notice " + tone;
+  const badge = el("notice-pill");
+  badge.hidden = !text || !tone;
+  badge.setAttribute("data-tone", tone === "success" ? "success" : "danger");
+  badge.textContent = tone === "success" ? "Confirmed" : "Attention";
   el("status").textContent = text;
   el("notice").hidden =
     !text && el("check-pending").hidden && el("transaction").hidden;
@@ -196,6 +204,7 @@ function renderPage(focus = true) {
   el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
   el("loans-panel").hidden = !loans;
   el("new-loan").hidden = route.page !== "loans" && route.page !== "myLoans";
+  el("back-loans").hidden = route.page !== "newLoan";
   el("back").hidden = home || list || loans;
   el("new").hidden = !list;
   el("list-panel").hidden = !list;
@@ -598,13 +607,13 @@ function vaultRow(
   glyph.innerHTML =
     '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="17" rx="3"/><circle cx="12" cy="11.5" r="4"/><path d="M12 6v11M6.5 11.5h11M6 20v2M18 20v2"/></svg>';
   address.append(glyph, node("code", short(vault.address)));
-  if (fresh) address.append(node("span", "New", "badge"));
+  if (fresh) address.append(node("span", "New", "badge pill"));
   const recipient = node("code", short(vault.recipient), "recipient");
   recipient.title = vault.recipient;
   row.append(
     address,
     node("strong", sol(available(vault.balance, reserve)), "quantity"),
-    node("span", roleOf(vault, wallet), "role"),
+    node("span", roleOf(vault, wallet), "role pill"),
     recipient,
     node("span", "›", "next"),
   );
@@ -818,6 +827,7 @@ function showAction(withdraw: boolean) {
   const blocked = withdraw && !canWithdraw;
   el("deposit-choice").setAttribute("aria-pressed", String(!withdraw));
   el("withdraw-choice").setAttribute("aria-pressed", String(withdraw));
+  el("role").setAttribute("data-tone", canWithdraw ? "active" : "closed");
   el("role").textContent = !key
     ? "Viewing without a wallet"
     : role === "Other"

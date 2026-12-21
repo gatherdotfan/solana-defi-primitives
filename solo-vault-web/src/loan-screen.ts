@@ -29,6 +29,7 @@ import {
   readLoan,
   type Maintenance,
 } from "./loan-data";
+import { parseRate, formatRate, repaymentFor } from "./loan-interest";
 import type { Route } from "./routes";
 
 export type Plan = Awaited<ReturnType<typeof planLoan>>;
@@ -98,15 +99,57 @@ const titles: Record<Op, string> = {
   sweepCollateral: "Sweep surplus collateral USDC",
   sweepPayment: "Sweep surplus repayment USDC",
 };
-function termsRows(t: Terms): Rows {
+function rounding(asset: Asset) {
+  return (
+    "Interest rounds up to the nearest " +
+    (asset ? "0.000001 USDC." : "0.000000001 SOL.")
+  );
+}
+const feePolicy =
+  "The lender pays 1% on top of the principal, separate from your interest. The fee rounds up to the smallest unit.";
+
+function borrowerRows(
+  asset: Asset,
+  principal?: bigint,
+  bps?: bigint,
+  amounts?: ReturnType<typeof repaymentFor>,
+): Rows {
+  return [
+    ["Principal", principal === undefined ? "—" : money(principal, asset)],
+    ["Term interest rate", bps === undefined ? "—" : formatRate(bps)],
+    ["Interest amount", amounts ? money(amounts.interest, asset) : "—"],
+    ["Total repayment", amounts ? money(amounts.repayment, asset) : "—"],
+  ];
+}
+function lenderRows(asset: Asset, principal?: bigint): Rows {
+  return [
+    [
+      "Origination fee · 1%",
+      principal === undefined ? "—" : money(fee(principal), asset),
+    ],
+    [
+      "Lender pays",
+      principal === undefined ? "—" : money(principal + fee(principal), asset),
+    ],
+  ];
+}
+function termsRows(t: Terms, phase: Loan["phase"]): Rows {
+  const funded =
+    phase === "Active" || phase === "Repaid" || phase === "Defaulted";
   return [
     ["Principal", money(t.principal, t.principalAsset)],
     ["Collateral", money(t.collateral, t.collateralAsset)],
     ["Exact repayment", money(t.repayment, t.principalAsset)],
     ["Lender fee · 1%", money(fee(t.principal), t.principalAsset)],
-    ["Lender pays", money(t.principal + fee(t.principal), t.principalAsset)],
-    ["Fund before", date(t.deadline)],
-    ["Term from funding", duration(t.duration)],
+    [
+      funded ? "Lender paid" : "Lender pays",
+      money(t.principal + fee(t.principal), t.principalAsset),
+    ],
+    [
+      phase === "Open" ? "Offer expires" : "Original offer expiry",
+      date(t.deadline),
+    ],
+    ["Time to repay", duration(t.duration)],
   ];
 }
 function role(l: Loan, w: string) {
@@ -118,13 +161,27 @@ function role(l: Loan, w: string) {
         ? "Invited lender"
         : "";
 }
-function phase(l: Loan, now: bigint) {
-  if (l.phase === "Open" && l.terms!.deadline <= now)
-    return "Unfunded · expired";
-  if (l.phase === "Active" && l.maturity <= now) return "Past due";
-  return l.pending ? "Delivery pending" : l.phase;
+const tones = {
+  Open: "open",
+  Active: "active",
+  Cancelled: "closed",
+  Expired: "closed",
+  Repaid: "success",
+  Defaulted: "danger",
+  "Offer expired": "warning",
+  "Past due": "danger",
+  "Delivery pending": "warning",
+} as const;
+
+function showPhase(badge: HTMLElement, l: Loan, now: bigint) {
+  let label: keyof typeof tones = l.phase;
+  if (l.phase === "Open" && l.terms!.deadline <= now) label = "Offer expired";
+  else if (l.phase === "Active" && l.maturity <= now) label = "Past due";
+  else if (l.pending) label = "Delivery pending";
+  badge.textContent = label;
+  badge.dataset.tone = tones[label];
 }
-export async function reviewRows(plan: Plan, archive?: Terms) {
+export async function reviewRows(plan: Plan, archive?: Terms, bps?: bigint) {
   const {
     op,
     state: l,
@@ -149,14 +206,29 @@ export async function reviewRows(plan: Plan, archive?: Terms) {
       ]);
     if (op === "repay")
       results.push(["You pay now", money(t.repayment, t.principalAsset)]);
-    if (op === "create")
-      results.push(["You lock now", money(t.collateral, t.collateralAsset)]);
-    results.push(...termsRows(t), [
+    if (op === "create") {
+      check(bps !== undefined, "Review the full-term interest rate again.");
+      const amounts = repaymentFor(t.principal, bps);
+      check(
+        amounts.repayment === t.repayment,
+        "Repayment changed. Review again.",
+      );
+      results.unshift(
+        ["You lock now", money(t.collateral, t.collateralAsset)],
+        ...borrowerRows(t.principalAsset, t.principal, bps, amounts),
+        ["Rounding", rounding(t.principalAsset)],
+        ...lenderRows(t.principalAsset, t.principal),
+        ["Fee policy", feePolicy],
+        ["Offer expires", date(t.deadline)],
+        ["Time to repay", duration(t.duration) + " from funding"],
+      );
+    } else if ("phase" in l) results.push(...termsRows(t, l.phase));
+    results.push([
       "Eligible lender",
       t.allowed === SYSTEM ? "Any eligible wallet" : t.allowed,
     ]);
     if ("maturity" in l && l.maturity)
-      results.push(["Maturity", date(l.maturity)]);
+      results.push(["Repayment deadline", date(l.maturity)]);
     else if (l.terms)
       results.push([
         "Timing",
@@ -285,13 +357,34 @@ async function submit(
   s: Screen,
   op: Op,
   target: Parameters<typeof planLoan>[3],
-  item?: Maintenance,
-  archive?: Terms,
+  {
+    item,
+    archive,
+    bps,
+  }: { item?: Maintenance; archive?: Terms; bps?: bigint } = {},
 ) {
   const plan = await planLoan(s.rpc, op, address(s.wallet), target, item);
   check(s.fresh(), "Page or wallet changed. Review again.");
-  await s.review(plan, titles[op], await reviewRows(plan, archive));
+  await s.review(plan, titles[op], await reviewRows(plan, archive, bps));
 }
+function localInput(date: Date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
+function expiryLabel(ms: number) {
+  const local = new Date(ms).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+  const utc = date(BigInt(ms) / 1000n).replace(":00 UTC", " UTC");
+  return local.endsWith(" UTC") ? local : local + "\n" + utc;
+}
+
 function setup(s: Screen) {
   const form = el<HTMLFormElement>("loan-form");
   const keepDraft = form.dataset.borrower === "" && !!s.wallet;
@@ -303,42 +396,122 @@ function setup(s: Screen) {
       ? s.addressLine(s.wallet, "borrower")
       : node("p", "Connect a wallet to make an offer.", "hint"),
   );
-  const today = new Date();
-  text(
-    "utc-now",
-    "Current time · " + date(BigInt(Math.floor(today.getTime() / 1000))),
-  );
-  if (!keepDraft)
-    field("fund-by").value = new Date(today.getTime() + 86400000)
-      .toISOString()
-      .slice(0, 16);
+  const choice = (name: string) =>
+    (form.elements.namedItem(name) as RadioNodeList).value;
+  const syncCustomFields = (name: "term" | "window") => {
+    const group = el<HTMLFieldSetElement>("custom-" + name);
+    group.disabled = group.hidden = choice(name) !== "custom";
+  };
+  const cutoff = field("fund-by");
+  function pickWindow() {
+    if (choice("window") === "custom") return;
+    const time =
+      Math.ceil(Date.now() / 60000) * 60000 +
+      Number(choice("window")) * 86400000;
+    cutoff.value = localInput(new Date(time));
+    cutoff.dataset.time = String(time);
+  }
+  if (!keepDraft) pickWindow();
+  function expiry() {
+    if (choice("window") !== "custom") return Number(cutoff.dataset.time);
+    const ms = Date.parse(cutoff.value);
+    return Number.isFinite(ms) && localInput(new Date(ms)) === cutoff.value
+      ? ms
+      : NaN;
+  }
+  function term() {
+    return choice("term") === "custom"
+      ? BigInt(field("loan-duration").value) *
+          BigInt(field("duration-unit").value)
+      : BigInt(choice("term")) * 86400n;
+  }
+  function pair(source: string) {
+    const other =
+      source === "principal-asset" ? "collateral-asset" : "principal-asset";
+    const selected = field(source).value;
+    field(other).value = field("same-asset").checked
+      ? selected
+      : selected === "SOL"
+        ? "USDC"
+        : "SOL";
+  }
   const kind = (id: string): Asset => (field(id).value === "SOL" ? 0 : 1);
   function summary() {
     const pt = kind("principal-asset"),
       ct = kind("collateral-asset");
-    const restricted = field("audience").value === "restricted";
+    const restricted = choice("audience") === "restricted";
     field("allowed-lender").required = restricted;
     el("lender-field").hidden = !restricted;
-    text("repay-unit", symbols[pt]);
-    const shown = (id: string, a: Asset) => {
-      try {
-        return money(units(field(id).value, a), a);
-      } catch {
-        return "—";
-      }
-    };
-    let cost = "—";
+    el("public-hint").hidden = restricted;
+    syncCustomFields("term");
+    syncCustomFields("window");
+    const ms = expiry();
+    const valid = ms > Date.now();
+    cutoff.setCustomValidity(valid ? "" : "Choose a future date and time.");
+    text(
+      "expires",
+      valid ? "Expires " + expiryLabel(ms) : "Choose a future date and time.",
+    );
+    text("rounding", rounding(pt));
+    let principal: bigint | undefined,
+      collateral = "—",
+      bps: bigint | undefined,
+      amounts;
+    const rate = field("interest");
+    const amount = field("principal");
+    const locked = field("collateral");
+    amount.setCustomValidity("");
     try {
-      cost = money(fee(units(field("principal").value, pt)), pt);
-    } catch {}
+      const value = units(amount.value, pt);
+      fee(value);
+      principal = value;
+    } catch (error) {
+      if (amount.value) amount.setCustomValidity((error as Error).message);
+    }
+    locked.setCustomValidity("");
+    try {
+      collateral = money(units(locked.value, ct), ct);
+    } catch (error) {
+      if (locked.value) locked.setCustomValidity((error as Error).message);
+    }
+    for (const input of [amount, locked]) {
+      const hint = el(input.id + "-error");
+      hint.hidden = !input.validity.customError;
+      hint.textContent = hint.hidden ? "" : input.validationMessage;
+      input.setAttribute("aria-invalid", String(!hint.hidden));
+    }
+    let problem = "";
+    if (rate.value) {
+      try {
+        bps = parseRate(rate.value);
+        if (principal !== undefined) amounts = repaymentFor(principal, bps);
+      } catch (error) {
+        problem = (error as Error).message;
+      }
+    }
+    rate.setCustomValidity(problem);
+    rate.setAttribute("aria-invalid", String(!!problem));
+    el("interest-error").hidden = !problem;
+    text("interest-error", problem);
     s.rows("offer-summary", [
-      ["You receive", shown("principal", pt)],
-      ["You lock", shown("collateral", ct)],
-      ["You repay", shown("repayment", pt)],
-      ["Lender fee", cost],
+      ["Collateral", collateral],
+      ...borrowerRows(pt, principal, bps, amounts),
     ]);
+    s.rows("lender-summary", lenderRows(pt, principal));
+    text(
+      "mobile-total",
+      amounts ? "You’ll repay " + money(amounts.repayment, pt) : "",
+    );
   }
-  form.oninput = summary;
+  text("fee-policy", feePolicy);
+  form.oninput = (event) => {
+    const target = event.target as HTMLInputElement;
+    if (target.name === "window") pickWindow();
+    if (target.id === "principal-asset" || target.id === "collateral-asset")
+      pair(target.id);
+    if (target.id === "same-asset") pair("principal-asset");
+    summary();
+  };
   summary();
   submitButton.textContent = s.wallet ? "Review offer" : "Connect wallet";
   submitButton.type = s.wallet ? "submit" : "button";
@@ -353,27 +526,28 @@ function setup(s: Screen) {
       const pt = kind("principal-asset"),
         ct = kind("collateral-asset");
       const allowed =
-        field("audience").value === "restricted"
+        choice("audience") === "restricted"
           ? address(field("allowed-lender").value.trim())
           : SYSTEM;
       check(
-        allowed !== SYSTEM || field("audience").value === "public",
+        allowed !== SYSTEM || choice("audience") === "public",
         "Select a valid lender.",
       );
+      const principal = units(field("principal").value, pt);
+      const bps = parseRate(field("interest").value);
+      const { repayment } = repaymentFor(principal, bps);
       const target = await newLoan(s.rpc, address(s.wallet), {
         principalAsset: pt,
         collateralAsset: ct,
-        principal: units(field("principal").value, pt),
+        principal,
         collateral: units(field("collateral").value, ct),
-        repayment: units(field("repayment").value, pt),
-        duration:
-          BigInt(field("loan-duration").value) *
-          BigInt(field("duration-unit").value),
-        deadline: BigInt(Date.parse(field("fund-by").value + "Z")) / 1000n,
+        repayment,
+        duration: term(),
+        deadline: BigInt(expiry()) / 1000n,
         allowed,
       });
       check(s.fresh(), "Wallet changed. Review again.");
-      await submit(s, "create", target);
+      await submit(s, "create", target, { bps });
     });
   };
 }
@@ -421,7 +595,7 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
     row.append(
       cell(
         mine ? role(l, s.wallet) : "Principal",
-        t ? money(t.principal, t.principalAsset) : phase(l, now),
+        t ? money(t.principal, t.principalAsset) : "Loan receipt",
       ),
       cell(
         t ? "Collateral" : "Loan",
@@ -436,15 +610,29 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
     );
     const end = node("span", "");
     end.append(
-      node("small", !t ? "Closed" : l.maturity ? "Maturity" : "Fund before"),
+      node(
+        "small",
+        !t
+          ? "Closed"
+          : l.maturity
+            ? "Repayment due"
+            : t.deadline <= now
+              ? "Expired"
+              : "Offer expires",
+      ),
       document.createTextNode(date(l.ended || l.maturity || t!.deadline)),
     );
-    const badge = node(
-      "span",
-      mine && t ? phase(l, now) : t ? duration(t.duration) : "Receipt",
-      "product-status",
-    );
-    if (t && t.allowed !== SYSTEM) end.append(node("small", "Restricted"));
+    const badge = node("span", "", "pill");
+    showPhase(badge, l, now);
+    if (t)
+      end.append(
+        node(
+          "small",
+          duration(t.duration) +
+            " to repay" +
+            (t.allowed !== SYSTEM ? " · Restricted" : ""),
+        ),
+      );
     row.append(end, badge);
     box.append(row);
   }
@@ -453,7 +641,7 @@ async function detail(s: Screen, l: Loan, now: bigint) {
   const { wallet, rpc } = s,
     t = l.terms;
   el("loan-details").hidden = false;
-  text("phase", phase(l, now));
+  showPhase(el("phase"), l, now);
   text(
     "loan-head",
     t ? money(t.principal, t.principalAsset) + " principal" : "Loan receipt",
@@ -497,15 +685,19 @@ async function detail(s: Screen, l: Loan, now: bigint) {
     ? [["Closed", date(l.ended)]]
     : l.maturity
       ? [
+          [
+            now < l.maturity ? "Repay before" : "Repayment closed",
+            date(l.maturity),
+          ],
           ["Funded", date(l.activation)],
-          ["Maturity", date(l.maturity)],
         ]
       : [];
   const facts = (terms?: Terms) =>
     s.rows("loan-facts", [
-      ...(terms ? termsRows(terms).slice(t ? 1 : 0) : []),
       ...times,
+      ...(terms ? termsRows(terms, l.phase).slice(t ? 1 : 0) : []),
     ]);
+  el("loan-facts").classList.toggle("funded", l.phase === "Active");
   facts(t);
   const archive = el("archive");
   archive.replaceChildren();
@@ -527,7 +719,7 @@ async function detail(s: Screen, l: Loan, now: bigint) {
     hint =
       now >= l.maturity
         ? "Repayment has closed. A transaction is required to send the collateral to the lender."
-        : "One exact payment before maturity returns collateral to the borrower. After that, the lender can claim it. Settlement is never automatic.";
+        : "Repay in full before the deadline to release the collateral to the borrower. If the deadline passes, the lender can claim it in a separate transaction.";
     if (options.includes("repay") && wallet !== l.borrower)
       hint +=
         " You are paying for another borrower. You won’t receive the collateral.";
@@ -610,7 +802,7 @@ async function detail(s: Screen, l: Loan, now: bigint) {
               s.run(async () => {
                 const result = await history;
                 check(s.fresh(), "Page changed.");
-                await submit(s, item.op, l, item, result?.terms);
+                await submit(s, item.op, l, { item, archive: result?.terms });
               }),
             item.op === "deliver" ? "primary" : "secondary",
           ),
@@ -641,7 +833,8 @@ export async function showLoans(r: Route, s: Screen) {
   el("loan-details").hidden = true;
   el("loan-form").hidden = !create;
   if (!create) delete el("loan-form").dataset.borrower;
-  el("loan-refresh").hidden = create;
+  el("loan-bar").hidden = create;
+  el("loan-intro").hidden = create;
   el("loan-refresh").onclick = s.refresh;
   el("market-link").setAttribute(
     "aria-current",
@@ -655,11 +848,9 @@ export async function showLoans(r: Route, s: Screen) {
     "loan-intro",
     mine
       ? "Offers, active loans and receipts for your connected wallet."
-      : create
-        ? "Propose your terms. Review costs and addresses before you sign."
-        : r.page === "loan"
-          ? "Check the terms and full addresses before signing."
-          : "Explore open offers. Lenders pay the principal plus a 1% origination fee.",
+      : r.page === "loan"
+        ? "Check the terms and full addresses before signing."
+        : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
   );
   text("loan-balance", "");
   if (wallet) {

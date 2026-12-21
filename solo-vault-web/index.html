@@ -45,13 +45,17 @@
           <a id="vault-link" href="/vaults" data-route>Vaults</a>
           <a id="loans-link" href="/loans" data-route>Loans</a>
         </nav>
-        <span class="network">Devnet</span>
+        <span class="network pill" data-tone="warning">Devnet</span>
         <button id="wallet-open" class="secondary compact">
           Connect wallet
         </button>
       </div>
     </header>
     <main>
+      <a id="back-loans" class="back" data-route href="/loans" hidden
+        ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
+        >Loans</a
+      >
       <a id="back" class="back" href="/vaults" data-route hidden
         ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>My
         vaults</a
@@ -68,8 +72,10 @@
         >
       </div>
       <div class="notice" id="notice" hidden>
+        <span id="notice-pill" class="pill" hidden></span>
         <div id="status" role="status" tabindex="-1"></div>
         <div id="pending" hidden>
+          <span class="pill" data-tone="warning">Pending</span>
           Check the pending transaction before submitting another.
         </div>
         <button id="check-pending" class="secondary compact" hidden>
@@ -103,7 +109,7 @@
         <section class="vault-story" aria-labelledby="story-title">
           <div>
             <p class="eyebrow">
-              Vaults <span class="product-status">Devnet only</span>
+              Vaults <span class="pill" data-tone="warning">Devnet only</span>
             </p>
             <h2 id="story-title">Give your SOL a backup plan.</h2>
             <p class="pitch">
@@ -174,7 +180,8 @@
           <img src="/src/loan.svg" alt="" width="320" height="224" />
           <div>
             <p class="eyebrow">
-              Peer-to-peer loans <span class="product-status">Devnet only</span>
+              Peer-to-peer loans
+              <span class="pill" data-tone="warning">Devnet only</span>
             </p>
             <h2 id="preview-title">Borrow or lend on clear terms.</h2>
             <p class="pitch">
@@ -190,6 +197,7 @@
       </section>
       <section id="list-panel" aria-label="Vaults" hidden>
         <div class="notice success" id="created" hidden>
+          <span class="pill" data-tone="success">Confirmed</span>
           <div>
             <strong id="creation-confirmation" role="status"></strong>
             <p id="created-hint"></p>
@@ -420,7 +428,7 @@
               </button>
             </div>
             <div>
-              <strong id="role"></strong>
+              <strong id="role" class="pill"></strong>
               <p id="permissions" class="hint"></p>
             </div>
             <button class="primary" id="action-connect">Connect wallet</button>
@@ -456,7 +464,7 @@
         </div>
       </section>
       <section id="loans-panel" aria-labelledby="page-title" hidden>
-        <div class="loan-bar">
+        <div class="loan-bar" id="loan-bar">
           <nav aria-label="Loans">
             <a data-route id="market-link" href="/loans">Public offers</a>
             <a data-route id="mine-link" href="/loans/mine">My loans</a>
@@ -472,14 +480,11 @@
         <form id="loan-form" class="layout" hidden>
           <div class="surface pad stack">
             <div>
-              <h2>Borrower</h2>
-              <div id="borrower-wallet"></div>
-            </div>
-            <div>
-              <label for="principal">I want to borrow</label>
-              <div class="loan-input">
+              <label for="principal">Amount to borrow</label>
+              <div class="amount asset-input">
                 <input
                   id="principal"
+                  aria-describedby="principal-error"
                   required
                   inputmode="decimal"
                   placeholder="0.00"
@@ -489,12 +494,14 @@
                   <option>USDC</option>
                 </select>
               </div>
+              <p class="hint input-error" id="principal-error" hidden></p>
             </div>
             <div>
-              <label for="collateral">I’ll lock as collateral</label>
-              <div class="loan-input">
+              <label for="collateral">Collateral to lock</label>
+              <div class="amount asset-input">
                 <input
                   id="collateral"
+                  aria-describedby="collateral-error"
                   required
                   inputmode="decimal"
                   placeholder="0.00"
@@ -504,63 +511,142 @@
                   <option selected>USDC</option>
                 </select>
               </div>
+              <p class="hint input-error" id="collateral-error" hidden></p>
               <p class="hint">
-                Locked when you create the offer. If it goes unfunded, cancel it
-                before the deadline or return the collateral afterward.
+                You lock this amount now and get it back when you repay or close
+                an unfunded offer.
               </p>
+              <label class="check"
+                ><input type="checkbox" id="same-asset" />Use the same asset for
+                both</label
+              >
             </div>
             <div>
-              <label for="repayment">Total I’ll repay</label>
+              <label for="interest">Interest for the full loan term (%)</label>
               <div class="amount">
                 <input
-                  id="repayment"
+                  id="interest"
                   required
                   inputmode="decimal"
                   placeholder="0.00"
-                  maxlength="30"
-                  aria-describedby="repay-unit"
-                /><span id="repay-unit">SOL</span>
+                  aria-describedby="interest-help rounding interest-error"
+                />
+                <span aria-hidden="true">%</span>
               </div>
-              <p class="hint">
-                One exact payment before maturity releases your collateral.
+              <p class="hint input-error" id="interest-error" hidden></p>
+              <p class="hint" id="interest-help">
+                This percentage applies once over the entire loan term. It is
+                not an annual rate.
               </p>
+              <p class="hint" id="rounding"></p>
+              <p id="mobile-total" aria-live="polite"></p>
             </div>
-            <div>
-              <label for="fund-by">Funding deadline (UTC)</label
-              ><input
-                id="fund-by"
-                type="datetime-local"
-                required
-                aria-describedby="utc-now"
-              />
-              <p class="hint" id="utc-now"></p>
-            </div>
-            <div>
-              <label for="loan-duration">Duration from funding</label>
-              <div class="loan-input">
-                <input
-                  id="loan-duration"
-                  required
-                  inputmode="numeric"
-                  pattern="[1-9][0-9]*"
-                  maxlength="16"
-                  value="7"
-                /><select aria-label="Duration unit" id="duration-unit">
-                  <option value="86400">Days</option>
-                  <option value="3600">Hours</option>
-                  <option value="60">Minutes</option>
-                  <option value="1">Seconds</option>
-                </select>
+            <fieldset>
+              <legend>Time to repay</legend>
+              <div class="choices">
+                <label
+                  ><input type="radio" name="term" value="7" checked /><span
+                    >7 days</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="term" value="14" /><span
+                    >14 days</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="term" value="30" /><span
+                    >30 days</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="term" value="custom" /><span
+                    >Custom</span
+                  ></label
+                >
               </div>
-            </div>
-            <div>
-              <label for="audience">Who can fund this offer?</label>
-              <select id="audience">
-                <option value="public">Anyone · public offer</option>
-                <option value="restricted">
-                  One lender · restricted offer
-                </option>
-              </select>
+              <fieldset id="custom-term" hidden disabled>
+                <legend>Custom repayment period</legend>
+                <div class="loan-input">
+                  <input
+                    id="loan-duration"
+                    aria-label="Repayment period"
+                    required
+                    inputmode="numeric"
+                    pattern="[1-9][0-9]*"
+                    maxlength="16"
+                    value="7"
+                  />
+                  <select aria-label="Duration unit" id="duration-unit">
+                    <option value="86400">Days</option>
+                    <option value="3600">Hours</option>
+                    <option value="60">Minutes</option>
+                    <option value="1">Seconds</option>
+                  </select>
+                </div>
+              </fieldset>
+              <p class="hint">
+                Your time starts when a lender sends the funds.
+              </p>
+            </fieldset>
+            <fieldset>
+              <legend>How long can lenders fund this offer?</legend>
+              <div class="choices">
+                <label
+                  ><input type="radio" name="window" value="1" checked /><span
+                    >24 hours</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="window" value="3" /><span
+                    >3 days</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="window" value="7" /><span
+                    >7 days</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="window" value="custom" /><span
+                    >Pick date</span
+                  ></label
+                >
+              </div>
+              <fieldset id="custom-window" hidden disabled>
+                <legend>Offer expires</legend>
+                <label for="fund-by">Date and time in your time zone</label>
+                <input
+                  id="fund-by"
+                  type="datetime-local"
+                  required
+                  aria-describedby="expires"
+                />
+              </fieldset>
+              <p class="hint" id="expires" aria-live="polite"></p>
+            </fieldset>
+            <fieldset>
+              <legend>Choose a lender</legend>
+              <div class="choices">
+                <label
+                  ><input
+                    type="radio"
+                    name="audience"
+                    value="public"
+                    checked
+                  /><span>Anyone</span></label
+                >
+                <label
+                  ><input
+                    type="radio"
+                    name="audience"
+                    value="restricted"
+                  /><span>Specific wallet</span></label
+                >
+              </div>
+              <p class="hint" id="public-hint">
+                Anyone can find and fund your offer.
+              </p>
               <div hidden id="lender-field">
                 <label for="allowed-lender">Lender wallet address</label
                 ><input
@@ -571,27 +657,32 @@
                   maxlength="44"
                 />
                 <p class="hint">
-                  Only this wallet can fund. Share the loan link directly.
-                  Details are public on-chain.
+                  Share the link with your lender. Only this wallet can fund the
+                  loan. The terms are public on-chain.
                 </p>
               </div>
+            </fieldset>
+            <div class="divided">
+              <h3>Your wallet</h3>
+              <div id="borrower-wallet"></div>
             </div>
           </div>
           <aside class="surface pad stack">
             <div>
-              <h2>Offer summary</h2>
-              <dl class="addresses" id="offer-summary"></dl>
+              <h2>Loan summary</h2>
+              <dl id="offer-summary" aria-live="polite" aria-atomic="true"></dl>
             </div>
-            <p class="hint">
-              The lender pays the principal plus a 1% fee rounded up to the
-              smallest token unit. We’ll estimate rent and network fees at
-              review.
-            </p>
+            <div class="divided">
+              <h3>Lender costs</h3>
+              <dl id="lender-summary" aria-live="polite"></dl>
+              <p class="hint" id="fee-policy"></p>
+            </div>
             <p class="loan-risk">
-              The term starts when funding succeeds. At maturity, the lender can
-              claim unpaid collateral by submitting a transaction.
+              Repay in one payment before the due date to get your collateral
+              back. If you miss it, the lender can claim your collateral.
             </p>
             <button id="review-offer" class="primary">Review offer</button>
+            <p class="hint">Check rent and network fees before signing.</p>
           </aside>
         </form>
         <div id="loan-details" class="layout" hidden>
@@ -600,7 +691,7 @@
               <div>
                 <div class="line">
                   <h2 id="loan-head"></h2>
-                  <span class="product-status" id="phase"></span>
+                  <span class="pill" id="phase"></span>
                 </div>
                 <dl class="addresses loan-facts" id="loan-facts"></dl>
                 <p id="archive" class="hint"></p>
