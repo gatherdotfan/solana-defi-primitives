@@ -8,11 +8,11 @@
     "profiles/devnet.json": "fafc5ad43ea632ac421c308c0457e8ab56327cd0826ac5c88319c566ab4b4800"
   },
   "local": {
-    "program/target/deploy/solo_loan.so": "11b71b514c675750b1043c964f0835efec366c04f0368f8136ef24a48f5d19d6",
+    "program/target/deploy/solo_loan.so": "382c352abbd6fd13939987651a72e034fee6f78735981b00655641177bdb076b",
     "tests/cpi-caller/target/deploy/solo_loan_cpi_caller.so": "17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad"
   },
   "devnet": {
-    "program/target/deploy/solo_loan.so": "ac7eed2dbf54b06a467611d4db89ff7fda151766b765ba33e6d80b616ca7661a",
+    "program/target/deploy/solo_loan.so": "43ec6d0bc0f48b374eee2ed85937463cbe8f06a173507edc57e00d08809195f5",
     "tests/cpi-caller/target/deploy/solo_loan_cpi_caller.so": "17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad"
   }
 }

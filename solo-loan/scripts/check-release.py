@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = {'program/src/lib.rs', 'program/src/network.rs', 'program/Cargo.toml',
@@ -26,9 +27,15 @@ def expected_files(pins, profile):
     return pins['sources'] | pins[profile]
 
 
+def validate_architecture(data):
+    if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<I', data, 48)[0] != 3:
+        raise ValueError('Loan deployment requires an ELF64 little-endian sBPF v3 artifact')
+
+
 def main():
     profile = os.environ.get('LOAN_PROFILE', 'local')
     pins = json.loads((ROOT / 'profiles/release-hashes.json').read_text())
+    validate_architecture((ROOT / 'program/target/deploy/solo_loan.so').read_bytes())
     for file, expected in expected_files(pins, profile).items():
         actual = hashlib.sha256((ROOT / file).read_bytes()).hexdigest()
         if actual != expected:

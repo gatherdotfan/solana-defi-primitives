@@ -123,3 +123,14 @@ approval rows 21/22, a same-slot swap with rewritten ordinals, backwards slots,
 misattributed voters/proposals and invalid signature encodings. These are
 verification-only changes: production Rust, Lean sources, build configuration,
 network constants and all pinned executable hashes remain unchanged.
+
+## sBPF v3 candidate
+
+Current Loan builds explicitly use `--arch v3`; release checking rejects v0/v1/v2
+ELFs. The prior live devnet deployment was rejected under SIMD-0500, despite
+passing execution tests. See DEVNET-RELEASE.md for the changed candidate hashes
+and historical audit boundary. A seventeenth verification-gate test checks ELF
+architecture. The test-only CPI caller stays on its pinned v0 binary because it
+is loaded as a local execution fixture, never deployed to devnet. Core Rust and
+Lean source hashes remain unchanged. Live deployment eligibility, deployed bytes
+and final loader authority must still be checked separately.
