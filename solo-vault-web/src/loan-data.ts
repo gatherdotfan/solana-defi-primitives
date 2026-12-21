@@ -113,23 +113,11 @@ export async function discover(
     );
   return {
     now,
-    loans: loans
-      .filter((l) =>
-        offers
-          ? l.phase === "Open" &&
-            l.terms!.deadline > now &&
-            l.borrower !== wallet
-          : wallet || l.terms!.deadline > now,
-      )
-      .sort((a, b) => {
-        const end = (l: Loan) =>
-          l.terms ? l.maturity || l.terms.deadline : maxTime;
-        return end(a) < end(b)
-          ? -1
-          : end(a) > end(b)
-            ? 1
-            : a.address.localeCompare(b.address);
-      }),
+    loans: loans.filter((l) =>
+      offers
+        ? l.phase === "Open" && l.terms!.deadline > now && l.borrower !== wallet
+        : wallet || l.terms!.deadline > now,
+    ),
   };
 }
 export function unchanged(previous: Loan, current: Loan) {

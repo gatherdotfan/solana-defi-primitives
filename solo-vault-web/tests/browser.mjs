@@ -167,6 +167,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     offer(other, 72n, 0, 1),
     offer(other, 73n, 0, 1, primary),
   ]);
+  loans[1].d.writeBigInt64LE(now + 172800n, 112);
+  let discoveryCalls = 0;
   let failList = false,
     rejectSimulation = false,
     failDetail = false,
@@ -211,6 +213,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
           result = reserve;
           break;
         case "getProgramAccounts": {
+          discoveryCalls++;
           const { offset, bytes } = params[1].filters[1].memcmp;
           if (params[0] === LOAN) {
             if (offset === 160 && failInvitation) {
@@ -701,6 +704,23 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await p.locator("main :is(form,input):visible").count(), 0);
   await expectText('.loan-row .pill[data-tone="open"]', "Open");
   await expectText(".loan-row", "7 days to repay");
+  const sortBy = p.getByRole("combobox", { name: "Sort by" });
+  const rowKeys = () =>
+    p
+      .locator(".loan-row")
+      .evaluateAll((rows) => rows.map((r) => r.pathname.split("/").pop()));
+  assert.equal(await sortBy.inputValue(), "soonest");
+  assert.deepEqual(await rowKeys(), [loans[0].pubkey, loans[1].pubkey]);
+  const readsBeforeSort = discoveryCalls;
+  await sortBy.focus();
+  await p.keyboard.press("l"); // Native select typeahead for Latest deadline.
+  assert.equal(await sortBy.inputValue(), "latest");
+  assert.deepEqual(await rowKeys(), [loans[1].pubkey, loans[0].pubkey]);
+  assert.equal(discoveryCalls, readsBeforeSort);
+  await click("#loan-refresh");
+  await expectText("#loan-refresh", "Refresh");
+  assert.equal(await sortBy.inputValue(), "latest");
+  assert.deepEqual(await rowKeys(), [loans[1].pubkey, loans[0].pubkey]);
   await shot("loans");
   await p.setViewportSize(mobile);
   await shot("mobile-loans");
@@ -726,7 +746,24 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible("#loans-panel");
   assert.equal(await p.inputValue("#account"), primary);
   await expectText("#offers-link", "Offers for you (1)");
+  const invited = await offer(other, 74n, 1, 0, primary);
+  invited.d.writeBigInt64LE(now + 200000n, 112);
+  loans.push(invited);
   await click("#offers-link");
+  await visible(".loan-row");
+  assert.equal(await sortBy.inputValue(), "soonest");
+  assert.deepEqual(await rowKeys(), [loans[2].pubkey, invited.pubkey]);
+  await sortBy.selectOption("latest");
+  assert.deepEqual(await rowKeys(), [invited.pubkey, loans[2].pubkey]);
+  await expectText("#offers-link", "Offers for you (2)");
+  failInvitation = true;
+  await click("#loan-refresh");
+  await visible("#loan-progress button");
+  assert.equal(await sortBy.inputValue(), "latest");
+  assert.deepEqual(await rowKeys(), [invited.pubkey, loans[2].pubkey]);
+  loans.pop();
+  await click("#loan-progress button");
+  await expectText("#offers-link", "Offers for you (1)");
   await visible(".loan-row");
   assert.equal(new URL(p.url()).pathname, "/loans/offers");
   assert.equal(await p.locator(".loan-row").count(), 1);
@@ -735,9 +772,12 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.evaluate((key) => window.switchWallet(key), backup);
   await expectText("#offers-link", "Offers for you (0)");
   await expectText("#loan-list", "No offers for you right now");
+  assert.equal(await sortBy.inputValue(), "latest");
   await p.evaluate((key) => window.switchWallet(key), primary);
   await expectText("#offers-link", "Offers for you (1)");
+  await sortBy.selectOption("soonest");
   await click("#market-link");
+  assert.equal(await sortBy.inputValue(), "latest");
   await click("#wallet-open");
   await click(".wallet-solflare");
   await click("#wallet-open");
@@ -1156,9 +1196,12 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible(".loan-row");
   await click("#mine-link");
   await visible(".loan-empty");
+  assert.equal(await sortBy.inputValue(), "current");
+  await sortBy.selectOption("recent");
   await click(".loan-empty button");
   await click(".wallet-phantom");
   await visible(".loan-row");
+  assert.equal(await sortBy.inputValue(), "recent");
   await shot("my-loans");
   await traceRoutes();
   await click("#mine-link");
@@ -1172,6 +1215,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert(await p.evaluate(() => window.listRetained));
   await expectText("#loan-refresh", "Refresh");
   await click("#new-loan");
+  assert(!(await sortBy.isVisible()));
   await visit();
   await p.waitForFunction(
     (key) => document.querySelector("#account").value === key,
@@ -1341,11 +1385,20 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     "5%",
     "0.005 SOL",
     "0.105 SOL",
-    "The lender pays 0.101 SOL",
+    "Lender pays",
+    "0.101 SOL",
+    "Includes 1% fee",
     "0.001 SOL",
     "0.00125645 SOL",
   );
   assert(!(await text("#review")).includes(primary));
+  assert.equal(await text("#review-note"), "Collateral at risk if unpaid");
+  assert(!(await text("#review")).includes("The lender pays "));
+  await click("#risk-info");
+  await checkHelp("risk-help");
+  await expectText("#risk-help", "lender can claim it");
+  await p.keyboard.press("Escape");
+  assert(await p.isVisible("#review"));
   await click('[aria-controls="rent-help"]');
   await expectText("#rent-help", "Solana locks SOL");
   await checkHelp("rent-help");
@@ -1776,7 +1829,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   cancelled.d = cancelled.d.subarray(0, 144);
   cancelled.d.write("SOLOEND1");
   cancelled.d[9] = 2;
-  cancelled.d.writeBigInt64LE(now, 88);
+  cancelled.d.writeBigInt64LE(now - 600n, 88);
   cancelled.d.set(encode(primary), 96);
   Object.defineProperty(cancelled, "account", {
     value: raw(LOAN, cancelled.d),
@@ -1793,6 +1846,18 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   ]) {
     await expectText('.loan-row .pill[data-tone="' + tone + '"]', label);
   }
+  // A separate choice survives creation, repayment, cleanup and hard reloads.
+  assert.equal(await sortBy.inputValue(), "recent");
+  const statuses = () => p.locator(".loan-row .pill").allTextContents();
+  assert.equal((await statuses())[0], "Repaid");
+  await sortBy.selectOption("current");
+  assert.deepEqual((await statuses()).slice(0, 2), ["Open", "Active"]);
+  await sortBy.selectOption("status");
+  const byStatus = await statuses();
+  assert.deepEqual(byStatus, [...byStatus].sort());
+  await click("#loan-refresh");
+  await expectText("#loan-refresh", "Refresh");
+  assert.deepEqual(await statuses(), byStatus);
   await shot("loan-statuses");
   await p.setViewportSize(mobile);
   await shot("mobile-loan-statuses");
@@ -1801,6 +1866,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   // Timers are hints only. A missing chain response never enables settlement.
   await p.setViewportSize(dimensions);
   await visit(base + "/loans/" + active.pubkey);
+  assert(!(await sortBy.isVisible()));
   await expectText("#loan-actions", "Repay 2.1 SOL before");
   await expectText("#loan-actions", "recover your 240 USDC");
   await p.evaluate((key) => window.switchWallet(key), backup);

@@ -8,6 +8,7 @@ export type ReviewSummary = {
   title: string;
   facts: Rows;
   note: string;
+  collateralRisk?: boolean;
   rent: bigint;
 };
 
@@ -102,18 +103,21 @@ export function loanSummary(plan: Plan, bps?: bigint): ReviewSummary {
       ["Repay once", repayment],
       ["Repay within", duration(t.duration) + " of funding"],
       ["Fund before", date(t.deadline)],
+      ["Lender pays", money(t.principal + fee(t.principal), t.principalAsset)],
+      ["Includes 1% fee", money(fee(t.principal), t.principalAsset)],
     ];
     if (t.allowed !== SYSTEM)
       facts.push(["Only this lender can fund", t.allowed]);
-    return summary(
-      t.allowed === SYSTEM ? "Create public offer" : "Create restricted offer",
+    return {
+      title:
+        t.allowed === SYSTEM
+          ? "Create public offer"
+          : "Create restricted offer",
       facts,
-      "The lender pays " +
-        money(t.principal + fee(t.principal), t.principalAsset) +
-        " including the 1% origination fee of " +
-        money(fee(t.principal), t.principalAsset) +
-        ". If you miss repayment, the lender can claim your collateral.",
-    );
+      note: "Collateral at risk if unpaid",
+      collateralRisk: true,
+      rent,
+    };
   }
   if (op === "fund")
     return summary(

@@ -1078,7 +1078,8 @@ async function review(summary: ReviewSummary, costs: Rows, details: Rows) {
   const modal = dialog("review");
   el("review-title").textContent = summary.title;
   rows("review-summary", summary.facts);
-  el("review-hint").textContent = summary.note;
+  el("review-note").textContent = summary.note;
+  el("risk-info").hidden = !summary.collateralRisk;
   rows("review-costs", costs);
 
   // Group identical addresses only in the disclosure. Keep all original labels

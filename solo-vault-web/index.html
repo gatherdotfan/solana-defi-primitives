@@ -507,6 +507,10 @@
         </div>
         <div class="loan-context">
           <p id="loan-intro"></p>
+          <div id="sort-control" hidden>
+            <label for="loan-sort">Sort by</label>
+            <select id="loan-sort" aria-controls="loan-list"></select>
+          </div>
         </div>
         <div id="loan-progress" role="status" hidden></div>
         <div id="loan-list" class="surface" hidden></div>
@@ -871,7 +875,7 @@
     <dialog
       id="review"
       aria-labelledby="review-title"
-      aria-describedby="review-meta review-hint"
+      aria-describedby="review-meta review-note"
     >
       <form method="dialog">
         <div class="review-heading">
@@ -887,7 +891,25 @@
           aria-label="Transaction summary"
         >
           <dl id="review-summary" class="review-rows"></dl>
-          <p class="hint" id="review-hint"></p>
+          <div class="hint" id="review-hint">
+            <span id="review-note"></span>
+            <button
+              type="button"
+              class="info"
+              id="risk-info"
+              aria-label="What happens if I miss repayment?"
+              aria-controls="risk-help"
+              aria-expanded="false"
+              popovertarget="risk-help"
+              hidden
+            >
+              <span aria-hidden="true">i</span>
+            </button>
+            <div class="field-help" id="risk-help" popover="auto">
+              Repay in full before the deadline to recover your collateral.
+              After that, the lender can claim it.
+            </div>
+          </div>
           <button
             type="button"
             class="info"

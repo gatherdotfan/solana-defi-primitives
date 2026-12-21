@@ -1,3 +1,10 @@
+import {
+  sortLoans,
+  phaseLabel,
+  myLoanOrder,
+  offerOrder,
+  type LoanOrder,
+} from "./loan-sort";
 import { address, type Address } from "@solana/kit";
 import { explorer, SYSTEM } from "./vault";
 import { DevnetRpc } from "./rpc";
@@ -205,10 +212,7 @@ const tones = {
 } as const;
 
 function showPhase(badge: HTMLElement, l: Loan, now: bigint) {
-  let label: keyof typeof tones = l.phase;
-  if (l.phase === "Open" && l.terms!.deadline <= now) label = "Offer expired";
-  else if (l.phase === "Active" && l.maturity <= now) label = "Past due";
-  else if (l.pending) label = "Delivery pending";
+  const label = phaseLabel(l, now);
   badge.textContent = label;
   badge.dataset.tone = tones[label];
 }
@@ -579,7 +583,39 @@ function setup(s: Screen) {
     });
   };
 }
+const orders = new Map<string, LoanOrder>();
+function configureSort(route: Route) {
+  const box = el("sort-control");
+  const select = el<HTMLSelectElement>("loan-sort");
+  const tab = route.page;
+  select.onchange = null;
+  box.onchange = null;
+  box.hidden = tab !== "loans" && tab !== "loanOffers" && tab !== "myLoans";
+  if (box.hidden) return;
+  const options = tab === "myLoans" ? myLoanOrder : offerOrder;
+  select.replaceChildren(
+    ...Object.entries(options).map(([key, label]) => new Option(label, key)),
+  );
+  const key = "loan-sort-" + tab;
+  let saved: string | null | undefined = orders.get(key);
+  try {
+    saved ??= sessionStorage.getItem(key);
+  } catch {
+    /* Storage is optional. */
+  }
+  if (saved && Object.hasOwn(options, saved)) select.value = saved;
+  box.onchange = () => {
+    orders.set(key, select.value as LoanOrder);
+    try {
+      sessionStorage.setItem(key, select.value);
+    } catch {
+      /* Keep the in-memory preference. */
+    }
+  };
+}
 function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
+  const sort = el<HTMLSelectElement>("loan-sort");
+  sort.onchange = null;
   const box = el("loan-list");
   box.hidden = false;
   if (!loans.length) {
@@ -610,6 +646,7 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
     return;
   }
   watchList(s, loans, now);
+  const rows = new Map<Loan, HTMLAnchorElement>();
   for (const l of loans) {
     const row = document.createElement("a");
     row.href = "/loans/" + l.address;
@@ -663,8 +700,14 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
         ),
       );
     row.append(end, badge);
-    box.append(row);
+    rows.set(l, row);
   }
+  const reorder = () => {
+    const ordered = sortLoans(loans, now, sort.value as LoanOrder);
+    box.replaceChildren(...ordered.map((loan) => rows.get(loan)!));
+  };
+  sort.onchange = reorder;
+  reorder();
 }
 export function loanMessage(l: Loan, wallet: string, now: bigint) {
   const t = l.terms,
@@ -1043,6 +1086,7 @@ export async function showLoans(
   const progress = el("loan-progress"),
     listBox = el("loan-list");
   if (!keepList) {
+    configureSort(r);
     lastReceipt = undefined;
     listBox.replaceChildren();
     listBox.className = "surface";

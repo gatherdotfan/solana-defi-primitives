@@ -42,6 +42,7 @@ import {
 } from "../src/loan-data";
 import { parseRate, formatRate, repaymentFor } from "../src/loan-interest";
 import { loanSummary, solCosts } from "../src/review";
+import { phaseLabel, sortLoans, type LoanOrder } from "../src/loan-sort";
 import { countdown } from "../src/loan-clock";
 import { reviewRows, debit, loanMessage } from "../src/loan-screen";
 const B = address("3n8sBwM63yBwUeoq1yTgiCg1ihsLtpmMeDryZW3E1bmq"),
@@ -158,7 +159,9 @@ test("offer and funding summaries distinguish current debits from repayment for 
       assert.equal(facts.get("Full-term interest"), "0.01% · " + money(1n, pt));
       assert.equal(facts.get("Repay once"), money(102n, pt));
       assert.equal(debit(creation) - quote.rent, ct ? 0n : 200n);
-      assert(quote.note.includes(money(103n, pt)));
+      assert.equal(facts.get("Lender pays"), money(103n, pt));
+      assert.equal(facts.get("Includes 1% fee"), money(2n, pt));
+      assert(quote.collateralRisk);
       assert.throws(() => loanSummary(creation, 0n));
       const funding = await planLoan(rpc, "fund", N, l);
       const lender = new Map(loanSummary(funding).facts);
@@ -619,6 +622,53 @@ test("surplus excludes rent, refund, pledge and pending payment. Cleanup pays on
     );
   }
 });
+test("funding deadlines use chain times across assets and a stable address tie-break", async () => {
+  const { l } = await fixture();
+  const early = {
+    ...l,
+    address: N,
+    terms: { ...l.terms!, deadline: 200n, principalAsset: 1 as const },
+  };
+  const late = { ...l, address: B, terms: { ...l.terms!, deadline: 300n } };
+  const tied = { ...late, address: F };
+  const source = [tied, early, late];
+  assert.deepEqual(sortLoans(source, 100n, "soonest"), [early, late, tied]);
+  assert.deepEqual(sortLoans([...source].reverse(), 100n, "latest"), [
+    late,
+    tied,
+    early,
+  ]);
+  assert.deepEqual(source, [tied, early, late]);
+});
+
+test("my loans orders displayed statuses and closes by receipt time, never an unfunded deadline", async () => {
+  const open = (await fixture()).l;
+  const active = (await fixture(0, 0, 1)).l;
+  const closed = { ...(await fixture(0, 0, 2)).l, ended: 100n };
+  const repaid = { ...(await fixture(0, 0, 4)).l, ended: 199n };
+  const expired = { ...open, terms: { ...open.terms!, deadline: 244n } };
+  const due = { ...active, maturity: 250n };
+  const pending = { ...repaid, pending: 1n, ended: 180n };
+  const all = [repaid, pending, closed, expired, due, open, active];
+  const labels = (order: LoanOrder) =>
+    sortLoans(all, 250n, order).map((l) => phaseLabel(l, 250n));
+  assert.deepEqual(labels("current").slice(0, 2).sort(), ["Active", "Open"]);
+  assert.deepEqual(labels("recent").slice(0, 3), [
+    "Repaid",
+    "Delivery pending",
+    "Cancelled",
+  ]);
+  assert.deepEqual(labels("status"), [
+    "Active",
+    "Cancelled",
+    "Delivery pending",
+    "Offer expired",
+    "Open",
+    "Past due",
+    "Repaid",
+  ]);
+});
+
 test("wallet and public discovery reject unrelated or restricted results and deduplicate", async () => {
   const { L, d } = await fixture(),
     rpc = rpcFor(L, d);
