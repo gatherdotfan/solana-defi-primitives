@@ -102,3 +102,31 @@ Validation: 59 client tests, 10 server tests and production build passed.
 Browser coverage includes insufficient USDC with no signing request, then the
 funded path, simulation rejection, wallet rejection and existing Loan/Vault flows.
 Contract code and account authority rules are unchanged.
+
+## Interest-form integration review
+
+Independently reviewed `d83158c6918a6bfe9e27cd5bc817ea473e40c10a`, which contains
+all fixes through `70b90f2`. Scope was the full-term percentage calculation,
+linked asset selection, custom/quick timing controls, status presentation and
+preservation of existing-loan behavior. No blocking issue was identified in
+this pass. Exact basis-point parsing, integer ceiling rounding, overflow and
+zero-interest checks passed. The wire repayment remains an exact u64 amount;
+existing discounted loans remain readable and actionable.
+
+Independently reran 63 client tests, 10 server tests, formatting, production
+build and the desktop/mobile browser journey with simulated wallets. These
+checks do not establish new real-wallet acceptance of the changed creation form.
+
+User-driven real devnet acceptance already independently checked on-chain:
+
+- `49snyqFGVpgUyXhXaty8RxH463jFp1SVnvh3fhBin4Kd`: SOL principal / USDC
+  collateral. Create, funding (including treasury fee), repayment, state-rent
+  refund and empty collateral-account closure completed successfully.
+- `8YXbmFuovd8Pm9tiCxMiUt2fasn7zTpuUtJjMcj8Wqki`: USDC principal / SOL
+  collateral. Create, funding (including treasury fee) and repayment completed.
+  State-rent refund was still pending at the last verification.
+
+These journeys were reported by the user as UI actions and confirmed by ledger
+state and balance deltas. Wallet provider/version was not recorded; do not mark
+all provider acceptance complete. Same-asset pairs, other exit paths and the
+remaining real-wallet matrix remain outstanding. Main remains unmerged.
