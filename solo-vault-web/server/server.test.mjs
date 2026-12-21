@@ -379,3 +379,60 @@ test("Solo Loan RPC scope accepts only the expected filters and bounded history 
     400,
   );
 });
+
+test("target health checks bypass Host only for exact liveness", async (t) => {
+  const { request, requests } = await fixture(t);
+  const headers = { Host: "10.0.0.1:4175" };
+  assert.equal((await request("/healthz", { headers })).status, 200);
+  for (const path of ["/", "/rpc", "/readyz", "/healthz?x=1"])
+    assert.equal((await request(path, { headers })).status, 403);
+  assert.equal(requests.length, 0);
+});
+
+test("RPC admission is bounded and released after upstream failure", async (t) => {
+  let release;
+  let entered;
+  let started = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const { rpc } = await fixture(t, {
+    maxConcurrentRpc: 1,
+    fetchImpl: async (_url, req) => {
+      if (JSON.parse(req.body).method === "getGenesisHash")
+        return Response.json({ result: genesis });
+      entered();
+      await new Promise((resolve) => {
+        release = resolve;
+      });
+      throw new Error("private provider failure");
+    },
+  });
+  const first = rpc();
+  await started;
+  assert.equal((await rpc()).status, 503);
+  release();
+  assert.equal((await first).status, 503);
+  started = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const next = rpc();
+  await started;
+  release();
+  assert.equal((await next).status, 503);
+});
+
+test("aggregate RPC budget is independent of forwarded IP headers", async (t) => {
+  const { rpc } = await fixture(t, { globalRateLimit: 1 });
+  assert.equal((await rpc()).status, 200);
+  const busy = await rpc("getBlockHeight", { "X-Forwarded-For": "192.0.2.1" });
+  assert.equal(busy.status, 503);
+  assert.equal(busy.headers.get("retry-after"), "1");
+});
+
+test("invalid runtime budgets fail at startup", () => {
+  for (const value of [0, -1, NaN, 1.5, Infinity])
+    assert.throws(
+      () => createAppServer({ maxConcurrentRpc: value }),
+      /Invalid server limit/,
+    );
+});

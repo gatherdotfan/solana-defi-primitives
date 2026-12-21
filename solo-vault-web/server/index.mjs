@@ -142,7 +142,17 @@ export function createAppServer({
   log = console.log,
   rateLimit = 180,
   maxResponseBytes = 2_000_000,
+  maxConcurrentRpc = 32,
+  globalRateLimit = 1200,
 } = {}) {
+  for (const value of [
+    rateLimit,
+    maxResponseBytes,
+    maxConcurrentRpc,
+    globalRateLimit,
+  ])
+    if (!Number.isSafeInteger(value) || value < 1)
+      throw new Error("Invalid server limit");
   const origin = new URL(appOrigin);
   if (
     origin.origin !== appOrigin ||
@@ -195,10 +205,15 @@ export function createAppServer({
     return readiness;
   }
   const rateAllowed = createRateLimiter({ limit: rateLimit });
+  const globalAllowed = createRateLimiter({ limit: globalRateLimit });
+  let activeRpc = 0;
   const server = createServer(async (req, res) => {
     const id = randomUUID(),
       started = Date.now();
     let category = "static";
+    let admitted = false;
+    const disconnected = new AbortController();
+    res.once("close", () => disconnected.abort());
     for (const [key, value] of Object.entries({
       "Content-Security-Policy": CSP,
       "X-Content-Type-Options": "nosniff",
@@ -228,6 +243,9 @@ export function createAppServer({
       res.end(JSON.stringify(body));
     };
     try {
+      // Load balancers use the target IP as Host. Only exact liveness is exempt.
+      if (req.url === "/healthz" && req.method === "GET")
+        return reply(200, { status: "ok" });
       if (req.headers.host !== origin.host)
         return reply(403, { error: "Unrecognized host" });
       const url = new URL(req.url, appOrigin);
@@ -244,12 +262,21 @@ export function createAppServer({
           return reply(405, { error: "POST required" });
         if (req.headers.origin !== appOrigin)
           return reply(403, { error: "Same-origin requests required" });
-        if (!req.headers["content-type"]?.startsWith("application/json"))
+        if (
+          req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !==
+          "application/json"
+        )
           return reply(415, { error: "JSON required" });
         if (!rateAllowed(req.socket.remoteAddress ?? "unknown")) {
           res.setHeader("Retry-After", "60");
           return reply(429, { error: "Rate limit exceeded" });
         }
+        if (!globalAllowed("all") || activeRpc >= maxConcurrentRpc) {
+          res.setHeader("Retry-After", "1");
+          return reply(503, { error: "Service busy; retry shortly" });
+        }
+        activeRpc++;
+        admitted = true;
         if (Number(req.headers["content-length"] ?? 0) > 65_536)
           return reply(413, { error: "Request too large" });
         let size = 0;
@@ -288,11 +315,15 @@ export function createAppServer({
             error: "Unsupported discovery or transaction query",
           });
         await ready();
+        if (disconnected.signal.aborted) return;
         const response = await fetchImpl(upstream, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(20_000),
+          signal: AbortSignal.any([
+            AbortSignal.timeout(20_000),
+            disconnected.signal,
+          ]),
           redirect: "error",
         });
         if (!response.ok)
@@ -354,6 +385,8 @@ export function createAppServer({
       if (!res.headersSent)
         reply(503, { error: "Service temporarily unavailable", requestId: id });
       else res.end();
+    } finally {
+      if (admitted) activeRpc--;
     }
   });
   server.requestTimeout = 30_000;
@@ -372,7 +405,21 @@ if (
   const server = createAppServer({
     appOrigin: process.env.APP_ORIGIN ?? `http://127.0.0.1:${port}`,
     rpcUrl: process.env.RPC_URL ?? "https://api.devnet.solana.com",
+    rateLimit: Number(process.env.RPC_RATE_LIMIT ?? 180),
+    globalRateLimit: Number(process.env.RPC_GLOBAL_RATE_LIMIT ?? 1200),
+    maxConcurrentRpc: Number(process.env.RPC_MAX_CONCURRENT ?? 32),
   });
+  let stopping = false;
+  for (const signal of ["SIGTERM", "SIGINT"])
+    process.on(signal, () => {
+      if (stopping) return;
+      stopping = true;
+      const deadline = setTimeout(() => server.closeAllConnections(), 25_000);
+      deadline.unref();
+      server.close(() => {
+        clearTimeout(deadline);
+      });
+    });
   server.listen(port, process.env.HOST ?? "127.0.0.1", () =>
     console.log(JSON.stringify({ event: "server_started", port })),
   );
