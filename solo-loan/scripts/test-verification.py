@@ -193,6 +193,18 @@ class VerificationGates(unittest.TestCase):
                 (root / 'source.rs').write_text('changed')
                 self.assertNotEqual(first, record.identity(root))
 
+    def test_release_requires_sbpf_v3(self):
+        data = bytearray(64)
+        data[:6] = b'\x7fELF\x02\x01'
+        data[48:52] = (3).to_bytes(4, 'little')
+        release.validate_architecture(data)
+        for version in (0, 1, 2, 4):
+            data[48:52] = version.to_bytes(4, 'little')
+            with self.assertRaises(ValueError):
+                release.validate_architecture(data)
+        with self.assertRaises(ValueError):
+            release.validate_architecture(b'')
+
     def test_release_manifest_cannot_omit_hashes(self):
         pins = json.loads((ROOT / 'profiles/release-hashes.json').read_text())
         for profile in ('local', 'devnet'):

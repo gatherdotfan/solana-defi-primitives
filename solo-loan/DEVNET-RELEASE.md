@@ -1,7 +1,9 @@
 # Solo Loan devnet release candidate
 
-Status: prepared for focused external release audit; not deployed. The candidate is
-on `codex/solo-loan-devnet`, based on `7cd61b31fac6c6b7f7aad430b4d9fe8e695e4d72`.
+Status: deployed to devnet with upgrade authority retained; SOL lifecycle passed.
+USDC lifecycle is pending funding. See [deployment evidence](deployments/DEVNET.md).
+The sBPF v3 candidate was verified in both profiles and explicitly approved for
+devnet deployment.
 Only `solo-loan/` changes are in scope. All other contracts are excluded.
 
 ## Immutable devnet identities
@@ -139,3 +141,45 @@ approval rows 21/22, a same-slot swap with rewritten ordinals, backwards slots,
 misattributed voters/proposals and invalid signature encodings. These are
 verification-only changes: production Rust, Lean sources, build configuration,
 network constants and all pinned executable hashes remain unchanged.
+
+## Live deployment compatibility discovery
+
+The `e63b384` sBPF v0 candidate could not be deployed on 2026-12-21. Devnet
+reported Solana 4.5.0 and feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`
+active since slot 528768000. [SIMD-0500](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0500-disable-deployment-of-sbpf-v0-v1-v2.md)
+rejects new v0/v1/v2 deployments. The audited v0 buffer matched its pin exactly,
+but deployment preflight returned InvalidAccountData. No Loan executable was
+created; the temporary buffer was closed and its 131,873,475 lamports returned
+to the existing deployer. This reveals a boundary of genesis-loaded validator
+tests: successful execution does not establish current live deployment eligibility.
+
+The compatibility candidate explicitly builds Loan with `cargo build-sbf --arch v3`
+in all three launchers and requires ELF architecture flag 3 in the release gate.
+Production Rust, network constants, Lean model/proofs and the test-only caller
+remain unchanged. The new candidate binary hashes are:
+
+- Devnet: `43ec6d0bc0f48b374eee2ed85937463cbe8f06a173507edc57e00d08809195f5`.
+- Local: `382c352abbd6fd13939987651a72e034fee6f78735981b00655641177bdb076b`.
+
+Earlier audit hashes above describe the historical v0 candidate, not these new
+artifacts. Both profiles must be verified, and the changed executable identity
+must be accepted before deployment. No preflight or runtime feature checks may
+be bypassed. The intended new program ID is
+`62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV`; its signer is stored only in the
+ignored shared wallets directory. The reused treasury SOL accounts and USDC ATAs
+were initialized in transaction
+`4LHZMJVmobEyUNJEPgPWa3SDzgTc9jdc2soB6ARgr41nMMcGigxqvL12rZjLDKef5j6mEo6QJebS66nngCUBmoTC`.
+Upgrade authority remains assigned to the existing deployer when a deployment
+is eventually authorized; no authority has been revoked.
+
+## Compatibility candidate verification
+
+Both complete profiles passed at `21f7678f0e615e741f19f689af288bbef5ce11ac` on
+2026-12-21 UTC. Each profile passed 34 Rust executions, 2,368 differential
+comparisons with zero disagreements, 35 Lean theorem audits, 17 verification-gate
+tests, 46 lifecycle transactions and 103 real Squads transactions on disposable
+local validators. Formatting, Clippy and pinned binary checks passed.
+Production Rust and Lean files are unchanged from `e63b384`. These results do not
+constitute live devnet lifecycle verification or an independent audit of the new
+executable. The historical v0 release was merged and pushed to main at
+`5fbc4c795649f470a3d86b642bdf3bfedb14bb59`; the v3 candidate awaits a release decision.

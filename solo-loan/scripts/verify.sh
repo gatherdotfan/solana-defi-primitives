@@ -23,7 +23,7 @@ solana-test-validator --version | grep '^solana-test-validator 4.1.2 '
 python3 scripts/test-verification.py
 for dir in program tests/cpi-caller; do
   if [[ "$dir" == program ]]; then
-    cargo build-sbf --manifest-path "$dir/Cargo.toml" -- --locked ${loan_features[@]+"${loan_features[@]}"}
+    cargo build-sbf --arch v3 --manifest-path "$dir/Cargo.toml" -- --locked ${loan_features[@]+"${loan_features[@]}"}
   else
     cargo build-sbf --manifest-path "$dir/Cargo.toml" -- --locked
   fi

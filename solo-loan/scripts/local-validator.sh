@@ -34,7 +34,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 echo "Local-only run artifacts: $run_dir"
-NO_DNA=1 cargo build-sbf --manifest-path program/Cargo.toml -- --locked ${loan_features[@]+"${loan_features[@]}"} > "$run_dir/build.log" 2>&1
+NO_DNA=1 cargo build-sbf --arch v3 --manifest-path program/Cargo.toml -- --locked ${loan_features[@]+"${loan_features[@]}"} > "$run_dir/build.log" 2>&1
 cargo build --locked --manifest-path tests/Cargo.toml ${loan_features[@]+"${loan_features[@]}"} --example local_validator >> "$run_dir/build.log" 2>&1
 # cargo run locates the executable even with a customized Cargo target directory.
 program_id="$(cargo run --quiet --locked --manifest-path tests/Cargo.toml ${loan_features[@]+"${loan_features[@]}"} --example local_validator -- --program-id)"
