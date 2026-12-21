@@ -1,3 +1,4 @@
+import { loanSummary, solCosts, type ReviewSummary } from "./review";
 import { LoanClock } from "./loan-clock";
 import {
   showLoans,
@@ -79,6 +80,19 @@ function readError(error: unknown) {
 }
 const account = () => select("account").value;
 
+function bindHelp(button: HTMLButtonElement) {
+  const panel = button.popoverTargetElement;
+  panel?.addEventListener("toggle", () => {
+    button.setAttribute(
+      "aria-expanded",
+      String(panel.matches(":popover-open")),
+    );
+  });
+}
+document
+  .querySelectorAll<HTMLButtonElement>("button[popovertarget]")
+  .forEach(bindHelp);
+
 function node(tag: string, text: string, className = "") {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -117,11 +131,11 @@ function rows(id: string, values: Rows) {
     ...values.flatMap(([label, value]) => {
       const term = node("dt", label),
         data = node("dd", value);
+      if (id === "review-costs" && label === "Account rent")
+        term.append(el("rent-info"));
       if (isAddress(value)) data.replaceChildren(addressLine(value, label));
       else if (id === "review-text" && value.length > 40)
         term.className = "review-note";
-      if (id === "review-text" && label === "Total repayment")
-        term.className = "review-total";
       return [term, data];
     }),
   );
@@ -348,7 +362,7 @@ function loanScreen(): Screen {
       };
       if (fresh()) void action(work, retry);
     },
-    review: async (plan, title, details) => {
+    review: async (plan, title, details, bps) => {
       checkContext(version);
       const ok = await transact(
         plan.instructions,
@@ -357,6 +371,7 @@ function loanScreen(): Screen {
         details,
         debit(plan),
         version,
+        loanSummary(plan, bps),
         plan,
       );
       if (!ok || !fresh()) return;
@@ -543,7 +558,6 @@ function renderAccounts(selected?: string, preserveRoute = false) {
   updatePrimary();
   updateBackup();
   if (route.page === "loan" && !el("loan-details").hidden) {
-    el("loan-balance").textContent = key ? "Checking wallet balances…" : "";
     el("offers-link").textContent = key
       ? "Offers for you (…)"
       : "Offers for you";
@@ -1060,25 +1074,27 @@ el("full").onclick = () =>
     }
   });
 
-async function review(title: string, details: Rows, signers: Connection[]) {
+async function review(summary: ReviewSummary, costs: Rows, details: Rows) {
   const modal = dialog("review");
-  el("review-title").textContent = title;
+  el("review-title").textContent = summary.title;
+  rows("review-summary", summary.facts);
+  el("review-hint").textContent = summary.note;
+  rows("review-costs", costs);
+
+  // Group identical addresses only in the disclosure. Keep all original labels
+  // and values in the pending record used to recover a transaction.
   const display: Rows = [];
   for (const [label, value] of details) {
-    const same = display.find((row) => row[1] === value);
-    if (label === "Fee payer" && same) same[0] += " · fee payer";
+    const same = isAddress(value) && display.find((row) => row[1] === value);
+    if (same) same[0] += " · " + label;
     else display.push([label, value]);
   }
   rows("review-text", display);
-  el("review-hint").textContent =
-    "Check the full addresses and final fee in your wallet. " +
-    (signers.length === 2
-      ? "Approve with the primary wallet, then the backup."
-      : "Approve only if everything matches.");
+  el<HTMLDetailsElement>("review-details").open = false;
   modal.returnValue = "cancel";
   status("");
   modal.showModal();
-  modal.scrollTop = 0;
+  el("review-body").scrollTop = 0;
   return new Promise<boolean>((resolve) =>
     modal.addEventListener(
       "close",
@@ -1101,6 +1117,7 @@ async function transact(
   details: Rows,
   transfer: bigint,
   version: number,
+  summary: ReviewSummary,
   loanPlan?: Plan,
 ) {
   return withTransactionLock(navigator.locks, async () => {
@@ -1152,7 +1169,13 @@ async function transact(
         ],
       ),
     ];
-    if (!(await review(title, allRows, signers))) {
+    if (
+      !(await review(
+        summary,
+        solCosts(transfer, summary.rent, simulated.fee),
+        allRows,
+      ))
+    ) {
       if (version === contextVersion)
         status("Cancelled. Nothing was signed or sent.");
       return false;
@@ -1291,6 +1314,20 @@ async function createVault() {
       details,
       amount,
       version,
+      {
+        title: "Create vault",
+        facts: [
+          ["Deposit now", sol(deposit)],
+          ["Fixed recipient", recipient],
+          ["Backup wallet", backup?.address ?? "None"],
+        ],
+        rent: topUp,
+        note:
+          "Withdrawals can only go to this recipient. The address cannot be changed." +
+          (backup
+            ? " Approve with the primary wallet, then the backup. Either wallet can authorize withdrawals."
+            : ""),
+      },
     )
   ) {
     void showCreatedVault(primary.address, vault);
@@ -1396,6 +1433,18 @@ async function operate() {
       details,
       withdraw ? 0n : amount,
       version,
+      {
+        title: withdraw ? "Withdraw from vault" : "Deposit to vault",
+        facts: [
+          [withdraw ? "From vault" : "Deposit now", sol(amount)],
+          ["Vault", vault.address],
+          ["Fixed recipient", vault.recipient],
+        ],
+        rent: 0n,
+        note: withdraw
+          ? "The vault sends SOL directly to the fixed recipient. Your wallet pays only the network fee."
+          : "Only the fixed recipient can receive withdrawals from this vault.",
+      },
     )
   ) {
     if (version === contextVersion) {
@@ -1459,9 +1508,7 @@ async function refreshDetails(
         "Loan status updated. " + el("phase").textContent + ".";
     }
     if (confirmed || (loan && previousPhase !== el("phase").textContent)) {
-      const targets = loan
-        ? ["phase", "loan-balance", "maintenance"]
-        : ["metric-spendable"];
+      const targets = loan ? ["phase", "maintenance"] : ["metric-spendable"];
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
         for (const id of targets)
           el(id).animate?.(

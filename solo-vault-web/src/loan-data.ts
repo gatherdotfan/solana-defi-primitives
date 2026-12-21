@@ -162,15 +162,6 @@ export async function readLoan(rpc: DevnetRpc, key: Address) {
     now: decodeClock(snapshot[1]),
   };
 }
-export async function balances(rpc: DevnetRpc, wallet: Address) {
-  const accounts = await rpc.accounts([wallet, await ata(wallet)]);
-  check(accounts.length === 2, "Wallet balances unavailable.");
-  const [sol, usdc] = accounts;
-  return {
-    sol: safeLamports(sol?.lamports ?? 0),
-    usdc: usdc ? tokenAccount(usdc, wallet).amount : 0n,
-  };
-}
 const empty = (a: Account | null) =>
   !a || (a.owner === SYSTEM && !a.executable && a.data[0] === "");
 export type Maintenance = {
@@ -523,7 +514,7 @@ export async function simulateLoan(
             ? "Repayment"
             : "Collateral";
       throw new Error(
-        `Not enough devnet USDC. ${action} needs ${money(required, 1)}${plan.op === "fund" ? ", including the origination fee" : ""}. This wallet has ${money(available, 1)}. Add ${money(required - available, 1)} to the connected wallet and try again. Nothing was sent.`,
+        `Not enough devnet USDC. ${action} needs ${money(required, 1)}${plan.op === "fund" ? ", including the origination fee" : ""}. Add ${money(required - available, 1)} to the connected wallet and try again. Nothing was sent.`,
       );
     }
   }

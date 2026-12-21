@@ -19,7 +19,6 @@ import {
   type Asset,
 } from "./loan-wire";
 import {
-  balances,
   discover,
   eligible,
   maintenance,
@@ -44,7 +43,12 @@ export type Screen = {
   rows: (id: string, values: Rows) => void;
   addressLine: (key: string, label: string) => HTMLElement;
   run: (work: () => Promise<void>) => void;
-  review: (plan: Plan, title: string, values: Rows) => Promise<void>;
+  review: (
+    plan: Plan,
+    title: string,
+    values: Rows,
+    bps?: bigint,
+  ) => Promise<void>;
 };
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -392,7 +396,7 @@ async function submit(
 ) {
   const plan = await planLoan(s.rpc, op, address(s.wallet), target, item);
   check(s.fresh(), "Page or wallet changed. Review again.");
-  await s.review(plan, titles[op], await reviewRows(plan, archive, bps));
+  await s.review(plan, titles[op], await reviewRows(plan, archive, bps), bps);
 }
 function localInput(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
@@ -418,11 +422,6 @@ function setup(s: Screen) {
   form.dataset.borrower = s.wallet;
   if (!keepDraft) form.reset();
   const submitButton = el<HTMLButtonElement>("review-offer");
-  el("borrower-wallet").replaceChildren(
-    s.wallet
-      ? s.addressLine(s.wallet, "borrower")
-      : node("p", "Connect a wallet to make an offer.", "hint"),
-  );
   const choice = (name: string) =>
     (form.elements.namedItem(name) as RadioNodeList).value;
   const syncCustomFields = (name: "term" | "window") => {
@@ -524,7 +523,9 @@ function setup(s: Screen) {
       ["Collateral", collateral],
       ...borrowerRows(pt, principal, bps, amounts),
     ]);
-    s.rows("lender-summary", lenderRows(pt, principal));
+    const [origination, funding] = lenderRows(pt, principal);
+    text("origination-amount", origination[1]);
+    text("funding-total", funding[1]);
     text(
       "mobile-total",
       amounts ? "You’ll repay " + money(amounts.repayment, pt) : "",
@@ -749,23 +750,15 @@ let lastReceipt:
     }
   | undefined;
 
-function showBalance(b: Awaited<ReturnType<typeof balances>>) {
-  text(
-    "loan-balance",
-    "Wallet balance · " + sol(b.sol) + " · " + money(b.usdc, 1),
-  );
-}
-
 // Read the next view before touching any of the displayed financial state.
 export async function refreshLoanDetail(s: Screen, key: string) {
   const { rpc, wallet } = s;
-  const [snapshot, balance, invitations] = await Promise.all([
+  const [snapshot, invitations] = await Promise.all([
     readLoan(rpc, address(key)).then(async ({ loan, now }) => ({
       loan,
       now,
       cleanup: await maintenance(rpc, loan),
     })),
-    wallet ? balances(rpc, address(wallet)) : undefined,
     wallet ? discover(rpc, address(wallet), true) : undefined,
   ]);
   if (!s.fresh()) return;
@@ -779,7 +772,6 @@ export async function refreshLoanDetail(s: Screen, key: string) {
     );
     text("offers-link", `Offers for you (${invitations.loans.length})`);
   }
-  if (balance) showBalance(balance);
   el("loan-progress").hidden = true;
   await detail(s, loan, now, cleanup);
 }
@@ -1085,7 +1077,6 @@ export async function showLoans(
           ? "Check the terms and full addresses before signing."
           : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
   );
-  if (!keepList) text("loan-balance", "");
   if (receipt && r.page === "loan")
     return showCreationReceipt(s, r.address, receipt);
   const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
@@ -1099,16 +1090,6 @@ export async function showLoans(
     .catch(() => {
       if (fresh()) text("offers-link", "Offers for you (unavailable)");
     });
-  if (wallet) {
-    if (!keepList) text("loan-balance", "Checking wallet balances…");
-    void balances(rpc, address(wallet))
-      .then((b) => {
-        if (fresh()) showBalance(b);
-      })
-      .catch(() => {
-        if (fresh()) text("loan-balance", "Wallet balances unavailable.");
-      });
-  }
   progress.hidden = true;
   if (create) {
     setup(s);

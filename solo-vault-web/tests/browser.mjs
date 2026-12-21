@@ -535,6 +535,60 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
       .filter({ hasText: value })
       .first()
       .waitFor({ state: "visible" });
+  const checkHelp = async (id) => {
+    await visible("#" + id);
+    assert(
+      await p.evaluate((id) => {
+        const trigger = document
+          .querySelector('[aria-controls="' + id + '"]')
+          .getBoundingClientRect();
+        const panel = document.getElementById(id).getBoundingClientRect();
+        const gap = Math.min(
+          Math.abs(panel.top - trigger.bottom),
+          Math.abs(panel.bottom - trigger.top),
+        );
+        return (
+          gap < 8 &&
+          panel.top >= 0 &&
+          panel.bottom <= innerHeight &&
+          panel.left >= 0 &&
+          panel.right <= innerWidth
+        );
+      }, id),
+      "Help should open beside the button within the viewport: " + id,
+    );
+  };
+  const compact = async (title, ...checks) => {
+    await expectText("#review-title", title);
+    assert(!(await p.isVisible("#review-text")));
+    await expectText("#review-costs", "Network fee");
+    await expectText("#review-costs", "Account rent");
+    await expectText("#review-costs", "Estimated SOL cost");
+    await expectText("#review-meta", "Upgrade authority enabled");
+    const visibleText = await text("#review");
+    for (const value of checks)
+      assert(visibleText.includes(value), value + " in " + visibleText);
+    assert(
+      await p
+        .locator("#review-body")
+        .evaluate((body) => body.scrollWidth <= body.clientWidth),
+    );
+    await expectText("#review button[value=confirm]", "Continue in wallet");
+  };
+  const fullDetails = async (...checks) => {
+    const toggle = p.locator("#review-details summary");
+    await toggle.focus();
+    await p.keyboard.press("Enter");
+    await visible("#review-text");
+    const details = await text("#review-text");
+    for (const check of checks)
+      assert(details.includes(check), check + " in " + details);
+    await visible('#review-text button[aria-label^="Copy "]');
+    await p.keyboard.press("Space");
+    assert(!(await p.isVisible("#review-text")));
+    await p.locator("#review-title").focus();
+    await p.locator("#review-body").evaluate((body) => (body.scrollTop = 0));
+  };
   const shot = async (name, scan = true) => {
     await p.evaluate(() => document.fonts.ready);
     assert(
@@ -842,7 +896,15 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.setViewportSize(dimensions);
   await click("#review-action");
   await visible("#review");
-  assert((await text("#review")).includes(recipient));
+  await compact(
+    "Withdraw from vault",
+    recipient,
+    first.pubkey,
+    "1.25 SOL",
+    "only the network fee",
+  );
+  await fullDetails(primary, recipient);
+  await shot("withdraw-review");
   const second = await context.newPage();
   second.setDefaultTimeout(5000);
   await second.goto(base + "/vaults/" + first.pubkey);
@@ -879,6 +941,14 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#confirm-config");
   await click("#review-action");
   await visible("#review");
+  await compact(
+    "Deposit to vault",
+    "0.1 SOL",
+    first.pubkey,
+    recipient,
+    "0.100005 SOL",
+  );
+  await fullDetails(primary);
   failDetail = true;
   await click("#review button[value=confirm]");
   await expectText("#status", "Transaction confirmed; updating details.");
@@ -922,6 +992,15 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     assert.deepEqual(styles, { focused: true, inner: "none", outer: "solid" });
   };
   await p.keyboard.press("Tab");
+  assert(
+    await p
+      .locator('[aria-controls="deposit-help"]')
+      .evaluate((b) => document.activeElement === b),
+  );
+  await p.keyboard.press("Space");
+  await checkHelp("deposit-help");
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Tab");
   await checkAmountFocus("#initial");
   await recipientField.fill(recipient);
   await click("#initial");
@@ -949,8 +1028,16 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#confirm-recipient");
   await click("#create");
   await visible("#review");
-  for (const key of [primary, backup, recipient, "0.500635725 SOL"])
-    assert((await text("#review-text")).includes(key));
+  await compact(
+    "Create vault",
+    backup,
+    recipient,
+    "0.500635725 SOL",
+    "cannot be changed",
+    "0.00001 SOL",
+    "0.000625725 SOL",
+  );
+  await fullDetails(primary, backup, recipient, "0.500635725 SOL");
   await shot("07-review");
   await p.setViewportSize(mobile);
   await shot("mobile-review");
@@ -1086,8 +1173,24 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#loan-refresh", "Refresh");
   await click("#new-loan");
   await visit();
-  await expectText("#borrower-wallet", primary);
+  await p.waitForFunction(
+    (key) => document.querySelector("#account").value === key,
+    primary,
+  );
+  assert.equal(await p.locator("#borrower-wallet, #loan-balance").count(), 0);
+  assert(!(await text("#loan-form")).includes(primary));
   const values = (id) => p.locator(id + " dd").allTextContents();
+  const info = p.getByRole("button", { name: "How full-term interest works" });
+  assert(!(await p.isVisible("#interest-help")));
+  await info.focus();
+  await p.keyboard.press("Enter");
+  await expectText("#interest-help", "not an annual rate");
+  await checkHelp("interest-help");
+  await expectText("#rounding", "0.000000001 SOL");
+  await visible('[aria-controls="interest-help"][aria-expanded="true"]');
+  await p.keyboard.press("Escape");
+  await visible('[aria-controls="interest-help"][aria-expanded="false"]');
+  assert(await info.evaluate((b) => document.activeElement === b));
   await p.fill("#principal", "1.000000001");
   await p.fill("#collateral", "220");
   await p.fill("#interest", "5");
@@ -1108,7 +1211,9 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await p.inputValue("#collateral-asset"), "SOL");
   await p.selectOption("#principal-asset", "USDC");
   await expectText("#offer-summary", "0.000002 USDC");
+  await click('[aria-controls="interest-help"]');
   await expectText("#rounding", "0.000001 USDC");
+  await p.keyboard.press("Escape");
   await p.fill("#interest", "0");
   assert.deepEqual(await values("#offer-summary"), [
     "220 USDC",
@@ -1155,7 +1260,14 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.fill("#interest", "2.35");
   await click("#review-offer");
   await visible("#review");
-  await expectText("#review", "0.00235 USDC");
+  await compact(
+    "Create public offer",
+    "0.01 SOL",
+    "0.1 USDC",
+    "0.00235 USDC",
+    "0.010630725 SOL",
+  );
+  await fullDetails("Rounding", primary);
   await expectText("#review", "0.10235 USDC");
   await expectText("#review", "2.35%");
   const chosenDeadline = await p
@@ -1184,13 +1296,25 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await shot("loan-create");
   await p.setViewportSize(mobile);
   await shot("mobile-loan-create");
+  await click('[aria-controls="fee-policy"]');
+  await expectText("#fee-policy", "separate from your interest");
+  await checkHelp("fee-policy");
+  await expectText("#lender-summary", "0.101 SOL");
+  await p.keyboard.press("Escape");
+  await info.click();
+  await expectText("#rounding", "0.000000001 SOL");
+  await checkHelp("interest-help");
+  await shot("mobile-interest-help");
+  await click("#principal");
+  assert(!(await p.isVisible("#interest-help")));
   await p.setViewportSize({ width: 320, height: 680 });
   await shot("narrow-loan-create");
   await p.setViewportSize(mobile);
   await click("#review-offer");
   await expectText("#status", "Not enough devnet USDC");
   await expectText("#status", "Collateral needs 25 USDC");
-  await expectText("#status", "This wallet has 0 USDC");
+  await expectText("#status", "Add 25 USDC");
+  assert(!(await text("#status")).includes("This wallet has"));
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
   const fundedUsdc = Buffer.alloc(165);
   fundedUsdc.set(encode(USDC));
@@ -1209,6 +1333,31 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible("#review");
   await expectText("#review", backup);
   await expectText("#review", "0.000005 SOL");
+  await compact(
+    "Create restricted offer",
+    "25 USDC",
+    backup,
+    "0.1 SOL",
+    "5%",
+    "0.005 SOL",
+    "0.105 SOL",
+    "The lender pays 0.101 SOL",
+    "0.001 SOL",
+    "0.00125645 SOL",
+  );
+  assert(!(await text("#review")).includes(primary));
+  await click('[aria-controls="rent-help"]');
+  await expectText("#rent-help", "Solana locks SOL");
+  await checkHelp("rent-help");
+  await p.keyboard.press("Escape");
+  assert(await p.isVisible("#review"));
+  await fullDetails(
+    primary,
+    backup,
+    "separate from your interest",
+    "Rounding",
+    "permanently",
+  );
   const reviewed = await values("#review-text");
   for (const value of [
     ...expected,
@@ -1217,7 +1366,6 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     "30 days from funding",
   ])
     assert(reviewed.includes(value), value);
-  await expectText("#review", "separate from your interest");
   await shot("mobile-loan-review");
   await p.evaluate(() => {
     window.rejectLoan = true;
@@ -1239,6 +1387,10 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   });
   await visible("#review");
   await shot("loan-review");
+  await click("#review-details summary");
+  await p.locator("#review-text").scrollIntoViewIfNeeded();
+  await shot("loan-review-details");
+  await click("#review-details summary");
   await traceRoutes();
   await p.evaluate(() => {
     window.pauseApproval = true;
@@ -1321,7 +1473,19 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.evaluate((key) => window.switchWallet(key), backup);
   await expectText("#loan-actions", "Fund offer");
   await click("#loan-actions button");
-  await expectText("#review", "0.101 SOL");
+  await compact(
+    "Fund loan",
+    "0.101 SOL",
+    "0.1 SOL",
+    "0.001 SOL",
+    "0.105 SOL",
+    primary,
+    "Fund before",
+    "30 days",
+    "0.101005 SOL",
+  );
+  await fullDetails("Fee destination", backup);
+  await shot("fund-review");
   created.d.writeBigUInt64LE(1200000000n, 104);
   await click("#review button[value=confirm]");
   await expectText("#status", "Loan changed");
@@ -1396,6 +1560,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     action.click();
   });
   await visible("#review");
+  await compact("Repay loan", "0.105 SOL", "25 USDC", backup, "Repay before");
+  await fullDetails(primary);
   const beforeScroll = await p.evaluate(() => scrollY);
   assert(beforeScroll > 0);
   holdConfirmation = true;
@@ -1408,7 +1574,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await p.getAttribute("#announcement", "role"), "status");
   assert.equal(await p.getAttribute("#announcement", "aria-atomic"), "true");
   await expectText("#phase", "Active");
-  await expectText("#loan-balance", "300 USDC");
+  assert(!(await text("#loans-panel")).includes("Wallet balance"));
   await p.waitForTimeout(1600);
   assert.equal(sends, 7);
   assert.equal(await text("#phase"), "Active");
@@ -1420,11 +1586,11 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible("#retry-details");
   await expectText("#phase", "Active");
   assert(await p.locator("#loan-actions").evaluate((e) => e.inert));
-  await expectText("#loan-balance", "300 USDC");
+  assert(!(await text("#loans-panel")).includes("Wallet balance"));
   assert(await p.isVisible("#transaction"));
-  // Automatic retry must only read. The new status and balance are applied together.
+  // Automatic retry must only read. Status and actions update together.
   await expectText("#phase", "Repaid");
-  await expectText("#loan-balance", "325 USDC");
+  await expectText("#maintenance", "Refund state rent");
   assert.equal(p.url(), loanURL);
   assert(
     await p.evaluate(
@@ -1454,7 +1620,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.getByRole("button", { name: /^Refund state rent/ }).click();
   const refundScroll = await p.evaluate(() => scrollY);
   await visible("#review");
-  await expectText("#review", primary);
+  await compact("Refund loan rent", primary, "0.0000002 SOL");
+  await fullDetails("Fixed destination");
   await click("#review button[value=confirm]");
   await expectText("#status", "State rent refunded");
   await visible("#loan-details");
@@ -1473,7 +1640,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await shot("mobile-loan-next-step");
   await p.emulateMedia({ reducedMotion: "reduce" });
   await click("#maintenance button.secondary");
-  await visible("#review");
+  await compact("Close empty collateral account", primary, "0.000625725 SOL");
   await click("#review button[value=confirm]");
   await expectText("#maintenance", "All cleanup complete");
   await expectText("#status", "Empty collateral account closed.");
@@ -1530,8 +1697,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#loan-actions", "Repay loan");
   await click("#loan-actions button");
   await expectText("#review", "Pending delivery");
-  await expectText("#review", hold);
-  await expectText("#review", lenderAccount);
+  await compact("Repay loan", backup, "132 USDC", "Pending delivery");
+  await fullDetails(hold, lenderAccount);
   await shot("loan-fallback-review");
   // Restoring the lender while review is open changes the payment path.
   // Require a fresh review rather than signing the stale fallback transaction.
@@ -1551,7 +1718,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(sends, 10);
   tokens.set(lenderAccount, token(backup, 0n));
   await click("#loan-actions > button.primary");
-  await expectText("#review", lenderAccount);
+  await compact("Deliver pending USDC", backup, "132 USDC");
+  await fullDetails(lenderAccount);
   await traceRoutes();
   await click("#review button[value=confirm]");
   await expectText("#phase", "Repaid");
@@ -1563,11 +1731,17 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#maintenance", "Surplus goes to the recovery treasury");
   await expectText("#maintenance .address", await ata(RECOVERY));
   assert(!(await p.isVisible(fold + "[open]")));
-  await reviewOnly("Sweep surplus repayment USDC", await ata(RECOVERY));
+  await reviewOnly("Sweep surplus repayment USDC", RECOVERY);
   await p
     .getByRole("button", { name: /^Sweep surplus repayment USDC/ })
     .click();
-  await expectText("#review", await ata(RECOVERY));
+  await compact(
+    "Recover surplus",
+    RECOVERY,
+    "0.007 USDC",
+    "sender receives no refund",
+  );
+  await fullDetails(await ata(RECOVERY));
   tokens.set(hold, token(H, 8000n));
   await click("#review button[value=confirm]");
   await expectText("#status", "Balance or destination changed");
@@ -1634,6 +1808,22 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await p.locator("#loan-actions button").count(), 0);
   await visible('[role="timer"]');
   await shot("lender-countdown");
+  await p.evaluate((key) => window.switchWallet(key), other);
+  await expectText("#loan-actions", "on the borrower’s behalf");
+  await click("#loan-actions button");
+  await compact(
+    "Repay for another wallet",
+    primary,
+    backup,
+    "2.1 SOL",
+    "240 USDC",
+    "Only the borrower gets the collateral",
+  );
+  await fullDetails("Payment for another wallet");
+  await click("#review button[value=cancel]");
+  await expectText("#status", "Cancelled.");
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#loan-actions", "Waiting for repayment");
   await p.setViewportSize(mobile);
   await shot("mobile-lender-countdown");
   await click(tech + " summary");
@@ -1753,7 +1943,12 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   chainNow = now;
   await p.setViewportSize(mobile);
   const fillOffer = async () => {
-    await expectText("#borrower-wallet", primary);
+    await p.waitForFunction(
+      (key) => document.querySelector("#account").value === key,
+      primary,
+    );
+    assert.equal(await p.locator("#borrower-wallet, #loan-balance").count(), 0);
+    assert(!(await text("#loan-form")).includes(primary));
     await p.fill("#principal", "0.12");
     await p.fill("#collateral", "10");
     await p.fill("#interest", "3");
@@ -1828,7 +2023,16 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     await traceRoutes();
     if (!(await p.isVisible(tech + "[open]"))) await click(tech + " summary");
     await p.getByRole("button", { name: label, exact: true }).click();
-    await visible("#review");
+    await compact(
+      phase === "Cancelled"
+        ? "Cancel offer"
+        : phase === "Expired"
+          ? "Close expired offer"
+          : "Claim collateral",
+      phase === "Defaulted" ? backup : primary,
+      phase === "Defaulted" ? "permanently settles" : "returns to the borrower",
+    );
+    await fullDetails("Collateral goes to");
     await click("#review button[value=confirm]");
     await expectText("#phase", phase);
     await expectText("#maintenance", "All cleanup complete");

@@ -331,7 +331,22 @@
               </p>
             </div>
             <div>
-              <label for="initial">Initial deposit</label>
+              <div class="help-label">
+                <label for="initial">Initial deposit</label>
+                <button
+                  type="button"
+                  class="info"
+                  aria-label="About the initial deposit"
+                  aria-controls="deposit-help"
+                  aria-expanded="false"
+                  popovertarget="deposit-help"
+                >
+                  <span aria-hidden="true">i</span>
+                </button>
+                <div id="deposit-help" class="field-help" popover="auto">
+                  Use devnet SOL only. Start with a small test deposit.
+                </div>
+              </div>
               <div class="amount">
                 <input
                   id="initial"
@@ -339,12 +354,8 @@
                   placeholder="0.00"
                   required
                   autocomplete="off"
-                  aria-describedby="deposit-help"
                 /><span>SOL</span>
               </div>
-              <p id="deposit-help" class="hint">
-                Use devnet SOL only. Start with a small test deposit.
-              </p>
             </div>
             <details class="fold" id="backup-panel">
               <summary>
@@ -496,7 +507,6 @@
         </div>
         <div class="loan-context">
           <p id="loan-intro"></p>
-          <p id="loan-balance" class="hint"></p>
         </div>
         <div id="loan-progress" role="status" hidden></div>
         <div id="loan-list" class="surface" hidden></div>
@@ -520,7 +530,23 @@
               <p class="hint input-error" id="principal-error" hidden></p>
             </div>
             <div>
-              <label for="collateral">Collateral to lock</label>
+              <div class="help-label">
+                <label for="collateral">Collateral to lock</label>
+                <button
+                  type="button"
+                  class="info"
+                  aria-label="How collateral works"
+                  aria-controls="collateral-help"
+                  aria-expanded="false"
+                  popovertarget="collateral-help"
+                >
+                  <span aria-hidden="true">i</span>
+                </button>
+                <div id="collateral-help" class="field-help" popover="auto">
+                  You lock this amount now and get it back when you repay or
+                  close an unfunded offer.
+                </div>
+              </div>
               <div class="amount asset-input">
                 <input
                   id="collateral"
@@ -535,33 +561,43 @@
                 </select>
               </div>
               <p class="hint input-error" id="collateral-error" hidden></p>
-              <p class="hint">
-                You lock this amount now and get it back when you repay or close
-                an unfunded offer.
-              </p>
               <label class="check"
                 ><input type="checkbox" id="same-asset" />Use the same asset for
                 both</label
               >
             </div>
             <div>
-              <label for="interest">Interest for the full loan term (%)</label>
+              <div class="help-label">
+                <label for="interest">Interest for the full term (%)</label>
+                <button
+                  type="button"
+                  class="info"
+                  aria-label="How full-term interest works"
+                  aria-controls="interest-help"
+                  aria-expanded="false"
+                  popovertarget="interest-help"
+                >
+                  <span aria-hidden="true">i</span>
+                </button>
+                <div id="interest-help" class="field-help" popover="auto">
+                  <p>
+                    This percentage applies once over the entire loan term. It
+                    is not an annual rate.
+                  </p>
+                  <p id="rounding"></p>
+                </div>
+              </div>
               <div class="amount">
                 <input
                   id="interest"
                   required
                   inputmode="decimal"
                   placeholder="0.00"
-                  aria-describedby="interest-help rounding interest-error"
+                  aria-describedby="interest-error"
                 />
                 <span aria-hidden="true">%</span>
               </div>
               <p class="hint input-error" id="interest-error" hidden></p>
-              <p class="hint" id="interest-help">
-                This percentage applies once over the entire loan term. It is
-                not an annual rate.
-              </p>
-              <p class="hint" id="rounding"></p>
               <p id="mobile-total" aria-live="polite"></p>
             </div>
             <fieldset>
@@ -685,10 +721,6 @@
                 </p>
               </div>
             </fieldset>
-            <div class="divided">
-              <h3>Your wallet</h3>
-              <div id="borrower-wallet"></div>
-            </div>
           </div>
           <aside class="surface pad stack">
             <div>
@@ -697,8 +729,25 @@
             </div>
             <div class="divided">
               <h3>Lender costs</h3>
-              <dl id="lender-summary" aria-live="polite"></dl>
-              <p class="hint" id="fee-policy"></p>
+              <dl id="lender-summary">
+                <dt class="fee-label">
+                  Origination fee · 1%
+                  <button
+                    type="button"
+                    class="info"
+                    aria-label="How lender fees work"
+                    aria-controls="fee-policy"
+                    aria-expanded="false"
+                    popovertarget="fee-policy"
+                  >
+                    <span aria-hidden="true">i</span>
+                  </button>
+                  <div id="fee-policy" class="field-help" popover="auto"></div>
+                </dt>
+                <dd id="origination-amount" aria-live="polite"></dd>
+                <dt>Lender pays</dt>
+                <dd id="funding-total" aria-live="polite"></dd>
+              </dl>
             </div>
             <p class="loan-risk">
               Repay in one payment before the due date to get your collateral
@@ -819,20 +868,55 @@
         </div>
       </details>
     </dialog>
-    <dialog id="review" aria-labelledby="review-title">
-      <form method="dialog" class="stack">
-        <div>
+    <dialog
+      id="review"
+      aria-labelledby="review-title"
+      aria-describedby="review-meta review-hint"
+    >
+      <form method="dialog">
+        <div class="review-heading">
           <h2 id="review-title" tabindex="-1" autofocus>Review transaction</h2>
-          <p class="hint">
-            Simulation passed on Solana devnet. Upgrade authority remains
-            enabled.
+          <p id="review-meta">
+            Devnet · Simulation passed · Upgrade authority enabled
           </p>
         </div>
-        <dl class="addresses" id="review-text"></dl>
-        <p class="hint" id="review-hint"></p>
+        <div
+          id="review-body"
+          tabindex="0"
+          role="region"
+          aria-label="Transaction summary"
+        >
+          <dl id="review-summary" class="review-rows"></dl>
+          <p class="hint" id="review-hint"></p>
+          <button
+            type="button"
+            class="info"
+            id="rent-info"
+            aria-label="About account rent"
+            aria-controls="rent-help"
+            aria-expanded="false"
+            popovertarget="rent-help"
+          >
+            <span aria-hidden="true">i</span>
+          </button>
+          <dl id="review-costs" class="review-rows"></dl>
+          <div class="field-help" id="rent-help" popover="auto">
+            Solana locks SOL to keep accounts open. This estimate covers only
+            the rent you add, separate from the network fee. Check the final
+            amounts in your wallet.
+          </div>
+          <details id="review-details">
+            <summary>
+              Details<svg class="icon down" aria-hidden="true">
+                <use href="#chevron" />
+              </svg>
+            </summary>
+            <dl class="review-rows" id="review-text"></dl>
+          </details>
+        </div>
         <div class="actions">
-          <button value="cancel" class="secondary">Cancel</button
-          ><button value="confirm" class="primary">Continue to wallet</button>
+          <button value="cancel" class="secondary">Cancel</button>
+          <button value="confirm" class="primary">Continue in wallet</button>
         </div>
       </form>
     </dialog>
