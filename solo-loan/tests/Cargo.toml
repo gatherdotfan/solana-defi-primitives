@@ -3,6 +3,9 @@ name = "solo-loan-tests"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+devnet = ["solo-loan/devnet"]
+
 [dependencies]
 solo-loan = { path = "../program", features = ["no-entrypoint"] }
 solana-address = { version = "=2.8.0", features = ["curve25519", "sha2"] }

@@ -2,9 +2,9 @@
 
 Run `LAKE=/absolute/path/to/lean-4.36.0/bin/lake scripts/verify.sh` from this directory or pass `LAKE` in the environment. The script is fail closed. It pins Rust 1.100.0, Solana cargo-build-sbf 4.1.0 with platform-tools 1.54 and sBPF rustc 1.89.0, solana-test-validator 4.1.2, Lean 4.36.0, Cargo lockfiles, LiteSVM 0.18.4, Pinocchio 0.12.0, and SHA-256 checked Token and ATA ELF fixtures. It checks formatting, Clippy with warnings denied, builds both sBPF programs, runs the full Rust suite against two classic Token binaries, builds Lean, audits all theorem dependencies, and runs an isolated loopback validator. The validator uses in-memory transaction keys and a disposable ledger. It removes its run directory when complete.
 
-The script writes candidate hashes at the start and verified hashes only after every required gate passes. It clears an earlier verified marker before starting. Check the final `PASS local verification` line and `artifacts/verified.sha256`. The Rust `cdylib` and `rlib` dual crate type causes a Solana build warning that LTO is disabled for this candidate. This is disclosed in the audit and must be considered when freezing a production artifact.
+The script writes candidate hashes at the start and verified hashes only after every required gate passes. It clears an earlier verified marker before starting. Check the final `PASS local verification` or `PASS devnet verification` line for the selected profile and `artifacts/verified.sha256`. The Rust `cdylib` and `rlib` dual crate type causes a Solana build warning that LTO is disabled for this candidate. This is disclosed in the audit and must be considered when freezing a production artifact.
 
-The checked candidate source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit changes no compiled source. The current verification evidence is captured in `artifacts/verified.sha256` with program ELF `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9` and CPI fixture ELF `17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad`. The verification script reran after the documentation commit and matched both ELF hashes. Earlier test output from prior candidate binaries is historical and cannot certify this hash.
+Historical local-only evidence: the checked candidate source revision was `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit changes no compiled source. That historical verification evidence was captured in `artifacts/verified.sha256` with program ELF `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9` and CPI fixture ELF `17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad`. The verification script reran after the documentation commit and matched both ELF hashes. Earlier test output from prior candidate binaries is historical and cannot certify this hash.
 
 ## Layers
 
@@ -18,7 +18,7 @@ The checked candidate source revision is `d740cafd80cd4b62d6f8af869cc7a0bbd69bfd
 
 The Lean model assumes atomic effects once a Step is accepted and treats environment feasibility as the `ok` flag. It abstracts bytes, account runtime ownership, rent sysvar values, Token and System program behavior, CPI privilege propagation, Squads member policy, issuer freezes and transaction fees. No refinement proof connects Lean to Rust or the ELF. The compiled tests are finite, and the 64 seeded traces are reproducible sampling. State byte mutation tests are defensive injections. A normal transaction cannot write the program-owned state. A normal transaction can change token ownership, freeze token accounts, create ATAs and donate balances as shown in the tests.
 
-This checkout pins local-only USDC and treasury fixture addresses. It is not a Devnet or Mainnet release artifact. Before deployment the actual canonical mint and two distinct Devnet wallet addresses or two distinct Mainnet Squads multisigs must be chosen and fixed in a network-specific build. Mainnet also requires real Squads V4 binary integration tests, independent audit, final reproducible artifact review, and permanent upgrade authority revocation. No deployment or authority revocation occurred.
+The default profile remains local-only. The opt-in devnet candidate fixes Circle devnet USDC and the two public treasury addresses in `profiles/devnet.json`; `profiles/release-hashes.json` pins both candidate binaries and relevant source files. Mainnet identities are not configured. Independent focused release audit and final deployment review are still required. No deployment or authority revocation occurred.
 
 ## External audit follow-up gates
 
@@ -36,10 +36,29 @@ snapshot (including absent accounts). Fee payer lamports are excluded because fe
 are charged on failure. Loan, Token and ATA executable bytes are read through RPC
 and compared to the local binaries, following loader-v3 ProgramData where needed.
 
-See `AUDIT-FOLLOWUP.md` for the latest results. Network fixture constants, real
-Squads V4 integration and model-to-Rust refinement remain unresolved release
-boundaries. This follow-up changes verification only, not the contract or proofs.
+See `AUDIT-FOLLOWUP.md` for historical follow-up results, and `DEVNET-RELEASE.md` for the current network configuration and real Squads integration. Model-to-Rust refinement remains a documented assurance limitation, not a newly added deployment requirement.
 
 ## Differential gate after 9d5810d
 
-[CORRESPONDENCE.md](CORRESPONDENCE.md) records the current projection, seed, reproduction and results. The gate builds the unchanged Lean model before running the differential test for both pinned Token fixtures. It requires the complete outcome histogram, audits all original declarations plus four evaluator proofs, and pins source and ELF hashes to the follow-up audit. The original 31-proof manifest remains mandatory. The proof boundary ends at the Lean evaluator. The transport, fixture assumptions, host projection and compiled execution are checked empirically.
+[CORRESPONDENCE.md](CORRESPONDENCE.md) records the current projection, seed, reproduction and results. The gate builds the unchanged Lean model before running the differential test for both pinned Token fixtures. It requires the complete outcome histogram, audits all original declarations plus four evaluator proofs, and pins source and ELF hashes to the selected release profile. The original 31-proof manifest remains mandatory. The proof boundary ends at the Lean evaluator. The transport, fixture assumptions, host projection and compiled execution are checked empirically.
+
+## Devnet candidate and real Squads gate
+
+Run from `solo-loan/`:
+
+```sh
+LOAN_PROFILE=devnet LAKE=/absolute/path/to/lean-4.36.0/bin/lake scripts/verify.sh
+LOAN_PROFILE=local LAKE=/absolute/path/to/lean-4.36.0/bin/lake scripts/verify.sh
+# Focused rerun (does not replace full verification):
+LOAN_PROFILE=devnet scripts/squads-validator.sh
+```
+
+The full gate requires Node/npm in addition to the toolchains above. The Squads package pins `@sqds/multisig@2.1.4`, its legacy web3.js adapter and the lockfile. `npm ci --ignore-scripts` installs test-only dependencies. No web application dependencies change.
+
+`scripts/squads-validator.sh` downloads the deployed devnet Squads V4 ELF and global configuration read-only, verifies the checked-in SHA-256/address/deployment-slot pin, and loads those bytes into an isolated local validator. A changed upstream deployment/configuration fails rather than silently updating the pin. Only genesis rentEpoch metadata is normalized to zero for lossless JSON compatibility. On-chain executable bytes for Loan, Squads, Token and ATA are independently read back through local RPC and compared with fixtures.
+
+The SDK creates real multisig accounts, stores vault transactions, creates proposals, obtains two approvals and executes with a separate execute-only member. No multisig state is injected. The matrix covers borrower and lender custody over all four SOL/USDC pairs, vault indices 0 and 7, and both rent-collector encodings. It asserts exact principal, rounded-up fee, repayment and collateral balance deltas, lifecycle state, permanent receipts and actual nested Loan invocation. Rejections compare all writable instruction accounts against pre-transaction snapshots except fee-payer lamports, which pay runtime fees. A separate multisig exercises on-chain timelock waiting and retry.
+
+The output is `artifacts/squads-results.json`. Keys are generated only in memory (the launcher's local faucet key is confined to its disposable directory). The validator and ledger are removed by traps on success or failure. Shared devnet wallet files are never read by either verification script. These local runs do not establish live devnet landing, wallet UI behavior, every Squads policy combination, future Squads upgrades, or Rust-to-Lean refinement.
+
+Network constants now live in a separate module. Although the default constants and lifecycle logic are unchanged, this source organization changes the default ELF hash too. Both new hashes require independent reproduction; historical binary approval must not be reused for this candidate.

@@ -5,3 +5,5 @@ artifacts/
 *.log
 *keypair*
 ledger/
+
+node_modules/

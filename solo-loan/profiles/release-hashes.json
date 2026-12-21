@@ -1,0 +1,18 @@
+{
+  "sources": {
+    "program/src/lib.rs": "11f228c1e28593577275ecf962e99aa065e2d38f0989a43edf9dd5d87ea6b951",
+    "program/src/network.rs": "8ef6500ee597eaf6ca1b1eb198c545f306d8f92393125738aac7a3d4e2cecd29",
+    "program/Cargo.toml": "ea621e087952e01bc5eea5e8d9bb3c424353ffe1d44216c5fdb83b77a32cc212",
+    "spec-lean/SoloLoan.lean": "45d34fad2416087842e7bc9e0a0d0a848718605c4fa23e675022809efd422536",
+    "spec-lean/Reference.lean": "462095b8bfe7c91b900ee7290010299f0fc9c2b04a754185b158f275a0acb386",
+    "profiles/devnet.json": "fafc5ad43ea632ac421c308c0457e8ab56327cd0826ac5c88319c566ab4b4800"
+  },
+  "local": {
+    "program/target/deploy/solo_loan.so": "11b71b514c675750b1043c964f0835efec366c04f0368f8136ef24a48f5d19d6",
+    "tests/cpi-caller/target/deploy/solo_loan_cpi_caller.so": "17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad"
+  },
+  "devnet": {
+    "program/target/deploy/solo_loan.so": "ac7eed2dbf54b06a467611d4db89ff7fda151766b765ba33e6d80b616ca7661a",
+    "tests/cpi-caller/target/deploy/solo_loan_cpi_caller.so": "17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad"
+  }
+}

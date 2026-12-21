@@ -17,9 +17,23 @@ def load(name):
 
 axioms = load('axioms')
 validator = load('validator-results')
+release = load('check-release')
 
 
 class VerificationGates(unittest.TestCase):
+    def test_release_manifest_cannot_omit_hashes(self):
+        pins = json.loads((ROOT / 'profiles/release-hashes.json').read_text())
+        for profile in ('local', 'devnet'):
+            self.assertEqual(len(release.expected_files(pins, profile)), 8)
+        for group in pins:
+            for path in pins[group]:
+                altered = json.loads(json.dumps(pins))
+                del altered[group][path]
+                with self.assertRaises(ValueError):
+                    release.expected_files(altered, 'devnet')
+        with self.assertRaises(ValueError):
+            release.expected_files(pins, 'mainnet')
+
     def test_all_current_proofs_required(self):
         source = (ROOT / 'spec-lean/SoloLoan.lean').read_text()
         names = axioms.validate_source(source)

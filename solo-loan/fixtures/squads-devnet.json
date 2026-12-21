@@ -1,0 +1,14 @@
+{
+  "cluster": "devnet",
+  "genesis": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+  "programdata": "Fy3YMJCvwbAXUgUM5b91ucUVA3jYzwWLHL3MwBqKsh8n",
+  "deploymentSlot": "446638068",
+  "elfSha256": "97fb2a5c08e5df5e862d8354ac5b97d3587117f98c4457754ca12e30bef0664d",
+  "config": "BSTq9w3kZwNwpBXJEvTZz2G9ZTNyKBvoSeXMvwb4cNZr",
+  "configSha256": "50d0bc781370cb9682725ea1da688ba61fccc557e5a369dbd8ad0c118beb662c",
+  "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+  "mintDecimals": 6,
+  "source": "https://api.devnet.solana.com",
+  "sdk": "@sqds/multisig@2.1.4"
+}
