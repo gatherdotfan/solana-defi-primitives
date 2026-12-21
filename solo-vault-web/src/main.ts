@@ -1,3 +1,4 @@
+import { WalletSession, WALLET_SESSION_KEY } from "./wallet-session";
 import { type Instruction, isAddress } from "@solana/kit";
 import {
   PROGRAM,
@@ -233,6 +234,7 @@ for (const id of [
   el(id).onclick = openWallet;
 el("wallet-close").onclick = () => dialog("wallet-dialog").close();
 el("disconnect").onclick = () => {
+  walletSession.remember();
   for (const stop of accountSubscriptions.values()) stop();
   accountSubscriptions.clear();
   connections = [];
@@ -240,7 +242,9 @@ el("disconnect").onclick = () => {
   dialog("wallet-dialog").close();
 };
 select("account").onchange = () => {
+  walletSession.cancel();
   renderAccounts();
+  rememberWallet();
   dialog("wallet-dialog").close();
 };
 const otherWallets = () =>
@@ -309,7 +313,10 @@ function walletsChanged() {
   el<HTMLButtonElement>("connect").disabled = busy || !wallets.length;
 }
 walletsChanged();
-registry.on("register", walletsChanged);
+registry.on("register", () => {
+  walletsChanged();
+  void restoreWallet();
+});
 registry.on("unregister", (...removed) => {
   if (!connections.some((c) => removed.includes(c.wallet)))
     return walletsChanged();
@@ -319,11 +326,23 @@ registry.on("unregister", (...removed) => {
   }
   connections = connections.filter((c) => !removed.includes(c.wallet));
   renderAccounts();
+  rememberWallet();
   walletsChanged();
 });
 const accountSubscriptions = new Map<Connection["wallet"], () => void>();
-function renderAccounts() {
-  const active = select("account").value;
+const walletSession = new WalletSession(() => localStorage);
+function rememberWallet() {
+  walletSession.remember(connections.find((c) => c.address === account()));
+}
+async function restoreWallet() {
+  await walletSession.restore((connection) => {
+    connections = [connection];
+    subscribeWallet(connection.wallet);
+    renderAccounts(connection.address, true);
+  });
+}
+function renderAccounts(selected?: string, preserveRoute = false) {
+  const active = selected ?? select("account").value;
   const backup = desiredBackup;
   select("account").replaceChildren(
     ...connections.map(
@@ -360,7 +379,7 @@ function renderAccounts() {
   updateBackup();
   if (created && created.primary !== key) created = undefined;
   if (route.page === "list") {
-    if (route.wallet && key) navigate("/vaults");
+    if (route.wallet && key && !preserveRoute) navigate("/vaults");
     else void refreshVaultList();
   }
   if (route.page === "create") void estimate();
@@ -414,6 +433,7 @@ function active() {
   return connection;
 }
 async function connectWallet(wallet: Connection["wallet"]) {
+  walletSession.cancel();
   const added = await connect(wallet);
   if (!availableWallets().includes(wallet))
     throw new Error("Wallet is no longer available.");
@@ -427,6 +447,12 @@ async function connectWallet(wallet: Connection["wallet"]) {
     ),
     ...added,
   ];
+  subscribeWallet(wallet);
+  renderAccounts();
+  rememberWallet();
+  el<HTMLDialogElement>("wallet-dialog").close();
+}
+function subscribeWallet(wallet: Connection["wallet"]) {
   accountSubscriptions.get(wallet)?.();
   accountSubscriptions.set(
     wallet,
@@ -440,6 +466,7 @@ async function connectWallet(wallet: Connection["wallet"]) {
         ...updated,
       ];
       renderAccounts();
+      rememberWallet();
       status(
         route.page === "loans" || route.page === "home"
           ? `${wallet.name} accounts changed.`
@@ -447,8 +474,6 @@ async function connectWallet(wallet: Connection["wallet"]) {
       );
     }),
   );
-  renderAccounts();
-  el<HTMLDialogElement>("wallet-dialog").close();
 }
 el("connect").onclick = () =>
   void action(async () => {
@@ -1162,6 +1187,17 @@ el("check-pending").onclick = () =>
     }),
   );
 window.addEventListener("storage", (event) => {
+  if (
+    (event.key === WALLET_SESSION_KEY && event.newValue === null) ||
+    event.key === null
+  ) {
+    walletSession.cancel();
+    for (const stop of accountSubscriptions.values()) stop();
+    accountSubscriptions.clear();
+    connections = [];
+    renderAccounts();
+  }
   if (!busy && (event.key === PENDING_KEY || event.key === null)) resetStatus();
 });
 renderPage(false);
+void restoreWallet();

@@ -9,7 +9,9 @@ import {
 } from "@solana/kit";
 
 type ConnectFeature = {
-  connect(): Promise<{ accounts: readonly WalletAccount[] }>;
+  connect(input?: {
+    silent?: boolean;
+  }): Promise<{ accounts: readonly WalletAccount[] }>;
 };
 type SignFeature = {
   supportedTransactionVersions: readonly ("legacy" | 0 | 1)[];
@@ -92,11 +94,14 @@ export function watchAccounts(
     }) ?? (() => {})
   );
 }
-export async function connect(wallet: Wallet): Promise<Connection[]> {
+export async function connect(
+  wallet: Wallet,
+  input?: { silent?: boolean },
+): Promise<Connection[]> {
   assertUnambiguous(wallet);
   const { accounts } = await (
     wallet.features["standard:connect"] as ConnectFeature
-  ).connect();
+  ).connect(input);
   return devnetConnections(wallet, accounts);
 }
 export function transactionVersion(connections: Connection[]): 0 | 1 {

@@ -47,6 +47,7 @@ async function fixtureVault(id, p, b, r, amount) {
 function providers(keys) {
   window.addEventListener("wallet-standard:app-ready", ({ detail }) => {
     window.approvals = [];
+    window.connectionRequests = [];
     keys.forEach(([name, address], i) => {
       const account = {
         address,
@@ -55,10 +56,19 @@ function providers(keys) {
       };
       const wallet = {
         name,
-        accounts: [account],
+        accounts: sessionStorage.getItem("mock-connect") ? [] : [account],
         features: {
           "standard:connect": {
-            connect: async () => ({ accounts: [account] }),
+            connect: async (options) => {
+              window.connectionRequests.push({
+                name,
+                silent: options?.silent === true,
+              });
+              if (sessionStorage.getItem("mock-connect") === "locked")
+                throw new Error("Wallet locked");
+              wallet.accounts = [account];
+              return { accounts: wallet.accounts };
+            },
           },
           "standard:events": {
             on: (_, notify) => {
@@ -370,6 +380,16 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   assert.equal(new URL(p.url()).pathname, "/loans");
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
   assert.deepEqual(publicPageRequests, []);
+  await p.reload();
+  await p.waitForFunction(
+    (key) => document.querySelector("#account").value === key,
+    backup,
+  );
+  assert.deepEqual(await p.evaluate(() => window.connectionRequests), []);
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  assert.equal(new URL(p.url()).pathname, "/loans");
+  await click("#wallet-open");
+  await click(".wallet-phantom");
   await click("#vault-link");
   await expectText("#view-wallet", backup);
   await expectText(row + " .role", "Backup");
@@ -385,6 +405,9 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await click("#exit-view");
   assert.equal(p.url(), base + "/vaults");
 
+  // Disconnect is persistent, even while the provider still exposes accounts.
+  await click("#wallet-open");
+  await click("#disconnect");
   // Start the single-wallet Vault journey with a fresh document.
   await p.goto(base + "/vaults");
   await visible("#discover");
@@ -505,8 +528,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   const second = await context.newPage();
   second.setDefaultTimeout(5000);
   await second.goto(base + "/vaults/" + first.pubkey);
-  await second.click("#action-connect");
-  await second.click(".wallet-phantom");
+  await second.locator("#role").filter({ hasText: "Primary" }).waitFor();
   await second.fill("#amount", "0.1");
   await second.click("#confirm-config");
   await second.click("#review-action");
@@ -545,9 +567,9 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await click("#load");
   await expectText("#metric-spendable", "1.25");
   await p.reload();
-  await expectText("#role", "Viewing without");
+  await expectText("#role", "Primary");
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
   await click("#back");
-  await connect();
   await visible(row);
   await click("#new");
   const recipientField = p.getByLabel("Recipient address", { exact: true });
@@ -642,8 +664,8 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await expectText("#status", "Check its status");
   await p.reload();
   await visible("#check-pending");
-  await click("#action-connect");
-  await click(".wallet-phantom");
+  await expectText("#role", "Primary");
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
   await p.fill("#amount", "0.01");
   await click("#confirm-config");
   await click("#review-action");
@@ -655,5 +677,62 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await expectText("#status", "Transaction confirmed");
   await expectText("#metric-spendable", "0.51");
   assert.equal(sends, 4);
+  // All supported providers preserve selection on reload, including when a
+  // silent authorization request is needed. No signatures are requested.
+  await p.goto(base + "/");
+  for (const [name, key] of [
+    ["Phantom", primary],
+    ["Solflare", backup],
+    ["Backpack", recipient],
+  ]) {
+    await click("#wallet-open");
+    await click(".wallet-" + name.toLowerCase());
+    await click("#wallet-open");
+    await p.selectOption("#account", key);
+    await p.reload();
+    await p.waitForFunction(
+      (key) => document.querySelector("#account").value === key,
+      key,
+    );
+    assert.deepEqual(await p.evaluate(() => window.connectionRequests), []);
+    await p.evaluate(() => sessionStorage.setItem("mock-connect", "silent"));
+    await p.reload();
+    await p.waitForFunction(
+      (key) => document.querySelector("#account").value === key,
+      key,
+    );
+    assert.deepEqual(await p.evaluate(() => window.connectionRequests), [
+      { name, silent: true },
+    ]);
+    assert.deepEqual(await p.evaluate(() => window.approvals), []);
+    await p.evaluate(() => sessionStorage.removeItem("mock-connect"));
+  }
+  await p.evaluate(() => sessionStorage.setItem("mock-connect", "locked"));
+  await p.reload();
+  await p.waitForFunction(() => window.connectionRequests.length === 1);
+  assert.equal(await text("#wallet-open"), "Connect wallet");
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  await p.evaluate(() => sessionStorage.removeItem("mock-connect"));
+  await p.reload();
+  await p.waitForFunction(
+    (key) => document.querySelector("#account").value === key,
+    recipient,
+  );
+  const peer = await context.newPage();
+  await peer.goto(base + "/");
+  await peer.waitForFunction(
+    (key) => document.querySelector("#account").value === key,
+    recipient,
+  );
+  await click("#wallet-open");
+  await click("#disconnect");
+  await peer.waitForFunction(
+    () =>
+      document.querySelector("#wallet-open").textContent === "Connect wallet",
+  );
+  await p.reload();
+  assert.equal(await text("#wallet-open"), "Connect wallet");
+  assert.deepEqual(await p.evaluate(() => window.connectionRequests), []);
+  await peer.close();
   assert.deepEqual(errors, []);
 });

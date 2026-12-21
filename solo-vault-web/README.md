@@ -27,7 +27,18 @@ lost the selected screen on reload. Each task now has a URL.
 
 Existing `/?wallet=<address>` bookmarks open the corresponding public lookup under `/vaults`.
 The browser history keeps page changes in the current wallet session. Reloading
-retains the page and any pending record. Reconnect to sign after a reload.
+retains the page and any pending record. It also remembers the selected wallet
+provider and public account address in localStorage. On reload, the app restores
+that exact account only if the wallet exposes it with devnet signing support.
+If necessary it requests Wallet Standard `connect({ silent: true })`; it never
+retries interactively. Locked or revoked wallets may require manual reconnection.
+Silent behavior is provider-dependent, as described in the
+[Wallet Standard connect interface](https://github.com/wallet-standard/wallet-standard/blob/master/packages/core/features/src/connect.ts).
+Disconnect clears the selection and prevents restoration, including in other
+open tabs. No keys, signatures or transaction approvals are saved in this
+selection record. Transaction approval is still required. Additional wallets and
+an unfinished creation form's backup selection are not restored automatically.
+Public lookup URLs remain read-only during restoration.
 Public wallet and vault lookups are available under **Look up a public address**.
 Discovery validates the owner, layout, canonical address and wallet role of each
 result from the filtered devnet queries. An unavailable RPC presents a retry.

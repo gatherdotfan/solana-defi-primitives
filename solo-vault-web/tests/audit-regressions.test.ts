@@ -24,6 +24,7 @@ import * as display from "../src/display";
 import * as vaultIdModule from "../src/vault-id";
 import * as vault from "../src/vault";
 import * as rpcModule from "../src/rpc";
+import * as walletSessionModule from "../src/wallet-session";
 import * as walletModule from "../src/wallet";
 import * as pendingModule from "../src/pending";
 import * as coordinationModule from "../src/coordination";
@@ -125,6 +126,7 @@ function ui(
     },
     require: (name: string) => {
       if (name === "@solana/kit") return kit;
+      if (name === "./wallet-session") return walletSessionModule;
       if (name === "./routes") return routes;
       if (name === "./display") return display;
       if (name === "./coordination") return coordinationModule;
