@@ -200,3 +200,8 @@ A second tab fails closed while another tab owns the lock. Browsers without Web
 Locks cannot submit. Duplicate provider names are rejected, but wallet branding
 still does not authenticate an extension. Never treat a mock-wallet test as proof
 of compatibility with a specific installed wallet version.
+
+## Loan release coordination
+
+See [the Loan release plan](RELEASE-PLAN.md) for the canonical candidate,
+acceptance gates, ownership and deployment sequence.
