@@ -1,0 +1,7 @@
+target/
+.lake/
+artifacts/
+*.so
+*.log
+*keypair*
+ledger/
