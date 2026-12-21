@@ -30,10 +30,12 @@ import {
   type Maintenance,
 } from "./loan-data";
 import { parseRate, formatRate, repaymentFor } from "./loan-interest";
+import type { LoanClock } from "./loan-clock";
 import type { Route } from "./routes";
 
 export type Plan = Awaited<ReturnType<typeof planLoan>>;
-type Screen = {
+export type Screen = {
+  clock: LoanClock;
   rpc: DevnetRpc;
   wallet: string;
   fresh: () => boolean;
@@ -99,6 +101,31 @@ const titles: Record<Op, string> = {
   sweepCollateral: "Sweep surplus collateral USDC",
   sweepPayment: "Sweep surplus repayment USDC",
 };
+const completed: Record<Op, string> = {
+  create: "Loan offer created.",
+  fund: "Offer funded.",
+  repay: "Repayment confirmed.",
+  cancel: "Offer cancelled. Collateral returned to the borrower.",
+  expire: "Expired offer closed. Collateral returned to the borrower.",
+  claim: "Collateral sent to the lender.",
+  refund: "State rent refunded to the original rent payer.",
+  closePayment: "Empty repayment account closed.",
+  closeCollateral: "Empty collateral account closed.",
+  deliver: "Pending USDC delivered to the lender.",
+  sweepSol: "Surplus SOL sent to the recovery treasury.",
+  sweepPayment: "Surplus USDC sent to the recovery treasury.",
+  sweepCollateral: "Surplus USDC sent to the recovery treasury.",
+};
+
+export function loanConfirmation(title: string) {
+  const operation = (Object.keys(titles) as Op[]).find(
+    (op) => titles[op] === title,
+  );
+  return operation
+    ? completed[operation]
+    : "Loan transaction confirmed on devnet.";
+}
+
 function rounding(asset: Asset) {
   return (
     "Interest rounds up to the nearest " +
@@ -581,6 +608,7 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
     );
     return;
   }
+  watchList(s, loans, now);
   for (const l of loans) {
     const row = document.createElement("a");
     row.href = "/loans/" + l.address;
@@ -637,7 +665,126 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
     box.append(row);
   }
 }
-async function detail(s: Screen, l: Loan, now: bigint) {
+export function loanMessage(l: Loan, wallet: string, now: bigint) {
+  const t = l.terms,
+    borrower = wallet === l.borrower,
+    lender = wallet === l.lender;
+  if (t && l.phase === "Open") {
+    if (now >= t.deadline)
+      return "The offer expired without funding. Anyone can return the collateral to the borrower.";
+    if (borrower)
+      return (
+        (t.allowed === SYSTEM
+          ? "Your offer is public."
+          : "Share this loan link with your chosen lender.") +
+        " You can cancel before funding to get your collateral back."
+      );
+    if (t.allowed !== SYSTEM && t.allowed !== wallet)
+      return wallet
+        ? "This wallet is neither the borrower nor the invited lender. Switch to the invited wallet to fund this offer."
+        : "Only the invited lender can fund this offer.";
+    return (
+      (t.allowed === wallet
+        ? "You’re invited to fund this offer."
+        : "This offer is public.") +
+      " The lender pays the principal plus a 1% fee rounded up to the smallest unit. Funding starts the repayment period."
+    );
+  }
+  if (t && l.phase === "Active") {
+    const collateral = money(t.collateral, t.collateralAsset);
+    const repayment = money(t.repayment, t.principalAsset);
+    const deadline = date(l.maturity);
+    const other = wallet
+      ? "This wallet is neither the borrower nor the lender. "
+      : "";
+    if (now >= l.maturity) {
+      if (lender)
+        return `Repayment deadline passed. You can now claim ${collateral}. Claiming settles this loan as defaulted.`;
+      return (
+        (borrower ? "" : other) +
+        `The repayment window has closed. The lender can claim ${collateral}. Anyone can submit the transaction. Only the lender receives the collateral.`
+      );
+    }
+    if (lender)
+      return `Waiting for repayment. The borrower must repay ${repayment} by ${deadline}. If unpaid at maturity, you can claim ${collateral}.`;
+    if (borrower)
+      return `Repay ${repayment} before ${deadline} to recover your ${collateral}.`;
+    return (
+      other +
+      (wallet
+        ? `You can pay ${repayment} on the borrower’s behalf before ${deadline}. Only the borrower gets the collateral back.`
+        : `The borrower must repay ${repayment} before ${deadline} to recover ${collateral}.`)
+    );
+  }
+  if (l.pending)
+    return `Repaid. ${money(l.pending, 1)} is held for the lender. Restore the lender’s canonical USDC account, then submit delivery. Funds stay pending until delivery succeeds.`;
+  switch (l.phase) {
+    case "Repaid":
+      return "Repaid in full. The collateral was returned to the borrower.";
+    case "Defaulted":
+      return "Defaulted. The collateral was sent to the lender.";
+    case "Expired":
+      return "Expired without funding. The collateral was returned to the borrower.";
+    case "Cancelled":
+      return "Cancelled by the borrower. The collateral was returned to the borrower.";
+    default:
+      throw Error("Missing loan terms.");
+  }
+}
+
+function deadlineOf(l: Loan) {
+  return l.phase === "Open" ? l.terms!.deadline : l.maturity;
+}
+
+function watchList(s: Screen, loans: Loan[], now: bigint) {
+  for (const loan of loans) s.clock.watch(deadlineOf(loan) - now);
+}
+
+type Cleanup = Awaited<ReturnType<typeof maintenance>>;
+// Only finalized original terms are immutable. Never cache live state or actions.
+let lastReceipt:
+  | {
+      address: Address;
+      history: NonNullable<Awaited<ReturnType<typeof originalTerms>>>;
+    }
+  | undefined;
+
+function showBalance(b: Awaited<ReturnType<typeof balances>>) {
+  text(
+    "loan-balance",
+    "Wallet balance · " + sol(b.sol) + " · " + money(b.usdc, 1),
+  );
+}
+
+// Read the next view before touching any of the displayed financial state.
+export async function refreshLoanDetail(s: Screen, key: string) {
+  const { rpc, wallet } = s;
+  const [snapshot, balance, invitations] = await Promise.all([
+    readLoan(rpc, address(key)).then(async ({ loan, now }) => ({
+      loan,
+      now,
+      cleanup: await maintenance(rpc, loan),
+    })),
+    wallet ? balances(rpc, address(wallet)) : undefined,
+    wallet ? discover(rpc, address(wallet), true) : undefined,
+  ]);
+  if (!s.fresh()) return;
+  const { loan, now, cleanup } = snapshot;
+  if (invitations) {
+    watchList(s, invitations.loans, invitations.now);
+    check(
+      loan.phase === "Open" ||
+        !invitations.loans.some((item) => item.address === key),
+      "Invitations are still updating.",
+    );
+    text("offers-link", `Offers for you (${invitations.loans.length})`);
+  }
+  if (balance) showBalance(balance);
+  el("loan-progress").hidden = true;
+  await detail(s, loan, now, cleanup);
+}
+
+async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
   const { wallet, rpc } = s,
     t = l.terms;
   el("loan-details").hidden = false;
@@ -686,7 +833,11 @@ async function detail(s: Screen, l: Loan, now: bigint) {
     : l.maturity
       ? [
           [
-            now < l.maturity ? "Repay before" : "Repayment closed",
+            now < l.maturity
+              ? wallet === l.borrower
+                ? "Repay before"
+                : "Repayment due"
+              : "Repayment closed",
             date(l.maturity),
           ],
           ["Funded", date(l.activation)],
@@ -698,37 +849,38 @@ async function detail(s: Screen, l: Loan, now: bigint) {
       ...(terms ? termsRows(terms, l.phase).slice(t ? 1 : 0) : []),
     ]);
   el("loan-facts").classList.toggle("funded", l.phase === "Active");
-  facts(t);
+  const saved =
+    !t && lastReceipt?.address === l.address ? lastReceipt.history : undefined;
+  facts(t ?? saved?.terms);
   const archive = el("archive");
   archive.replaceChildren();
   const actions = el("loan-actions"),
     secondary = el("maintenance");
   actions.replaceChildren(node("h2", role(l, wallet) || "Loan actions"));
-  secondary.replaceChildren(node("p", "Checking available actions…", "hint"));
+  if (!cleanup)
+    secondary.replaceChildren(node("p", "Checking available actions…", "hint"));
   const options = wallet ? eligible(l, address(wallet), now) : [];
-  let hint = "";
-  if (t && l.phase === "Open") {
-    hint =
-      now >= t.deadline
-        ? "Funding has closed. Anyone can return collateral to the borrower."
-        : (t.allowed === SYSTEM
-            ? "Public offer. "
-            : "Only the specified lender can fund this offer. Share the link directly. ") +
-          "The term starts when funding succeeds. The lender pays the principal plus a 1% fee rounded up to the smallest unit.";
-  } else if (l.phase === "Active") {
-    hint =
-      now >= l.maturity
-        ? "Repayment has closed. A transaction is required to send the collateral to the lender."
-        : "Repay in full before the deadline to release the collateral to the borrower. If the deadline passes, the lender can claim it in a separate transaction.";
-    if (options.includes("repay") && wallet !== l.borrower)
-      hint +=
-        " You are paying for another borrower. You won’t receive the collateral.";
-  } else
-    hint = l.pending
-      ? money(l.pending, 1) +
-        " is held for the lender. Restore the lender’s canonical USDC account, then submit delivery. Funds stay pending until delivery succeeds."
-      : "This loan is closed. Check recovery and maintenance for any remaining refunds.";
-  actions.append(node("p", hint, "loan-risk"));
+  const left = deadlineOf(l) - now;
+  if (t && left > 0n) {
+    const timer = node("div", "", "loan-countdown");
+    const digits = node("strong", "");
+    digits.setAttribute("role", "timer");
+    digits.setAttribute("aria-live", "off");
+    timer.append(
+      node(
+        "span",
+        l.phase === "Open"
+          ? "Offer closes in"
+          : wallet === l.borrower
+            ? "Time left to repay"
+            : "Time to maturity",
+      ),
+      digits,
+    );
+    actions.append(timer);
+    s.clock.watch(left, digits);
+  }
+  actions.append(node("p", loanMessage(l, wallet, now), "loan-risk"));
   if (!wallet && (t || l.pending))
     actions.append(button("Connect wallet", s.connect));
   for (const op of options)
@@ -740,11 +892,11 @@ async function detail(s: Screen, l: Loan, now: bigint) {
         () => s.run(() => submit(s, op, l)),
       ),
     );
-  if (wallet && t && !options.length)
-    actions.append(
-      node("p", "No action available to this wallet right now.", "hint"),
-    );
-  const history = !t ? originalTerms(rpc, l).catch(() => undefined) : undefined;
+  const history = saved
+    ? Promise.resolve(saved)
+    : !t
+      ? originalTerms(rpc, l).catch(() => undefined)
+      : undefined;
   if (history) {
     archive.textContent = "Looking up original terms…";
     void history.then((result) => {
@@ -754,6 +906,7 @@ async function detail(s: Screen, l: Loan, now: bigint) {
           "Original terms and funding dates unavailable. This receipt only records the outcome and remaining obligations.";
         return;
       }
+      lastReceipt = { address: l.address, history: result };
       facts(result.terms);
       if (result.terms.allowed !== SYSTEM)
         s.rows("loan-parties", [
@@ -772,17 +925,41 @@ async function detail(s: Screen, l: Loan, now: bigint) {
     });
   }
   try {
-    const { items, warnings } = await maintenance(rpc, l);
+    const { items, warnings } = cleanup ?? (await maintenance(rpc, l));
     if (!s.fresh()) return;
     secondary.replaceChildren();
     if (!wallet && items.some((i) => i.op !== "deliver"))
       secondary.append(button("Connect wallet", s.connect));
-    if (!items.length && !warnings.length)
-      secondary.append(node("p", "No maintenance needed.", "hint"));
+    const remaining = items.filter((item) => item.op !== "deliver");
+    const complete = !l.terms && !items.length && !warnings.length;
+    const label = el("cleanup-state");
+    label.hidden = !complete && !remaining.length;
+    label.dataset.tone = complete ? "success" : "open";
+    label.textContent = complete
+      ? "Complete"
+      : remaining.length + (remaining.length === 1 ? " step" : " steps");
+    if (complete)
+      secondary.append(node("p", "All cleanup complete", "cleanup-done"));
+    else if (!remaining.length && !warnings.length)
+      secondary.append(
+        node(
+          "p",
+          l.pending
+            ? "Deliver the pending USDC before closing its account."
+            : "No maintenance needed.",
+          "hint",
+        ),
+      );
+    if (remaining.length)
+      secondary.append(
+        node("h3", wallet ? "Next step" : "Available cleanup", "cleanup-next"),
+      );
     for (const warning of warnings)
       secondary.append(node("p", warning, "hint"));
     for (const item of items) {
       const box = item.op === "deliver" ? actions : secondary;
+      if (box === secondary && item === remaining[1])
+        box.append(node("h3", "Also available", "cleanup-next"));
       box.append(
         node(
           "p",
@@ -821,17 +998,26 @@ async function detail(s: Screen, l: Loan, now: bigint) {
 }
 export const isLoanRoute = (r: Route) =>
   ["loans", "loan", "myLoans", "loanOffers", "newLoan"].includes(r.page);
-export async function showLoans(r: Route, s: Screen) {
+export async function showLoans(
+  r: Route,
+  s: Screen,
+  deferDetail = false,
+  keepList = false,
+) {
   const { wallet, rpc, fresh } = s,
     mine = r.page === "myLoans",
     offers = r.page === "loanOffers",
     create = r.page === "newLoan";
   const progress = el("loan-progress"),
     listBox = el("loan-list");
-  listBox.replaceChildren();
-  listBox.className = "surface";
-  listBox.hidden = true;
+  if (!keepList) {
+    lastReceipt = undefined;
+    listBox.replaceChildren();
+    listBox.className = "surface";
+    listBox.hidden = true;
+  }
   el("loan-details").hidden = true;
+  el("cleanup-state").hidden = true;
   el("loan-form").hidden = !create;
   if (!create) delete el("loan-form").dataset.borrower;
   el("loan-bar").hidden = create;
@@ -843,12 +1029,22 @@ export async function showLoans(r: Route, s: Screen) {
   );
   el("mine-link").setAttribute("aria-current", mine ? "page" : "false");
   el("offers-link").setAttribute("aria-current", offers ? "page" : "false");
-  text("offers-link", wallet ? "Offers for you (…)" : "Offers for you");
+  if (!keepList)
+    text("offers-link", wallet ? "Offers for you (…)" : "Offers for you");
+  if (deferDetail && r.page === "loan") {
+    text("loan-intro", "Check the terms and full addresses before signing.");
+    text("loan-balance", "");
+    progress.hidden = false;
+    progress.textContent = "Reading confirmed details…";
+    return;
+  }
   const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
   void invitations
     ?.then((result) => {
-      if (fresh())
+      if (fresh()) {
         text("offers-link", `Offers for you (${result.loans.length})`);
+        if (!create) watchList(s, result.loans, result.now);
+      }
     })
     .catch(() => {
       if (fresh()) text("offers-link", "Offers for you (unavailable)");
@@ -866,16 +1062,12 @@ export async function showLoans(r: Route, s: Screen) {
           ? "Check the terms and full addresses before signing."
           : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
   );
-  text("loan-balance", "");
+  if (!keepList) text("loan-balance", "");
   if (wallet) {
-    text("loan-balance", "Checking wallet balances…");
+    if (!keepList) text("loan-balance", "Checking wallet balances…");
     void balances(rpc, address(wallet))
       .then((b) => {
-        if (fresh())
-          text(
-            "loan-balance",
-            "Wallet balance · " + sol(b.sol) + " · " + money(b.usdc, 1),
-          );
+        if (fresh()) showBalance(b);
       })
       .catch(() => {
         if (fresh()) text("loan-balance", "Wallet balances unavailable.");
@@ -890,7 +1082,7 @@ export async function showLoans(r: Route, s: Screen) {
     list(s, [], 0n, true);
     return;
   }
-  progress.hidden = false;
+  progress.hidden = keepList;
   progress.textContent = "Loading from devnet…";
   try {
     if (r.page === "loan") {
@@ -904,6 +1096,8 @@ export async function showLoans(r: Route, s: Screen) {
         : await discover(rpc, mine ? address(wallet) : undefined);
       if (!fresh()) return;
       progress.hidden = true;
+      listBox.replaceChildren();
+      listBox.className = "surface";
       list(s, result.loans, result.now, mine);
       if (offers && !result.loans.length) {
         el("loan-list").querySelector("h2")!.textContent =
@@ -916,7 +1110,11 @@ export async function showLoans(r: Route, s: Screen) {
     if (!fresh()) return;
     progress.hidden = false;
     progress.replaceChildren(
-      node("p", err instanceof Error ? err.message : "Could not load loans."),
+      node(
+        "p",
+        (r.page === "loan" || keepList ? "Checking loan status… " : "") +
+          (err instanceof Error ? err.message : "Could not load loans."),
+      ),
       button("Try again", s.refresh, "text"),
     );
   }

@@ -36,9 +36,10 @@ function raw(owner, d, lamports = reserve) {
     data: [d.toString("base64"), "base64"],
   };
 }
+let chainNow = now;
 function sysvar() {
   const bytes = Buffer.alloc(40);
-  bytes.writeBigInt64LE(now, 32);
+  bytes.writeBigInt64LE(chainNow, 32);
   return raw("Sysvar1111111111111111111111111111111111111", bytes);
 }
 const encode = (k) => getAddressEncoder().encode(k);
@@ -135,6 +136,10 @@ function providers(keys) {
             supportedTransactionVersions: [0],
             signTransaction: async ({ transaction }) => {
               window.approvals.push(name);
+              if (window.pauseApproval)
+                await new Promise((resolve) => {
+                  window.releaseApproval = resolve;
+                });
               if (window.rejectLoan) throw Error("Wallet rejected");
               const slot = window.signatureSlot ?? 0;
               transaction.fill(i + 1, 1 + slot * 64, 65 + slot * 64);
@@ -167,13 +172,19 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     failDetail = false,
     slow = false,
     sends = 0,
-    failPoll = false;
+    failPoll = false,
+    holdConfirmation = false,
+    failInvitation = false,
+    failClock = false,
+    slowClock = false,
+    loanReads = 0;
   const tokens = new Map();
   const errors = [];
   const server = createAppServer({
     appOrigin: "http://localhost",
     log: () => {},
-    rateLimit: 1000,
+    // This single simulated journey spans many wallets, pages and deadlines.
+    rateLimit: 2000,
     fetchImpl: async (_, init) => {
       const { method, params, id } = JSON.parse(init.body);
       let result;
@@ -201,6 +212,10 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
         case "getProgramAccounts": {
           const { offset, bytes } = params[1].filters[1].memcmp;
           if (params[0] === LOAN) {
+            if (offset === 160 && failInvitation) {
+              failInvitation = false;
+              return new Response("", { status: 503 });
+            }
             result = loans
               .filter((l) =>
                 offset === 9
@@ -222,9 +237,21 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
           break;
         }
         case "getMultipleAccounts":
+          if (params[0][1]?.startsWith("SysvarC1ock")) {
+            loanReads++;
+            if (failClock) return new Response("", { status: 503 });
+            if (slowClock)
+              await new Promise((resolve) => setTimeout(resolve, 450));
+          }
           result = {
             value: params[0].map((k) => {
-              if (k !== USDC) return tokens.get(k) ?? null;
+              if (k.startsWith("SysvarC1ock")) return sysvar();
+              if (k !== USDC)
+                return (
+                  loans.find((l) => l.pubkey === k)?.account ??
+                  tokens.get(k) ??
+                  null
+                );
               const mint = Buffer.alloc(82);
               mint[44] = 6;
               mint[45] = 1;
@@ -294,7 +321,14 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
                 l.d.set(encode(keys[1]), 48);
                 l.d.writeBigInt64LE(now, 128);
                 l.d.writeBigInt64LE(now + l.d.readBigInt64LE(120), 136);
+              } else if (op === 8) {
+                assert.equal(data[1], 1);
+                tokens.delete(await ata(l.pubkey));
               } else if (op === 4) {
+                if (l.d[11]) {
+                  tokens.set(await ata(l.pubkey), token(l.pubkey, 0n));
+                  tokens.set(await ata(primary), token(primary, 325000000n));
+                }
                 const pending = data[1] === 1 ? l.d.readBigUInt64LE(104) : 0n;
                 if (pending) tokens.set(keys[8], token(keys[7], pending));
                 l.d.write("SOLOEND1");
@@ -349,7 +383,17 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
         }
         case "getSignatureStatuses":
           if (failPoll) return new Response("", { status: 503 });
-          result = { value: [{ confirmationStatus: "confirmed", err: null }] };
+          result = {
+            value: [
+              {
+                confirmationStatus: holdConfirmation
+                  ? "processed"
+                  : "confirmed",
+                slot: 900 + sends,
+                err: null,
+              },
+            ],
+          };
           break;
         default:
           errors.push(method);
@@ -728,10 +772,17 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible("#review");
   failDetail = true;
   await click("#review button[value=confirm]");
-  await expectText("#status", "balance refresh failed");
+  await expectText("#status", "Transaction confirmed; updating details.");
+  await expectText("#metric-spendable", "1.15");
+  assert(await p.isVisible("#vault-info"));
   failDetail = false;
-  await click("#load");
+  await click("#retry-details");
   await expectText("#metric-spendable", "1.25");
+  assert.equal(sends, 2);
+  await p.fill("#amount", "0.23");
+  await click("#reload");
+  await p.waitForFunction(() => !document.querySelector("#reload").disabled);
+  assert.equal(await p.inputValue("#amount"), "0.23");
   await p.reload();
   await expectText("#role", "Primary");
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
@@ -1029,7 +1080,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await p.isVisible("#review"), false);
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
   rejectSimulation = false;
-  await click("#review-offer");
+  assert.equal(await p.inputValue("#allowed-lender"), backup);
+  await click("#retry-action");
   await visible("#review");
   await expectText("#review", backup);
   await expectText("#review", "0.000005 SOL");
@@ -1048,6 +1100,10 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   });
   await click("#review button[value=confirm]");
   await expectText("#status", "Wallet rejected");
+  await expectText("#retry-action", "Review again");
+  assert.equal(await p.inputValue("#interest"), "5");
+  assert.equal(await p.inputValue("#principal"), "0.1");
+  assert(!(await p.isVisible("#transaction")));
   assert.equal(sends, 4);
   await p.evaluate(() => {
     window.rejectLoan = false;
@@ -1060,7 +1116,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible("#review");
   await shot("loan-review");
   await click("#review button[value=confirm]");
-  await expectText("#status", "Loan transaction confirmed");
+  await expectText("#status", "Loan offer created.");
   const created = loans.at(-1);
   assert.equal(created.d.readBigUInt64LE(104), 105000000n);
   assert.equal(created.d.readBigInt64LE(120), 30n * 86400n);
@@ -1078,7 +1134,10 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.goto(base + "/loans/" + created.pubkey);
   await expectText("#loan-actions", "Cancel offer");
   await p.evaluate((key) => window.switchWallet(key), other);
-  await expectText("#loan-actions", "No action");
+  await expectText(
+    "#loan-actions",
+    "neither the borrower nor the invited lender",
+  );
   assert(!(await p.isVisible("#loan-actions button")));
   await p.evaluate((key) => window.switchWallet(key), backup);
   await expectText("#loan-actions", "Fund offer");
@@ -1105,21 +1164,48 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#status", "Loan changed");
   assert.equal(sends, 5);
   created.d.writeBigUInt64LE(105000000n, 104);
-  await click("#loan-refresh");
+  await click("#retry-action");
   await expectText("#loan-actions", "Fund offer");
+  await click("#loan-actions button");
+  await visible("#review");
+  await p.evaluate(() => {
+    window.pauseApproval = true;
+  });
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Awaiting wallet approval");
+  await p.waitForFunction(() => !!window.releaseApproval);
+  await shot("loan-approval");
+  // An old wallet signature returning after the user switches accounts is discarded.
+  await p.evaluate((key) => {
+    window.switchWallet(key);
+    window.pauseApproval = false;
+    window.releaseApproval();
+  }, primary);
+  await expectText("#loan-actions", "Cancel offer");
+  await p.waitForFunction(
+    () => !document.querySelector("#wallet-open").disabled,
+  );
+  assert.equal(sends, 5);
+  assert(!(await p.isVisible("#transaction")));
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#offers-link", "Offers for you (1)");
   await click("#loan-actions button");
   await visible("#review");
   failPoll = true;
   await click("#review button[value=confirm]");
   await expectText("#status", "Check its status");
   assert.equal(sends, 6);
-  await p.reload();
+  assert.equal(await p.inputValue("#account"), backup);
+  await expectText("#offers-link", "Offers for you (1)");
   await visible("#check-pending");
   failPoll = false;
   await click("#check-pending");
-  await expectText("#status", "Loan transaction confirmed");
+  await expectText("#status", "Offer funded.");
   await expectText('#phase[data-tone="active"]', "Active");
+  await expectText("#offers-link", "Offers for you (0)");
   assert.equal(sends, 6);
+  await p.reload();
+  await expectText('#phase[data-tone="active"]', "Active");
   await click("#wallet-open");
   await click(".wallet-phantom");
   await expectText("#loan-actions", "Repay loan");
@@ -1128,24 +1214,112 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await shot("loan-active");
   await p.setViewportSize(mobile);
   await shot("mobile-loan-active");
-  await click("#loan-actions button");
+  const loanURL = p.url();
+  const fold = "#loan-details details:first-of-type";
+  const tech = "#loan-details details:last-of-type";
+  await click(tech + " summary");
+  await p.evaluate(() => {
+    window.beforeLoan = document.querySelector("#loan-details");
+    window.routeChanges = 0;
+    const replace = history.replaceState.bind(history);
+    history.replaceState = (...args) => {
+      window.routeChanges++;
+      return replace(...args);
+    };
+    const action = document.querySelector("#loan-actions button");
+    action.scrollIntoView({ block: "center" });
+    action.click();
+    action.click();
+  });
   await visible("#review");
+  const beforeScroll = await p.evaluate(() => scrollY);
+  assert(beforeScroll > 0);
+  holdConfirmation = true;
   await click("#review button[value=confirm]");
+  await expectText("#announcement", "Submitted.");
+  assert.match(
+    await p.getAttribute("#transaction", "href"),
+    /explorer.solana.com\/tx\/.*cluster=devnet/,
+  );
+  assert.equal(await p.getAttribute("#announcement", "role"), "status");
+  assert.equal(await p.getAttribute("#announcement", "aria-atomic"), "true");
+  await expectText("#phase", "Active");
+  await expectText("#loan-balance", "300 USDC");
+  await p.waitForTimeout(1600);
+  assert.equal(sends, 7);
+  assert.equal(await text("#phase"), "Active");
+  assert.equal(await p.evaluate(() => scrollY), beforeScroll);
+  assert(await p.isVisible(tech + "[open]"));
+  failInvitation = true;
+  holdConfirmation = false;
+  await expectText("#status", "Transaction confirmed; updating details.");
+  await visible("#retry-details");
+  await expectText("#phase", "Active");
+  assert(await p.locator("#loan-actions").evaluate((e) => e.inert));
+  await expectText("#loan-balance", "300 USDC");
+  assert(await p.isVisible("#transaction"));
+  // Automatic retry must only read. The new status and balance are applied together.
   await expectText("#phase", "Repaid");
+  await expectText("#loan-balance", "325 USDC");
+  assert.equal(p.url(), loanURL);
+  assert(
+    await p.evaluate(
+      () =>
+        window.beforeLoan === document.querySelector("#loan-details") &&
+        window.routeChanges === 0,
+    ),
+  );
+  assert(await p.isVisible(tech + "[open]"));
+  assert(
+    await p.evaluate(
+      () => scrollY > 0 && document.activeElement.id !== "status",
+    ),
+  );
+  assert(!(await p.isVisible("#loan-actions button")));
   await expectText("#archive", "unavailable");
   await click("#loan-details details:first-of-type summary");
   await expectText("#maintenance", "Refund state rent");
   await shot("mobile-loan-receipt");
   assert.equal(sends, 7);
-  await click("#maintenance > button.secondary");
+  await expectText("#cleanup-state", "2 steps");
+  await p
+    .getByRole("button", { name: "Refund state rent", exact: true })
+    .click();
+  const refundScroll = await p.evaluate(() => scrollY);
   await visible("#review");
   await expectText("#review", primary);
   await click("#review button[value=confirm]");
-  await expectText("#status", "Loan transaction confirmed");
+  await expectText("#status", "State rent refunded");
   await visible("#loan-details");
-  await click("#loan-details details:first-of-type summary");
-  await expectText("#maintenance", "No maintenance");
+  await visible("#loan-details details:first-of-type[open]");
+  await expectText("#maintenance", "Close empty collateral account");
+  assert(
+    !(await p.isVisible('#maintenance button:has-text("Refund state rent")')),
+  );
+  await expectText("#cleanup-state", "1 step");
   assert.equal(sends, 8);
+  assert(
+    Math.abs((await p.evaluate(() => scrollY)) - refundScroll) < 5,
+    "Refund must preserve the viewport",
+  );
+  assert(await p.isVisible(tech + "[open]"));
+  await shot("mobile-loan-next-step");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await click("#maintenance > button.secondary");
+  await visible("#review");
+  await click("#review button[value=confirm]");
+  await expectText("#maintenance", "All cleanup complete");
+  await expectText("#status", "Empty collateral account closed.");
+  assert.equal(await p.locator("#maintenance button").count(), 0);
+  assert.equal(sends, 9);
+  assert(
+    await p.evaluate(
+      () => document.getAnimations().length === 0 && window.routeChanges === 0,
+    ),
+  );
+  assert(await p.isVisible(fold + "[open]"));
+  await shot("mobile-cleanup-complete");
+  await p.emulateMedia({ reducedMotion: "no-preference" });
   // A real user can open a direct link after a deadline, or take an
   // ineligible action to review without sending anything.
   await p.setViewportSize(dimensions);
@@ -1178,14 +1352,14 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   const lenderAccount = await ata(backup),
     H = await repaymentPda(draft.pubkey),
     hold = await ata(H);
-  const token = (owner, amount) => {
+  function token(owner, amount) {
     const a = Buffer.alloc(165);
     a.set(encode(USDC));
     a.set(encode(owner), 32);
     a[108] = 1;
     a.writeBigUInt64LE(amount, 64);
     return raw(TOKEN, a);
-  };
+  }
   tokens.set(await ata(primary), token(primary, 1000000000n));
   tokens.set(lenderAccount, token(other, 0n));
   await click("#loan-refresh");
@@ -1200,7 +1374,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   tokens.set(lenderAccount, token(backup, 0n));
   await click("#review button[value=confirm]");
   await expectText("#status", "destination or account rent changed");
-  assert.equal(sends, 8);
+  assert.equal(sends, 9);
   tokens.set(lenderAccount, token(other, 0n));
   await click("#loan-actions button");
   await expectText("#review", "Pending delivery");
@@ -1210,7 +1384,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await shot("loan-pending-delivery");
   await click("#loan-actions > button.primary");
   await expectText("#status", "Restore");
-  assert.equal(sends, 9);
+  assert.equal(sends, 10);
   tokens.set(lenderAccount, token(backup, 0n));
   await click("#loan-actions > button.primary");
   await expectText("#review", lenderAccount);
@@ -1221,8 +1395,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await reviewOnly("Close empty repayment account", primary);
   tokens.set(hold, token(H, 7000n));
   await click("#loan-refresh");
-  await visible("#loan-details");
-  await click("#loan-details details:first-of-type summary");
+  await visible("#loan-details details:first-of-type[open]");
   await reviewOnly("Sweep surplus repayment USDC", await ata(RECOVERY));
   await p
     .getByRole("button", { name: "Sweep surplus repayment USDC", exact: true })
@@ -1231,7 +1404,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   tokens.set(hold, token(H, 8000n));
   await click("#review button[value=confirm]");
   await expectText("#status", "Balance or destination changed");
-  assert.equal(sends, 10);
+  assert.equal(sends, 11);
 
   // Mixed live offers and receipts in the same wallet.
   const active = await offer(primary, 75n, 0, 1);
@@ -1268,5 +1441,129 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await shot("mobile-loan-statuses");
   await p.setViewportSize({ width: 320, height: 680 });
   await shot("narrow-loan-statuses");
+  // Timers are hints only. A missing chain response never enables settlement.
+  await p.setViewportSize(dimensions);
+  await p.goto(base + "/loans/" + active.pubkey);
+  await expectText("#loan-actions", "Repay 2.1 SOL before");
+  await expectText("#loan-actions", "recover your 240 USDC");
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#loan-actions", "Waiting for repayment");
+  assert.equal(await p.locator("#loan-actions button").count(), 0);
+  await visible('[role="timer"]');
+  await shot("lender-countdown");
+  await p.setViewportSize(mobile);
+  await shot("mobile-lender-countdown");
+  await click(tech + " summary");
+  const resume = () =>
+    p.evaluate(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: false,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  const approvals = await p.evaluate(() => window.approvals.length);
+  chainNow = now + 604799n;
+  await resume();
+  await expectText('[role="timer"]', "00:00:01");
+  const beforeZero = loanReads;
+  // A local second passes, but the mock chain is still before maturity.
+  await p.waitForFunction(() => document.querySelector("#loan-check").hidden);
+  await p.waitForTimeout(1250);
+  assert(loanReads > beforeZero);
+  assert.equal(await text("#phase"), "Active");
+  assert.equal(await p.locator("#loan-actions button").count(), 0);
+  failClock = true;
+  chainNow++;
+  await expectText("#status", "Checking loan status…");
+  await visible("#retry-details");
+  assert(await p.locator("#loan-actions").evaluate((e) => e.inert));
+  assert.equal(await p.locator("#loan-actions button").count(), 0);
+  failClock = false;
+  await click("#retry-details");
+  await expectText("#phase", "Past due");
+  await expectText("#loan-actions", "You can now claim 240 USDC");
+  await expectText("#loan-actions button", "Claim collateral");
+  assert(await p.isVisible(tech + "[open]"));
+  assert(!(await p.isVisible("#retry-details")));
+  assert(!(await p.isVisible("#notice")));
+  await shot("mobile-lender-due");
+  await p.evaluate((key) => window.switchWallet(key), primary);
+  await expectText("#loan-actions", "The repayment window has closed");
+  assert(await p.isVisible(tech + "[open]"));
+  await expectText("#loan-actions button", "Send collateral to lender");
+  chainNow++;
+  await p.evaluate((key) => window.switchWallet(key), other);
+  await expectText("#loan-actions", "neither the borrower nor the lender");
+  await expectText("#loan-actions", "Only the lender receives");
+  assert.equal(await p.evaluate(() => window.approvals.length), approvals);
+
+  // The next confirmed bank contains a repayment, even though the timer expires.
+  const paid = await offer(primary, 79n, 0, 1);
+  paid.d[9] = 1;
+  paid.d.set(encode(backup), 48);
+  paid.lender = backup;
+  paid.d.writeBigInt64LE(now, 128);
+  paid.d.writeBigInt64LE(now + 604800n, 136);
+  loans.push(paid);
+  chainNow = now + 604799n;
+  await p.evaluate((key) => window.switchWallet(key), primary);
+  await expectText("#loan-actions h2", "Borrower");
+  await p.goto(base + "/loans/" + paid.pubkey);
+  await expectText("#loan-actions h2", "Borrower");
+  await expectText("#loan-actions", "Repay 2.1 SOL before");
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#loan-actions", "Waiting for repayment");
+  slowClock = true;
+  const beforePaid = loanReads,
+    waitingSince = Date.now();
+  while (loanReads === beforePaid && Date.now() - waitingSince < 4000)
+    await p.waitForTimeout(50);
+  assert(loanReads > beforePaid);
+  const ended = Buffer.alloc(144);
+  paid.d.copy(ended, 0, 0, 88);
+  ended.write("SOLOEND1");
+  ended[9] = 4;
+  ended.writeBigInt64LE(chainNow, 88);
+  ended.set(encode(primary), 96);
+  Object.defineProperty(paid, "account", { value: raw(LOAN, ended) });
+  chainNow++;
+  slowClock = false;
+  await expectText("#phase", "Repaid");
+  await expectText("#loan-actions", "Repaid in full");
+  assert.equal(await p.locator("#loan-actions button").count(), 0);
+
+  // Open offer at the funding cutoff. No signature is requested by the timer.
+  const ending = await offer(primary, 80n, 0, 1);
+  ending.d.writeBigInt64LE(chainNow + 1n, 112);
+  loans.push(ending);
+  await p.evaluate((key) => window.switchWallet(key), primary);
+  await expectText("#loan-actions h2", "Borrower");
+  await p.goto(base + "/loans/" + ending.pubkey);
+  await expectText("#loan-actions", "Cancel offer");
+  chainNow++;
+  await expectText("#loan-actions button", "Return collateral");
+  assert.equal(await p.evaluate(() => window.approvals.length), 0);
+  assert.equal(sends, 11);
+
+  // A stale timer or late snapshot cannot overwrite the next route.
+  ending.d.writeBigInt64LE(chainNow + 1n, 112);
+  await click("#loan-refresh");
+  await expectText("#loan-actions", "Cancel offer");
+  await click("#market-link");
+  await visible(".loan-row");
+  await click("#new-loan");
+  await p.fill("#principal", "45");
+  const readsAtExit = loanReads;
+  await resume();
+  await p.waitForTimeout(1250);
+  assert.equal(await p.inputValue("#principal"), "45");
+  assert.equal(loanReads, readsAtExit);
+  assert.equal(sends, 11);
   assert.deepEqual(errors, []);
 });

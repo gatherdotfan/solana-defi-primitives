@@ -71,9 +71,29 @@
           >Create vault</a
         >
       </div>
+      <div
+        id="announcement"
+        class="visually-hidden"
+        role="status"
+        aria-atomic="true"
+      ></div>
       <div class="notice" id="notice" hidden>
         <span id="notice-pill" class="pill" hidden></span>
-        <div id="status" role="status" tabindex="-1"></div>
+        <div id="status"></div>
+        <button id="retry-action" class="text" type="button" hidden>
+          Review again
+        </button>
+        <button id="retry-details" class="text" type="button" hidden>
+          Retry update
+        </button>
+        <button
+          id="dismiss-notice"
+          type="button"
+          aria-label="Dismiss transaction notice"
+          hidden
+        >
+          ×
+        </button>
         <div id="pending" hidden>
           <span class="pill" data-tone="warning">Pending</span>
           Check the pending transaction before submitting another.
@@ -82,7 +102,7 @@
           Check pending transaction
         </button>
         <a id="transaction" hidden target="_blank" rel="noopener noreferrer"
-          >View transaction ↗</a
+          >View on Explorer ↗</a
         >
       </div>
       <section id="home-panel" aria-labelledby="home-title">
@@ -699,7 +719,9 @@
                 <dl class="addresses loan-facts" id="loan-facts"></dl>
                 <p id="archive" class="hint"></p>
               </div>
-              <div class="divided">
+            </div>
+            <div class="surface pad stack loan-participants">
+              <div>
                 <h2>Participants</h2>
                 <dl class="addresses" id="loan-parties"></dl>
               </div>
@@ -708,7 +730,10 @@
               </button>
             </div>
             <details class="fold surface pad">
-              <summary>Recovery and maintenance</summary>
+              <summary>
+                Recovery and maintenance
+                <span id="cleanup-state" class="pill" hidden></span>
+              </summary>
               <p class="hint">
                 Extra deposits never change loan terms or collateral
                 obligations. Supported surplus goes only to the fixed recovery
@@ -728,7 +753,10 @@
               <dl class="addresses" id="loan-technical"></dl>
             </details>
           </div>
-          <aside class="surface pad stack" id="loan-actions"></aside>
+          <aside class="surface pad stack">
+            <div id="loan-check" role="status" hidden></div>
+            <div id="loan-actions" class="stack"></div>
+          </aside>
         </div>
         <p class="hint loan-scope">
           Solo Loan V1 · Devnet wallets only. Squads proposals and execution

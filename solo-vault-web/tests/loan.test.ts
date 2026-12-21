@@ -40,7 +40,8 @@ import {
   unchanged,
 } from "../src/loan-data";
 import { parseRate, formatRate, repaymentFor } from "../src/loan-interest";
-import { reviewRows, debit } from "../src/loan-screen";
+import { countdown } from "../src/loan-clock";
+import { reviewRows, debit, loanMessage } from "../src/loan-screen";
 const B = address("3n8sBwM63yBwUeoq1yTgiCg1ihsLtpmMeDryZW3E1bmq"),
   N = address("83mWTManrJ9VY7uk53oSgVcCYudSY3keFcjA8iyK1JeU"),
   F = address("7WUn1YVXkBmsG1wBg2zpbVRCEqKfLVQXqvKRgtNA7oqq");
@@ -241,6 +242,78 @@ test("reject noncanonical loan and receipt data, wrong program, role, phase, ass
   }
   await assert.rejects(fixture(1, 1, 1, F));
 });
+test("role messages and eligibility follow both sides of the exact on-chain deadline", async () => {
+  const { l } = await fixture(0, 1, 1);
+  const { l: offer } = await fixture(1, 0, 0, N);
+  assert.match(
+    loanMessage(l, N, 299n),
+    /Waiting for repayment.*0.000000099 SOL by .*UTC.*claim 0.0002 USDC/,
+  );
+  assert.match(
+    loanMessage(l, B, 299n),
+    /Repay 0.000000099 SOL before .*UTC to recover your 0.0002 USDC/,
+  );
+  assert.match(loanMessage(l, F, 299n), /neither the borrower nor the lender/);
+  assert.deepEqual(eligible(l, F, 299n), ["repay"]);
+  assert.deepEqual(eligible(l, B, 299n), ["repay"]);
+  assert.deepEqual(eligible(l, N, 299n), []);
+  assert.deepEqual(eligible(offer, B, 299n), ["cancel"]);
+  assert.deepEqual(eligible(offer, N, 299n), ["fund"]);
+  for (const time of [300n, 301n]) {
+    assert.match(
+      loanMessage(l, N, time),
+      /Repayment deadline passed.*claim 0.0002 USDC.*defaulted/,
+    );
+    assert.match(
+      loanMessage(l, B, time),
+      /repayment window has closed.*lender can claim/,
+    );
+    for (const wallet of [B, N, F]) {
+      assert.deepEqual(eligible(l, wallet, time), ["claim"]);
+      assert.deepEqual(eligible(offer, wallet, time), ["expire"]);
+    }
+  }
+  for (const [index, phase] of [
+    "Cancelled",
+    "Expired",
+    "Repaid",
+    "Defaulted",
+  ].entries()) {
+    const receipt = await fixture(0, 1, index + 2);
+    assert.match(loanMessage(receipt.l, B, 301n), new RegExp("^" + phase));
+    assert.deepEqual(eligible(receipt.l, N, 301n), []);
+  }
+  assert.equal(countdown(90061n), "1d 01:01:01");
+  assert.equal(countdown(1n), "00:00:01");
+});
+
+test("signing rechecks expiry and maturity from the same confirmed bank as the loan", async () => {
+  for (const op of ["fund", "repay"] as const) {
+    const { L, l, d } = await fixture(0, 0, op === "fund" ? 0 : 1);
+    const payer = op === "fund" ? N : B;
+    const rpc = rpcFor(L, d);
+    const plan = await planLoan(rpc, op, payer, l);
+    const original = rpc.accounts;
+    rpc.accounts = async (keys) => {
+      const result = await original(keys);
+      if (keys[0] === L) {
+        assert.match(keys[1], /^SysvarC1ock/);
+        const time = Buffer.alloc(40);
+        time.writeBigInt64LE(300n, 32);
+        result[1] = raw(
+          time,
+          address("Sysvar1111111111111111111111111111111111111"),
+        );
+      }
+      return result;
+    };
+    await assert.rejects(
+      revalidatePlan(rpc, plan, payer),
+      /no longer available/,
+    );
+  }
+});
+
 test("deadline and maturity are exclusive, restrictions bind and changed terms stop funding", async () => {
   const { l } = await fixture(1, 1, 0, N);
   assert.deepEqual(eligible(l, F, 299n), []);

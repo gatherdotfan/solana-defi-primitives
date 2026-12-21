@@ -603,6 +603,75 @@ header {
   font-size: 14px;
   color: #243452;
 }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#loan-details aside:has(#loan-check:not([hidden])) #loan-actions {
+  visibility: hidden;
+}
+#loan-check {
+  position: absolute;
+  color: #233eaa;
+  font-weight: 650;
+}
+.loan-countdown {
+  color: #233eaa;
+  padding: 15px 18px;
+  border-radius: 12px;
+  background: #eef2ff;
+}
+.loan-countdown span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.loan-countdown span::before {
+  content: "";
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 3px #dce5ff;
+}
+.loan-countdown strong {
+  display: block;
+  margin-top: 5px;
+  font-size: clamp(22px, 3vw, 28px);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.loan-countdown + .loan-risk {
+  background: none;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+#loan-details:has(#phase[data-tone="danger"]) .loan-risk {
+  color: #8d1931;
+  background: #fff1f3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loan-countdown span::before {
+    animation: clock-beat 2.4s ease-in-out infinite;
+  }
+  @keyframes clock-beat {
+    50% {
+      box-shadow: 0 0 0 5px transparent;
+    }
+  }
+}
+#loan-details aside {
+  min-height: 84px;
+}
 #loan-actions {
   gap: 16px;
 }
@@ -698,8 +767,11 @@ header {
     width: 100%;
     min-width: 0;
   }
-  #loan-details details {
+  #loan-details .loan-participants {
     order: 1;
+  }
+  #loan-details details {
+    order: 2;
   }
   .loan-row {
     padding: 18px 16px;
@@ -1133,6 +1205,179 @@ select:focus {
   margin-bottom: 22px;
   gap: 10px 18px;
   overflow-wrap: anywhere;
+}
+/* Keep feedback in view without adding height above the current task. */
+#notice {
+  position: fixed;
+  z-index: 8;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(660px, calc(100% - 24px));
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 16px 46px 16px 18px;
+  margin: 0;
+  gap: 10px 16px;
+  background: white;
+  color: #23304c;
+  box-shadow:
+    0 10px 40px #10245226,
+    0 2px 6px #1024520f;
+  border: 1px solid #d6deed;
+  border-radius: 16px;
+  font-size: 14px;
+}
+#notice a,
+#notice .text {
+  color: #2646bf;
+}
+#notice .text {
+  padding: 4px 0;
+}
+#notice #status {
+  flex: 1 1 195px;
+}
+#notice.error {
+  border-color: #f0b5bf;
+}
+#notice.success {
+  border-color: #a6d9bd;
+}
+#notice #dismiss-notice {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 22px;
+  color: #526079;
+}
+#dismiss-notice:hover {
+  background: var(--soft);
+}
+#notice:is(.approval, .submitting, .submitted)::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  width: 100%;
+  background: var(--blue);
+  transform-origin: left;
+}
+#notice.submitted::after {
+  background: #d38a12;
+}
+#notice.success .pill::before {
+  width: 5px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  background: none;
+  border-radius: 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+#notice:is(.submitted, .submitting) #check-pending:disabled {
+  display: none;
+}
+#loan-details .fold summary {
+  flex-wrap: wrap;
+}
+#cleanup-state {
+  font-size: 12px;
+}
+.cleanup-next {
+  margin: 22px 0 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+.cleanup-done {
+  padding: 14px;
+  border-radius: 10px;
+  background: #e7f8e9;
+  color: #216333;
+  font-weight: 650;
+}
+#loan-details [inert] button,
+#operation[inert] button {
+  opacity: 0.55;
+}
+html:has(#notice:not([hidden])) {
+  scroll-padding-bottom: min(200px, 40dvh);
+}
+@media (max-width: 520px) {
+  #notice {
+    padding: 12px 40px 12px 14px;
+    gap: 8px 14px;
+  }
+  #notice #status {
+    flex-basis: 100%;
+  }
+  #notice a {
+    margin-left: 0;
+  }
+  .loan-bar {
+    flex-wrap: wrap;
+  }
+  .loan-bar nav {
+    gap: 10px;
+    font-size: 13px;
+  }
+  #loan-refresh {
+    margin-left: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #notice {
+    animation: notice-in 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  #notice:is(.approval, .submitting, .submitted)::after {
+    animation: working 1.7s ease-in-out infinite;
+  }
+  #notice.success .pill::before {
+    animation: check-in 0.4s cubic-bezier(0.2, 1.5, 0.4, 1);
+  }
+  #notice.success .pill {
+    animation: confirm-ring 0.7s ease-out;
+  }
+  .cleanup-done {
+    animation: confirm-ring 0.8s ease-out;
+  }
+  @keyframes notice-in {
+    from {
+      transform: translate(-50%, 14px) scale(0.98);
+    }
+  }
+  @keyframes working {
+    0% {
+      transform: translateX(-30%) scaleX(0.3);
+    }
+    50% {
+      transform: translateX(20%) scaleX(0.6);
+    }
+    100% {
+      transform: translateX(100%) scaleX(0.3);
+    }
+  }
+  @keyframes check-in {
+    from {
+      opacity: 0;
+      transform: rotate(-30deg) scale(0.3);
+    }
+  }
+  @keyframes confirm-ring {
+    from {
+      box-shadow: 0 0 0 0 #28ae7040;
+    }
+    to {
+      box-shadow: 0 0 0 10px #28ae7000;
+    }
+  }
 }
 .notice a {
   margin-left: auto;

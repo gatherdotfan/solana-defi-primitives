@@ -29,6 +29,15 @@ export type Account = {
   data: [string, string];
 };
 export class DevnetRpc {
+  // A lagging RPC replica must not replace a confirmed result with older data.
+  private confirmedSlot = 0;
+  private readOptions() {
+    return {
+      commitment: "confirmed",
+      encoding: "base64",
+      ...(this.confirmedSlot ? { minContextSlot: this.confirmedSlot } : {}),
+    };
+  }
   constructor(readonly url = "https://api.devnet.solana.com") {}
   async call<T>(method: string, params: unknown[] = []): Promise<T> {
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -71,7 +80,7 @@ export class DevnetRpc {
     return (
       await this.call<{ value: Account | null }>("getAccountInfo", [
         key,
-        { commitment: "confirmed", encoding: "base64" },
+        this.readOptions(),
       ])
     ).value;
   }
@@ -79,7 +88,7 @@ export class DevnetRpc {
     return (
       await this.call<{ value: (Account | null)[] }>("getMultipleAccounts", [
         keys,
-        { commitment: "confirmed", encoding: "base64" },
+        this.readOptions(),
       ])
     ).value;
   }
@@ -219,7 +228,11 @@ export class DevnetRpc {
     const lookup = async () =>
       (
         await this.call<{
-          value: ({ err: unknown; confirmationStatus: string } | null)[];
+          value: ({
+            err: unknown;
+            confirmationStatus: string;
+            slot?: number;
+          } | null)[];
         }>("getSignatureStatuses", [
           [signature],
           { searchTransactionHistory: true },
@@ -229,8 +242,15 @@ export class DevnetRpc {
       if (
         status?.confirmationStatus === "confirmed" ||
         status?.confirmationStatus === "finalized"
-      )
+      ) {
+        if (
+          !status.err &&
+          status.slot !== undefined &&
+          Number.isSafeInteger(status.slot)
+        )
+          this.confirmedSlot = Math.max(this.confirmedSlot, status.slot);
         return status.err ? ("failed" as const) : ("confirmed" as const);
+      }
       return "pending" as const;
     };
     const first = await lookup();
@@ -252,6 +272,7 @@ export class DevnetRpc {
     transaction: Transaction,
     lastValidBlockHeight: number,
     beforeBroadcast?: (signature: string) => void,
+    onSubmitted?: () => void,
   ) {
     assertIsFullySignedTransaction(transaction);
     const signature = getSignatureFromTransaction(transaction);
@@ -278,6 +299,7 @@ export class DevnetRpc {
         `Submission could not be confirmed. Check transaction ${signature} before retrying. ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    onSubmitted?.();
     try {
       for (let n = 0; n < 60; n++) {
         await new Promise((resolve) => setTimeout(resolve, 1500));

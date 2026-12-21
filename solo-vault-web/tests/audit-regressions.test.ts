@@ -19,6 +19,7 @@ import {
   getSignatureFromTransaction,
 } from "@solana/kit";
 import * as kit from "@solana/kit";
+import * as loanClock from "../src/loan-clock";
 import * as loanScreen from "../src/loan-screen";
 import * as loanWire from "../src/loan-wire";
 import * as loanData from "../src/loan-data";
@@ -35,6 +36,7 @@ import * as coordinationModule from "../src/coordination";
 // A minimal DOM model executes the actual main.ts handlers. This does not claim
 // full browser rendering, extension behavior, or live RPC coverage.
 class Element {
+  dataset: Record<string, string> = {};
   value = "";
   textContent = "";
   hidden = false;
@@ -96,6 +98,10 @@ function ui(
     window: {
       addEventListener() {},
       scrollTo() {},
+      setTimeout() {
+        return 1;
+      },
+      clearTimeout() {},
       matchMedia: () => ({ matches: true }),
     },
     navigator: {
@@ -130,6 +136,7 @@ function ui(
     require: (name: string) => {
       if (name === "@solana/kit") return kit;
       if (name === "./wallet-session") return walletSessionModule;
+      if (name === "./loan-clock") return loanClock;
       if (name === "./loan-screen") return loanScreen;
       if (name === "./loan-wire") return loanWire;
       if (name === "./loan-data") return loanData;
@@ -385,6 +392,32 @@ test("SVW-01: confirmation, failure and expiry are distinguished, including a hi
   assert.equal(heightCalls, 2);
 });
 
+test("confirmed slots set a monotonic lower bound on account and balance reads", async () => {
+  const rpc = new rpcModule.DevnetRpc();
+  const results = [
+    { confirmationStatus: "processed", slot: 100, err: null },
+    { confirmationStatus: "confirmed", slot: 95, err: null },
+    { confirmationStatus: "finalized", slot: 90, err: null },
+  ];
+  let expected: number | undefined;
+  rpc.call = async <T>(method: string, params: unknown[] = []) => {
+    if (method === "getSignatureStatuses")
+      return { value: [results.shift()] } as T;
+    assert.equal(
+      (params[1] as { minContextSlot?: number }).minContextSlot,
+      expected,
+    );
+    return { value: null } as T;
+  };
+  await rpc.transactionStatus("a", 10);
+  await rpc.account(vault.PROGRAM);
+  await rpc.transactionStatus("b", 10);
+  expected = 95;
+  await rpc.account(vault.PROGRAM);
+  await rpc.transactionStatus("c", 10);
+  await rpc.accounts([vault.PROGRAM]);
+});
+
 test("SVW-02: newer load wins even when the older request completes last", async () => {
   const a = address("9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c");
   const b = address("TNsrASQzSg5fCPeheYDPfce2fbXT5jjTuAZFqHepQMZ");
@@ -442,7 +475,7 @@ test("SVW-01: balance refresh failure preserves the confirmed outcome", async ()
   app.run(
     'route={page:"details",address:"9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c"}',
   );
-  assert.equal(await app.run("refreshAfterTransaction()"), false);
+  assert.equal(await app.run('refreshDetails("confirmed")'), false);
   assert.match(app.get("status").textContent, /Transaction confirmed/);
   assert.match(app.get("status").textContent, /Do not repeat/);
 });

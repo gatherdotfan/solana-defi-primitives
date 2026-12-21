@@ -1,4 +1,13 @@
-import { showLoans, isLoanRoute, debit, type Plan } from "./loan-screen";
+import { LoanClock } from "./loan-clock";
+import {
+  showLoans,
+  refreshLoanDetail,
+  loanConfirmation,
+  isLoanRoute,
+  debit,
+  type Plan,
+  type Screen,
+} from "./loan-screen";
 import { revalidatePlan, simulateLoan } from "./loan-data";
 import { WalletSession, WALLET_SESSION_KEY } from "./wallet-session";
 import { type Instruction, isAddress } from "@solana/kit";
@@ -116,23 +125,84 @@ function rows(id: string, values: Rows) {
     }),
   );
 }
-function status(text: string, tone = "") {
+const phases = {
+  approval: ["Wallet", "open"],
+  submitting: ["Submitting", "open"],
+  submitted: ["Submitted", "warning"],
+  success: ["Confirmed", "success"],
+  error: ["Attention", "danger"],
+} as const;
+function status(text: string, tone: keyof typeof phases | "" = "") {
   el("notice").className = "notice " + tone;
   const badge = el("notice-pill");
   badge.hidden = !text || !tone;
-  badge.setAttribute("data-tone", tone === "success" ? "success" : "danger");
-  badge.textContent = tone === "success" ? "Confirmed" : "Attention";
+  if (tone) {
+    badge.setAttribute("data-tone", phases[tone][1]);
+    badge.textContent = phases[tone][0];
+  }
+  el("dismiss-notice").hidden =
+    !text || (tone !== "error" && tone !== "success" && busy);
   el("status").textContent = text;
+  el("announcement").textContent =
+    tone === "submitted" ? "Submitted. " + text : text;
   el("notice").hidden =
     !text && el("check-pending").hidden && el("transaction").hidden;
-  if (text) el("status").focus();
 }
+el("dismiss-notice").onclick = () => {
+  el("notice").hidden = true;
+};
 function resetStatus() {
+  el("retry-action").hidden = true;
+  el("retry-action").onclick = null;
   el("transaction").hidden = true;
   status("");
   showPending();
 }
+let detailVersion = 0;
+let loanClock: LoanClock | undefined;
+let recheckWhenIdle = false;
+
+function recheckLoans() {
+  if (document.hidden || !isLoanRoute(route) || route.page === "newLoan")
+    return;
+  if (busy) {
+    recheckWhenIdle = true;
+    return;
+  }
+  if (route.page === "loan") void refreshDetails("clock");
+  else void showLoans(route, loanScreen(), false, true);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) loanClock?.stop();
+  else recheckLoans();
+});
+window.addEventListener("online", recheckLoans);
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) recheckLoans();
+});
+window.addEventListener("pagehide", () => loanClock?.stop());
+
+let retryTimer: number | undefined;
+function stopUpdating() {
+  if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+  retryTimer = undefined;
+  el("loan-check").hidden = true;
+  el("retry-details").hidden = true;
+  el("retry-details").onclick = null;
+  for (const id of ["loan-actions", "maintenance", "operation"])
+    el(id).inert = false;
+}
 function invalidate() {
+  loanClock?.stop();
+  recheckWhenIdle = false;
+  stopUpdating();
+  for (const id of ["loan-details", "vault-info"])
+    el(id).setAttribute("aria-busy", "false");
+  if (!busy) {
+    input("loan-refresh").disabled = false;
+    input("reload").disabled = false;
+  }
   ++contextVersion;
   ++listVersion;
   ++loadVersion;
@@ -167,11 +237,11 @@ document.addEventListener("click", (event) => {
   navigate(link.pathname + link.search);
 });
 window.addEventListener("popstate", () => renderPage());
-function renderPage(focus = true) {
+function renderPage(focus = true, confirmedCreation = false) {
   invalidate();
   route = parseRoute(new URL(location.href));
   if (dialog("wallet-dialog").open) dialog("wallet-dialog").close();
-  if (!busy) resetStatus();
+  if (!confirmedCreation) resetStatus();
   const home = route.page === "home";
   const list = route.page === "list";
   // Keep old public lookup bookmarks working without adding a Back entry.
@@ -225,7 +295,7 @@ function renderPage(focus = true) {
     el(home ? "home-title" : "page-title").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
-  if (loans) renderLoans();
+  if (loans) renderLoans(confirmedCreation);
   if (route.page === "list") return refreshVaultList();
   if (route.page === "create") {
     updatePrimary();
@@ -240,11 +310,20 @@ function renderPage(focus = true) {
 }
 el<HTMLAnchorElement>("program-link").href = explorer(PROGRAM);
 
-function renderLoans() {
-  if (!isLoanRoute(route)) return;
-  const version = contextVersion;
-  const fresh = () => version === contextVersion;
-  void showLoans(route, {
+function renderLoans(deferDetail = false) {
+  if (isLoanRoute(route)) void showLoans(route, loanScreen(), deferDetail);
+}
+function loanScreen(): Screen {
+  const version = contextVersion,
+    view = ++detailVersion;
+  const fresh = () => version === contextVersion && view === detailVersion;
+  loanClock?.stop();
+  recheckWhenIdle = false;
+  loanClock = new LoanClock(() => {
+    if (fresh()) recheckLoans();
+  });
+  return {
+    clock: loanClock,
     rpc,
     wallet: account(),
     fresh,
@@ -252,10 +331,18 @@ function renderLoans() {
     rows,
     addressLine,
     refresh: () => {
-      if (fresh() && !busy) renderPage();
+      if (version !== contextVersion || busy) return;
+      if (route.page === "loan") void refreshDetails("manual");
+      else renderLoans();
     },
     run: (work) => {
-      if (fresh()) void action(work);
+      const retry = () => {
+        if (!fresh()) return;
+        if (route.page === "newLoan")
+          el<HTMLFormElement>("loan-form").requestSubmit();
+        else void action(work, retry);
+      };
+      if (fresh()) void action(work, retry);
     },
     review: async (plan, title, details) => {
       checkContext(version);
@@ -269,18 +356,23 @@ function renderLoans() {
         plan,
       );
       if (!ok || !fresh()) return;
-      showConfirmedLoan(plan.state.address);
+      await showConfirmedLoan(plan.state.address, title);
     },
-  });
+  };
 }
-function showConfirmedLoan(key: string) {
-  const link = el<HTMLAnchorElement>("transaction"),
-    href = link.href;
-  history.replaceState(null, "", "/loans/" + key);
-  renderPage();
-  link.href = href;
-  link.hidden = false;
-  status("Loan transaction confirmed on devnet.", "success");
+async function showConfirmedLoan(key: string, title: string) {
+  if (title === "Create loan offer" && route.page === "newLoan") {
+    history.replaceState(null, "", "/loans/" + key);
+    renderPage(true, true);
+  }
+  if (route.page === "loan" && route.address === key)
+    await refreshDetails("confirmed", 0, loanConfirmation(title));
+  else if (
+    route.page === "loanOffers" ||
+    route.page === "loans" ||
+    route.page === "myLoans"
+  )
+    renderLoans();
 }
 function openWallet() {
   el("wallet-error").textContent = "";
@@ -426,6 +518,7 @@ function renderAccounts(selected?: string, preserveRoute = false) {
   }
   select("backup").value = backup;
   invalidate();
+  resetStatus();
   const key = account();
   el("wallet-open").textContent = key ? short(key) : "Connect wallet";
   el("wallet-open").setAttribute(
@@ -439,7 +532,15 @@ function renderAccounts(selected?: string, preserveRoute = false) {
   );
   updatePrimary();
   updateBackup();
-  renderLoans();
+  if (route.page === "loan" && !el("loan-details").hidden) {
+    el("loan-balance").textContent = key ? "Checking wallet balances…" : "";
+    el("offers-link").textContent = key
+      ? "Offers for you (…)"
+      : "Offers for you";
+    el("loan-actions").replaceChildren();
+    el("maintenance").replaceChildren();
+    void refreshDetails("wallet");
+  } else renderLoans();
   if (created && created.primary !== key) created = undefined;
   if (route.page === "list") {
     if (route.wallet && key && !preserveRoute) navigate("/vaults");
@@ -554,19 +655,49 @@ function setBusy(value: boolean) {
     .forEach((b) => (b.disabled = value));
   walletsChanged();
 }
-async function action(work: () => Promise<void>) {
+async function action(work: () => Promise<void>, retry?: () => void) {
   if (busy) return;
+  const version = contextVersion;
   setBusy(true);
   resetStatus();
   try {
     await work();
   } catch (error) {
+    if (version !== contextVersion) return;
     if (dialog("wallet-dialog").open)
       el("wallet-error").textContent = message(error);
-    else status(message(error), "error");
+    else {
+      const detail = message(error);
+      status(
+        !el("check-pending").hidden &&
+          /Check its status|Submission could not be confirmed/.test(detail)
+          ? "Confirmation is uncertain. Check its status before trying again."
+          : detail,
+        "error",
+      );
+      if (retry && el("check-pending").hidden) {
+        const button = el("retry-action");
+        const changed =
+          route.page === "loan" &&
+          /changed|no longer available/i.test(message(error));
+        button.textContent = changed ? "Refresh details" : "Review again";
+        button.hidden = false;
+        button.onclick = () => {
+          if (busy || version !== contextVersion) return;
+          if (changed) void refreshDetails("manual");
+          else retry();
+        };
+      }
+    }
   } finally {
     setBusy(false);
     showPending();
+    if (recheckWhenIdle) {
+      recheckWhenIdle = false;
+      recheckLoans();
+    }
+    if (el("status").textContent && el("retry-details").hidden)
+      el("dismiss-notice").hidden = false;
   }
 }
 
@@ -758,23 +889,28 @@ el("setup").onsubmit = (e) => {
     recipient.reportValidity();
     return;
   }
-  if (validAmount(input("initial"))) void action(createVault);
+  if (validAmount(input("initial")))
+    void action(createVault, () =>
+      el<HTMLFormElement>("setup").requestSubmit(),
+    );
 };
 
 function currentAddress() {
   if (route.page !== "details") throw new Error("Open a vault first.");
   return publicAddress(route.address);
 }
-async function loadVault() {
+async function loadVault(inPlace = false) {
   const version = ++loadVersion;
   const requested = currentAddress();
-  loaded = undefined;
-  el("vault-info").hidden = true;
-  el("detail-state").hidden = false;
-  el("detail-state").className = "surface state loading";
-  el("detail-status").textContent = "Loading vault…";
-  el("load").hidden = true;
-  input("confirm-config").checked = false;
+  if (!inPlace) {
+    loaded = undefined;
+    el("vault-info").hidden = true;
+    el("detail-state").hidden = false;
+    el("detail-state").className = "surface state loading";
+    el("detail-status").textContent = "Loading vault…";
+    el("load").hidden = true;
+    input("confirm-config").checked = false;
+  }
   try {
     const [vault, reserve] = await Promise.all([
       rpc.vault(requested),
@@ -801,12 +937,13 @@ async function loadVault() {
       ["Bump", String(vault.bump)],
       ["Program address", PROGRAM],
     ]);
-    showAction(withdrawing);
+    if (!inPlace) showAction(withdrawing);
     el("detail-state").hidden = true;
     el("vault-info").hidden = false;
     return true;
   } catch (error) {
     if (version !== loadVersion) return false;
+    if (inPlace) throw error;
     el("detail-state").className = "surface state";
     el("detail-status").textContent =
       "Could not load this vault. " + readError(error);
@@ -821,7 +958,10 @@ async function openVault() {
     /* The detail state offers a retry. */
   }
 }
-for (const id of ["load", "reload"]) el(id).onclick = openVault;
+el("load").onclick = openVault;
+el("reload").onclick = () => {
+  if (!busy) void refreshDetails("manual");
+};
 function showAction(withdraw: boolean) {
   if (!loaded) return;
   withdrawing = withdraw;
@@ -871,7 +1011,10 @@ el("withdraw-choice").onclick = () => {
 };
 el("operation").onsubmit = (e) => {
   e.preventDefault();
-  if (validAmount(input("amount"))) void action(operate);
+  if (validAmount(input("amount")))
+    void action(operate, () =>
+      el<HTMLFormElement>("operation").requestSubmit(),
+    );
 };
 el("full").onclick = () =>
   void action(async () => {
@@ -984,7 +1127,10 @@ async function transact(
       return false;
     }
     checkContext(version);
-    status("Waiting for wallet approval…");
+    status(
+      "Awaiting wallet approval in " + signers[0].wallet.name + "…",
+      "approval",
+    );
     const signed = await signWithWallets(
       prepared.transaction,
       signers,
@@ -1003,7 +1149,7 @@ async function transact(
       },
     );
     checkContext(version);
-    status("Submitting and confirming on devnet…");
+    status("Sending the signed transaction to devnet…", "submitting");
     const signature = await rpc.send(
       signed,
       prepared.lastValidBlockHeight,
@@ -1019,7 +1165,18 @@ async function transact(
         });
         showPending();
       },
+      () => {
+        if (version === contextVersion)
+          status("Waiting for devnet confirmation…", "submitted");
+      },
     );
+    if (version !== contextVersion) {
+      clearPending(localStorage, signature);
+      showPending();
+      el("transaction").hidden = true;
+      if (!el("status").textContent) el("notice").hidden = true;
+      return false;
+    }
     confirmed(signature);
     return true;
   });
@@ -1210,24 +1367,114 @@ async function operate() {
       version,
     )
   ) {
-    if (version === contextVersion) await refreshAfterTransaction();
+    if (version === contextVersion) {
+      input("amount").value = "";
+      input("confirm-config").checked = false;
+      await refreshDetails("confirmed");
+    }
   }
 }
-async function refreshAfterTransaction() {
+// Reads only. Never run a transaction again to repair a failed refresh.
+type RefreshReason = "manual" | "confirmed" | "clock" | "wallet";
+async function refreshDetails(
+  reason: RefreshReason,
+  attempt = 0,
+  confirmation = "Transaction confirmed on devnet.",
+) {
+  if (route.page !== "loan" && route.page !== "details") return false;
+  const loan = route.page === "loan";
+  const version = contextVersion;
+  const previousPhase = el("phase").textContent;
+  const screen = loan ? loanScreen() : undefined;
+  const view = detailVersion;
+  const current = () => version === contextVersion && view === detailVersion;
+  const retry = el("retry-details");
+  const refresh = input(loan ? "loan-refresh" : "reload");
+  const retrying = !retry.hidden;
+  if (retrying && retry.dataset.confirmation) {
+    confirmation = retry.dataset.confirmation;
+    reason = "confirmed";
+  }
+  const confirmed = reason === "confirmed";
+  const checking = reason === "clock" || reason === "wallet";
+  stopUpdating();
+  if (!confirmed && (!checking || retrying || !el("retry-action").hidden))
+    resetStatus();
+  if (checking) {
+    el("loan-check").hidden = false;
+    el("loan-check").textContent = "Checking loan status…";
+  }
+  refresh.disabled = true;
+  const panel = el(loan ? "loan-details" : "vault-info");
+  panel.setAttribute("aria-busy", "true");
+  for (const id of loan ? ["loan-actions", "maintenance"] : ["operation"])
+    el(id).inert = true;
+  if (confirmed) status("Transaction confirmed; updating details…", "success");
   try {
-    return await loadVault();
-  } catch {
+    if (screen) {
+      el("loan-refresh").onclick = screen.refresh;
+      await refreshLoanDetail(screen, route.address);
+    } else if (!(await loadVault(true))) return false;
+    if (!current()) return false;
+    stopUpdating();
+    if (confirmed) {
+      status(confirmation, "success");
+    } else if (loan && previousPhase !== el("phase").textContent) {
+      el("announcement").textContent =
+        "Loan status updated. " + el("phase").textContent + ".";
+    }
+    if (confirmed || (loan && previousPhase !== el("phase").textContent)) {
+      const targets = loan
+        ? ["phase", "loan-balance", "maintenance"]
+        : ["metric-spendable"];
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+        for (const id of targets)
+          el(id).animate?.(
+            [
+              { transform: "translateY(4px)", backgroundColor: "#e4f7f0" },
+              { transform: "translateY(0)" },
+            ],
+            { duration: 380, easing: "cubic-bezier(.16,1,.3,1)" },
+          );
+    }
+    return true;
+  } catch (error) {
+    if (!current()) return false;
     status(
-      "Transaction confirmed, but the balance refresh failed. Do not repeat the transaction. Retry loading the balance.",
-      "success",
+      checking && !confirmed
+        ? "Checking loan status… " + readError(error)
+        : confirmed
+          ? "Transaction confirmed; updating details. Do not repeat the transaction. " +
+            readError(error)
+          : "Could not update details. " + readError(error),
+      confirmed ? "success" : "error",
     );
+    el("dismiss-notice").hidden = true;
+    retry.hidden = false;
+    retry.dataset.confirmation = confirmed ? confirmation : "";
+    retry.onclick = () => {
+      if (current() && !busy) void refreshDetails(reason);
+    };
+    if (confirmed && attempt < 2)
+      retryTimer = window.setTimeout(
+        () => {
+          if (current()) void refreshDetails("confirmed", attempt + 1);
+        },
+        1500 * (attempt + 1),
+      );
     return false;
+  } finally {
+    if (current()) {
+      refresh.disabled = false;
+      panel.setAttribute("aria-busy", "false");
+    }
   }
 }
 function showPending() {
   try {
     const pending = readPending(localStorage);
     el("check-pending").hidden = el("pending").hidden = !pending;
+    if (pending && busy) el("pending").hidden = true;
     if (pending) {
       const link = el<HTMLAnchorElement>("transaction");
       link.href = explorer(pending.signature, "tx");
@@ -1244,10 +1491,12 @@ el("check-pending").onclick = () =>
       const pending = readPending(localStorage);
       if (!pending) return;
       status("Checking the saved transaction…");
+      const version = contextVersion;
       const outcome = await rpc.transactionStatus(
         pending.signature,
         pending.lastValidBlockHeight,
       );
+      if (version !== contextVersion) return;
       if (outcome === "pending") {
         status(
           "Transaction still unresolved. Do not repeat it. Check again shortly.",
@@ -1258,7 +1507,7 @@ el("check-pending").onclick = () =>
         confirmed(pending.signature);
         const loan = /^Loan: (.+)$/m.exec(pending.summary)?.[1];
         if (loan && isAddress(loan)) {
-          showConfirmedLoan(loan);
+          await showConfirmedLoan(loan, pending.summary.split("\n", 1)[0]);
           return;
         }
         const primary = /^Primary: (.+)$/m.exec(pending.summary)?.[1];
@@ -1271,7 +1520,8 @@ el("check-pending").onclick = () =>
           isAddress(vault)
         )
           await showCreatedVault(primary, vault);
-        else if (route.page === "details") await refreshAfterTransaction();
+        else if (route.page === "details" && vault === route.address)
+          await refreshDetails("confirmed");
         else if (route.page === "list") void refreshVaultList();
       } else {
         clearPending(localStorage, pending.signature);

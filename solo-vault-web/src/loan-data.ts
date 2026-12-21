@@ -36,8 +36,11 @@ import {
 
 const clock = address("SysvarC1ock11111111111111111111111111111111");
 export async function chainTime(rpc: DevnetRpc) {
+  return decodeClock(await rpc.account(clock));
+}
+function decodeClock(account: Account | null) {
   const d = dataOf(
-    await rpc.account(clock),
+    account,
     address("Sysvar1111111111111111111111111111111111111"),
     40,
     "Devnet clock unavailable. Refresh to try again.",
@@ -150,11 +153,14 @@ export function unchanged(previous: Loan, current: Loan) {
 }
 export async function readLoan(rpc: DevnetRpc, key: Address) {
   await rpc.assertDevnet(LOAN);
-  const [l, now] = await Promise.all([
-    rpc.account(key).then((a) => decodeLoan(key, a)),
-    chainTime(rpc),
-  ]);
-  return { loan: l, now };
+  // Read both from one confirmed bank so a pre-repayment loan cannot be
+  // paired with a post-maturity clock from a different slot.
+  const snapshot = await rpc.accounts([key, clock]);
+  check(snapshot.length === 2, "Loan status unavailable.");
+  return {
+    loan: await decodeLoan(key, snapshot[0]),
+    now: decodeClock(snapshot[1]),
+  };
 }
 export async function balances(rpc: DevnetRpc, wallet: Address) {
   const accounts = await rpc.accounts([wallet, await ata(wallet)]);
@@ -183,6 +189,10 @@ export async function maintenance(rpc: DevnetRpc, l: Loan) {
     rpc.reserve(165),
     rpc.accounts(keys),
   ]);
+  check(
+    accounts.length === keys.length,
+    "Incomplete custody account response.",
+  );
   const items: Maintenance[] = [],
     warnings: string[] = [];
   if (l.refund)
