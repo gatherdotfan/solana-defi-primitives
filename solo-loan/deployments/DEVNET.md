@@ -27,10 +27,38 @@ test-wallet SOL was returned before deleting both temporary keys. Four permanent
 loan receipts remain as designed, retaining their rent reserves. Reusable shared
 wallets and the program signer were preserved outside Git.
 
-USDC lifecycle checks await funding and have not run on devnet. Real Squads
+USDC lifecycle and third-party surplus recovery checks passed; see the follow-up below. Real Squads
 coverage was exercised on local validators in both full verification profiles,
 not against the live devnet deployment. This is a devnet testing deployment, not
 a mainnet release or an independent audit of the new sBPF v3 executable.
 
 [Public transaction and on-chain evidence](devnet-v3-2026-12-21.json). No other
 contract was deployed, modified or had its authority changed.
+
+## Live USDC and third-party recovery follow-up
+
+All three USDC-involving asset pairs passed create, fund, repay, exact balance
+and fee assertions, receipt checks, rent refunds and applicable empty custody
+closure. Incorrect terms and repeated funding/repayment were rejected with
+unchanged watched-account snapshots.
+
+A separate third-party wallet deposited 5,000 USDC base units into an Active
+loan custody ATA and 7,000 units after repayment. Permissionless selector-1
+sweeps credited exactly those amounts to the fixed recovery treasury ATA.
+The active loan's 20,000-unit pledged collateral was preserved, then returned
+to the borrower during repayment. Loan state bytes and lamports were unchanged
+by both sweeps. Redirection to the depositor's ATA rejected with error 4;
+second sweeps without surplus rejected with error 11 and preserved snapshots.
+This covers canonical supported USDC only. Unsupported mints have no recovery
+guarantee. Repayment fallback-custody surplus was not part of this live follow-up.
+
+All remaining participant USDC and SOL were returned to the deployer, temporary
+ATAs were closed, and all five temporary participant keys were removed after
+zero-balance checks. Four additional permanent receipts remain with rent as
+designed. Final deployer USDC: 19.9878; revenue treasury: 0.0002; recovery treasury:
+0.012. Together these account for the original 20 USDC. The deployed ELF and
+upgrade authority were rechecked unchanged.
+
+USDC matrix: {'total': 34, 'successes': 25, 'rejections': 9}. Third-party recovery: {'total': 22, 'successes': 19, 'rejections': 3}.
+
+[Complete public transaction evidence](devnet-usdc-recovery-2026-12-21.json).

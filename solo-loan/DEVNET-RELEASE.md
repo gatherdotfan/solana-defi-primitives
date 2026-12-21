@@ -1,7 +1,7 @@
 # Solo Loan devnet release candidate
 
 Status: deployed to devnet with upgrade authority retained; SOL lifecycle passed.
-USDC lifecycle is pending funding. See [deployment evidence](deployments/DEVNET.md).
+USDC lifecycle and third-party USDC surplus recovery checks passed. See [deployment evidence](deployments/DEVNET.md).
 The sBPF v3 candidate was verified in both profiles and explicitly approved for
 devnet deployment.
 Only `solo-loan/` changes are in scope. All other contracts are excluded.
