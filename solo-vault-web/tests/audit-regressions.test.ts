@@ -25,6 +25,7 @@ import * as loanWire from "../src/loan-wire";
 import * as loanData from "../src/loan-data";
 import * as routes from "../src/routes";
 import * as display from "../src/display";
+import * as reviewModule from "../src/review";
 import * as vaultIdModule from "../src/vault-id";
 import * as vault from "../src/vault";
 import * as rpcModule from "../src/rpc";
@@ -142,6 +143,7 @@ function ui(
       if (name === "./loan-data") return loanData;
       if (name === "./routes") return routes;
       if (name === "./display") return display;
+      if (name === "./review") return reviewModule;
       if (name === "./coordination") return coordinationModule;
       if (name === "./pending") return pendingModule;
       if (name === "./vault-id") return vaultIdModule;
@@ -547,6 +549,7 @@ test("recovered creation returns to its vault without treating a disconnected wa
   );
   const app = ui(
     {
+      assertNetwork: async () => {},
       transactionStatus: async () => "confirmed",
       myVaults: async () => [],
       reserve: async () => 10n,

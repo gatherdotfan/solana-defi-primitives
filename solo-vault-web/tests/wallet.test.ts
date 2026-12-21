@@ -154,6 +154,19 @@ test("primary and backup wallets both sign the same creation transaction", async
   assert(signed.signatures[a.address]);
   assert(signed.signatures[b.address]);
 });
+test("devnet approval cannot outlive an account's network change", async () => {
+  const mock = await mockWallet("Phantom");
+  const [connection] = await connect(mock.wallet);
+  const tx = await creation(connection);
+  await assert.rejects(
+    signWithWallets(tx, [connection], async () => {
+      Object.assign(connection.account, { chains: ["solana:mainnet"] });
+    }),
+    /no longer supports devnet/,
+  );
+  assert.deepEqual(mock.calls, ["connect"]);
+});
+
 test("wallet disconnect notifies the app and blocks stale signing", async () => {
   const mock = await mockWallet("Solflare");
   const connected = await connect(mock.wallet);

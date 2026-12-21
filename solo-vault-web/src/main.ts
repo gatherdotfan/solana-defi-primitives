@@ -1,3 +1,4 @@
+import { loanSummary, solCosts, type ReviewSummary } from "./review";
 import { LoanClock } from "./loan-clock";
 import {
   showLoans,
@@ -21,10 +22,17 @@ import {
   transferInstruction,
   withdrawInstruction,
 } from "./vault";
-import { DevnetRpc, base64Bytes, publicAddress, safeLamports } from "./rpc";
+import {
+  DevnetRpc,
+  UnsuccessfulTransaction,
+  base64Bytes,
+  publicAddress,
+  safeLamports,
+} from "./rpc";
 import {
   availableWallets,
   ambiguousWalletNames,
+  assertSigner,
   connect,
   registry,
   signWithWallets,
@@ -33,7 +41,14 @@ import {
   watchAccounts,
   type Connection,
 } from "./wallet";
-import { PENDING_KEY, readPending, savePending, clearPending } from "./pending";
+import {
+  PENDING_KEY,
+  readPending,
+  savePending,
+  clearPending,
+  storageError,
+  checkWritable,
+} from "./pending";
 import { unusedVaultId } from "./vault-id";
 import { withTransactionLock } from "./coordination";
 import { parseRoute, type Route } from "./routes";
@@ -68,7 +83,9 @@ let creationReserve: bigint | undefined;
 let created: { primary: string; vault: string } | undefined;
 let withdrawing = false;
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+  error instanceof Error && error.name === "Error"
+    ? error.message
+    : "Could not verify the request. Check the details and try again.";
 function readError(error: unknown) {
   const reason = message(error);
   if (/HTTP 429|rate limit/i.test(reason))
@@ -78,6 +95,19 @@ function readError(error: unknown) {
   return reason;
 }
 const account = () => select("account").value;
+
+function bindHelp(button: HTMLButtonElement) {
+  const panel = button.popoverTargetElement;
+  panel?.addEventListener("toggle", () => {
+    button.setAttribute(
+      "aria-expanded",
+      String(panel.matches(":popover-open")),
+    );
+  });
+}
+document
+  .querySelectorAll<HTMLButtonElement>("button[popovertarget]")
+  .forEach(bindHelp);
 
 function node(tag: string, text: string, className = "") {
   const item = document.createElement(tag);
@@ -117,11 +147,11 @@ function rows(id: string, values: Rows) {
     ...values.flatMap(([label, value]) => {
       const term = node("dt", label),
         data = node("dd", value);
+      if (id === "review-costs" && label === "Account rent")
+        term.append(el("rent-info"));
       if (isAddress(value)) data.replaceChildren(addressLine(value, label));
       else if (id === "review-text" && value.length > 40)
         term.className = "review-note";
-      if (id === "review-text" && label === "Total repayment")
-        term.className = "review-total";
       return [term, data];
     }),
   );
@@ -150,12 +180,18 @@ function status(text: string, tone: keyof typeof phases | "" = "") {
     !text && el("check-pending").hidden && el("transaction").hidden;
 }
 el("dismiss-notice").onclick = () => {
+  if (!el("check-pending").hidden) {
+    status("");
+    el("check-pending").focus({ preventScroll: true });
+    return;
+  }
   el("notice").hidden = true;
 };
 function resetStatus() {
   el("retry-action").hidden = true;
   el("retry-action").onclick = null;
   el("transaction").hidden = true;
+  el("recovered").hidden = true;
   status("");
   showPending();
 }
@@ -348,7 +384,7 @@ function loanScreen(): Screen {
       };
       if (fresh()) void action(work, retry);
     },
-    review: async (plan, title, details) => {
+    review: async (plan, title, details, bps) => {
       checkContext(version);
       const ok = await transact(
         plan.instructions,
@@ -357,6 +393,7 @@ function loanScreen(): Screen {
         details,
         debit(plan),
         version,
+        loanSummary(plan, bps),
         plan,
       );
       if (!ok || !fresh()) return;
@@ -384,7 +421,11 @@ async function showConfirmedLoan(
   )
     renderLoans(undefined, true);
 }
+let connecting: symbol | undefined;
 function openWallet() {
+  if (busy) return;
+  walletSession.cancel();
+  endConnectionRequest();
   el("wallet-error").textContent = "";
   dialog("wallet-dialog").showModal();
 }
@@ -396,6 +437,14 @@ for (const id of [
   "action-connect",
 ])
   el(id).onclick = openWallet;
+function endConnectionRequest() {
+  if (!connecting) return;
+  connecting = undefined;
+  walletsChanged();
+}
+dialog("wallet-dialog").onclose = () => {
+  if (!dialog("wallet-dialog").open) endConnectionRequest();
+};
 el("wallet-close").onclick = () => dialog("wallet-dialog").close();
 el("disconnect").onclick = () => {
   walletSession.remember();
@@ -419,6 +468,9 @@ const otherWallets = () =>
       ),
   );
 function walletsChanged() {
+  const waiting = busy || !!connecting;
+  select("account").disabled = waiting;
+  input("disconnect").disabled = waiting;
   const wallets = availableWallets();
   const others = otherWallets();
   const ambiguous = ambiguousWalletNames();
@@ -446,9 +498,9 @@ function walletsChanged() {
           ? "Connect wallet"
           : "Not detected";
       button.append(icon, name, state);
-      button.disabled = !installed || busy;
+      button.disabled = !installed || waiting;
       button.onclick = () => {
-        if (installed) void action(() => connectWallet(installed));
+        if (installed) void connectWallet(installed);
       };
       container.append(button);
       if (!installed && !conflict) {
@@ -462,9 +514,11 @@ function walletsChanged() {
       return container;
     }),
   );
-  el("wallet-help").textContent = wallets.length
-    ? "Choose a wallet and approve the connection. You can connect another wallet for backup."
-    : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet and reload. Embedded browsers may not support wallet extensions.";
+  el("wallet-help").textContent = connecting
+    ? "Waiting for wallet approval. Close this window to cancel the connection."
+    : wallets.length
+      ? "Choose a wallet and approve the connection. You can connect another wallet for backup."
+      : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet and reload. Embedded browsers may not support wallet extensions.";
   select("wallet").replaceChildren(
     ...others.map((w, index) => new Option(w.name, String(index))),
   );
@@ -473,8 +527,8 @@ function walletsChanged() {
     select("wallet").add(new Option("Install a Wallet Standard wallet", ""));
   const selected = others.findIndex((w) => w.name === previous);
   if (selected >= 0) select("wallet").value = String(selected);
-  select("wallet").disabled = busy || !wallets.length;
-  el<HTMLButtonElement>("connect").disabled = busy || !wallets.length;
+  select("wallet").disabled = waiting || !wallets.length;
+  el<HTMLButtonElement>("connect").disabled = waiting || !wallets.length;
 }
 walletsChanged();
 registry.on("register", () => {
@@ -543,7 +597,6 @@ function renderAccounts(selected?: string, preserveRoute = false) {
   updatePrimary();
   updateBackup();
   if (route.page === "loan" && !el("loan-details").hidden) {
-    el("loan-balance").textContent = key ? "Checking wallet balances…" : "";
     el("offers-link").textContent = key
       ? "Offers for you (…)"
       : "Offers for you";
@@ -607,24 +660,44 @@ function active() {
   return connection;
 }
 async function connectWallet(wallet: Connection["wallet"]) {
-  walletSession.cancel();
-  const added = await connect(wallet);
-  if (!availableWallets().includes(wallet))
-    throw new Error("Wallet is no longer available.");
-  if (!added.length)
-    throw new Error(
-      "This wallet did not expose a devnet signing account. Enable devnet in the wallet.",
-    );
-  connections = [
-    ...connections.filter(
-      (c) => c.wallet !== wallet && !added.some((a) => a.address === c.address),
-    ),
-    ...added,
-  ];
-  subscribeWallet(wallet);
-  renderAccounts();
-  rememberWallet();
-  el<HTMLDialogElement>("wallet-dialog").close();
+  const modal = dialog("wallet-dialog");
+  if (busy || connecting || !modal.open) return;
+  const request = Symbol();
+  const version = contextVersion;
+  connecting = request;
+  const current = () =>
+    modal.open && request === connecting && version === contextVersion;
+  el("wallet-error").textContent = "";
+  walletsChanged();
+  el("wallet-close").focus({ preventScroll: true });
+  try {
+    const added = await connect(wallet);
+    if (!current()) return;
+    if (!availableWallets().includes(wallet))
+      throw new Error("Wallet is no longer available.");
+    if (
+      !added.length ||
+      added.some((c) => !wallet.accounts.some((a) => a.address === c.address))
+    )
+      throw new Error(
+        "This wallet did not expose a devnet signing account. Enable devnet in the wallet.",
+      );
+    connections = [
+      ...connections.filter(
+        (c) =>
+          c.wallet !== wallet && !added.some((a) => a.address === c.address),
+      ),
+      ...added,
+    ];
+    subscribeWallet(wallet);
+    renderAccounts();
+    rememberWallet();
+    modal.close();
+  } catch (error) {
+    if (current()) el("wallet-error").textContent = message(error);
+  } finally {
+    if (request === connecting) endConnectionRequest();
+  }
 }
 function subscribeWallet(wallet: Connection["wallet"]) {
   accountSubscriptions.get(wallet)?.();
@@ -661,12 +734,10 @@ function subscribeWallet(wallet: Connection["wallet"]) {
     }),
   );
 }
-el("connect").onclick = () =>
-  void action(async () => {
-    const wallet = otherWallets()[Number(select("wallet").value)];
-    if (!wallet) throw new Error("Select an available wallet.");
-    await connectWallet(wallet);
-  });
+el("connect").onclick = () => {
+  const wallet = otherWallets()[Number(select("wallet").value)];
+  if (wallet) void connectWallet(wallet);
+};
 
 function setBusy(value: boolean) {
   busy = value;
@@ -677,41 +748,59 @@ function setBusy(value: boolean) {
     .forEach((b) => (b.disabled = value));
   walletsChanged();
 }
+// Disabled form controls can still change through browser autofill. Keep
+// the original intent from submit through both wallet approvals.
+function actionSnapshot() {
+  const form =
+    route.page === "create"
+      ? "setup"
+      : route.page === "details"
+        ? "operation"
+        : route.page === "newLoan"
+          ? "loan-form"
+          : undefined;
+  const fields = form
+    ? Array.from(
+        el(form).querySelectorAll<HTMLInputElement>("input,select"),
+        (field) => [field.id, field.value, field.checked, field.dataset.time],
+      )
+    : [];
+  return JSON.stringify([location.pathname, account(), withdrawing, fields]);
+}
+let submittedAction: string | undefined;
 async function action(work: () => Promise<void>, retry?: () => void) {
   if (busy) return;
   const version = contextVersion;
+  submittedAction = actionSnapshot();
   setBusy(true);
   resetStatus();
   try {
     await work();
   } catch (error) {
     if (version !== contextVersion) return;
-    if (dialog("wallet-dialog").open)
-      el("wallet-error").textContent = message(error);
-    else {
-      const detail = message(error);
-      status(
-        !el("check-pending").hidden &&
-          /Check its status|Submission could not be confirmed/.test(detail)
-          ? "Confirmation is uncertain. Check its status before trying again."
-          : detail,
-        "error",
-      );
-      if (retry && el("check-pending").hidden) {
-        const button = el("retry-action");
-        const changed =
-          route.page === "loan" &&
-          /changed|no longer available/i.test(message(error));
-        button.textContent = changed ? "Refresh details" : "Review again";
-        button.hidden = false;
-        button.onclick = () => {
-          if (busy || version !== contextVersion) return;
-          if (changed) void refreshDetails("manual");
-          else retry();
-        };
-      }
+    const detail = message(error);
+    status(
+      !el("check-pending").hidden &&
+        /Check its status|Submission could not be confirmed/.test(detail)
+        ? "Confirmation is uncertain. Check its status before trying again."
+        : detail,
+      "error",
+    );
+    if (retry && el("check-pending").hidden) {
+      const button = el("retry-action");
+      const changed =
+        route.page === "loan" &&
+        /changed|no longer available/i.test(message(error));
+      button.textContent = changed ? "Refresh details" : "Review again";
+      button.hidden = false;
+      button.onclick = () => {
+        if (busy || version !== contextVersion) return;
+        if (changed) void refreshDetails("manual");
+        else retry();
+      };
     }
   } finally {
+    submittedAction = undefined;
     setBusy(false);
     showPending();
     if (recheckWhenIdle) {
@@ -1060,32 +1149,49 @@ el("full").onclick = () =>
     }
   });
 
-async function review(title: string, details: Rows, signers: Connection[]) {
+async function review(summary: ReviewSummary, costs: Rows, details: Rows) {
   const modal = dialog("review");
-  el("review-title").textContent = title;
+  el("review-title").textContent = summary.title;
+  rows("review-summary", summary.facts);
+  el("review-note").textContent = summary.note;
+  el("risk-info").hidden = !summary.collateralRisk;
+  rows("review-costs", costs);
+
+  // Group identical addresses only in the disclosure.
   const display: Rows = [];
   for (const [label, value] of details) {
-    const same = display.find((row) => row[1] === value);
-    if (label === "Fee payer" && same) same[0] += " · fee payer";
+    const same = isAddress(value) && display.find((row) => row[1] === value);
+    if (same) same[0] += " · " + label;
     else display.push([label, value]);
   }
   rows("review-text", display);
-  el("review-hint").textContent =
-    "Check the full addresses and final fee in your wallet. " +
-    (signers.length === 2
-      ? "Approve with the primary wallet, then the backup."
-      : "Approve only if everything matches.");
+  el<HTMLDetailsElement>("review-details").open = false;
   modal.returnValue = "cancel";
   status("");
   modal.showModal();
-  modal.scrollTop = 0;
-  return new Promise<boolean>((resolve) =>
+  el("review-body").scrollTop = 0;
+  // Copy feedback and expanded help may change during review. The title,
+  // amounts, addresses, warnings and costs must remain as rendered.
+  const snapshot = () =>
+    JSON.stringify(
+      Array.from(
+        modal.querySelectorAll(
+          "#review-title, #review-meta, #review-note, dt, dd",
+        ),
+        (cell) => (cell.querySelector("code") ?? cell).textContent,
+      ),
+    );
+  const rendered = snapshot();
+  const accepted = await new Promise<boolean>((resolve) =>
     modal.addEventListener(
       "close",
       () => resolve(modal.returnValue === "confirm"),
       { once: true },
     ),
   );
+  if (accepted && rendered !== snapshot())
+    throw new Error("Review details changed. Nothing was sent. Review again.");
+  return accepted;
 }
 
 function checkContext(version: number) {
@@ -1101,14 +1207,17 @@ async function transact(
   details: Rows,
   transfer: bigint,
   version: number,
+  summary: ReviewSummary,
   loanPlan?: Plan,
 ) {
   return withTransactionLock(navigator.locks, async () => {
-    if (readPending(localStorage))
+    const storage = recoveryStorage();
+    if (readPending(storage))
       throw new Error(
         "A previous transaction is unresolved. Use Check pending transaction before submitting another.",
       );
     checkContext(version);
+    checkWritable(storage);
     status("Checking devnet and simulating transaction…");
     const { prepared, simulated } = loanPlan
       ? await simulateLoan(rpc, loanPlan, transactionVersion(signers))
@@ -1125,9 +1234,9 @@ async function transact(
           };
         })();
     checkContext(version);
-    if (simulated.err)
+    if (simulated.err !== null)
       throw new Error(
-        `Simulation failed: ${JSON.stringify(simulated.err)}\n${simulated.logs?.join("\n") ?? ""}`,
+        "Simulation failed. Nothing was sent. Check the amount, recipient and SOL for rent and fees, then review again.",
       );
     if (loanPlan && simulated.fee == null) {
       simulated.fee = (
@@ -1140,6 +1249,30 @@ async function transact(
         throw Error("Network fee unavailable. Refresh and review again.");
       checkContext(version);
     }
+    // Bind this review to one simulated message. Never rebuild a different
+    // transaction after approval, even to replace an expired blockhash.
+    const reviewed = new Uint8Array(prepared.transaction.messageBytes);
+    const assertReview = (bytes = prepared.transaction.messageBytes) => {
+      checkContext(version);
+      if (
+        submittedAction !== actionSnapshot() ||
+        account() !== signers[0].address ||
+        reviewed.length !== bytes.length ||
+        reviewed.some((b, i) => b !== bytes[i])
+      )
+        throw new Error(
+          "Transaction or action changed. Nothing was sent. Review again.",
+        );
+      for (const signer of signers) {
+        if (
+          !connections.includes(signer) ||
+          !availableWallets().includes(signer.wallet)
+        )
+          throw new Error("Wallet changed. Nothing was sent. Review again.");
+        assertSigner(signer);
+      }
+    };
+    assertReview();
     const allRows: Rows = [
       ...details,
       ["Fee payer", signers[0].address],
@@ -1152,12 +1285,18 @@ async function transact(
         ],
       ),
     ];
-    if (!(await review(title, allRows, signers))) {
+    if (
+      !(await review(
+        summary,
+        solCosts(transfer, summary.rent, simulated.fee),
+        allRows,
+      ))
+    ) {
       if (version === contextVersion)
         status("Cancelled. Nothing was signed or sent.");
       return false;
     }
-    checkContext(version);
+    assertReview();
     status(
       "Awaiting wallet approval in " + signers[0].wallet.name + "…",
       "approval",
@@ -1166,43 +1305,66 @@ async function transact(
       prepared.transaction,
       signers,
       async () => {
-        checkContext(version);
+        assertReview();
+        await rpc.assertNetwork();
         if (loanPlan) await revalidatePlan(rpc, loanPlan, signers[0].address);
+        const height = await rpc.call<number>("getBlockHeight", [
+          { commitment: "confirmed" },
+        ]);
         if (
-          (await rpc.call<number>("getBlockHeight", [
-            { commitment: "confirmed" },
-          ])) > prepared.lastValidBlockHeight
+          !Number.isSafeInteger(height) ||
+          height < 0 ||
+          height > prepared.lastValidBlockHeight
         )
           throw new Error(
             "The transaction review expired. Nothing was sent. Review a new transaction.",
           );
-        checkContext(version);
+        assertReview();
       },
     );
-    checkContext(version);
+    assertReview(signed.messageBytes);
+    await rpc.assertNetwork();
+    assertReview(signed.messageBytes);
     status("Sending the signed transaction to devnet…", "submitting");
-    const signature = await rpc.send(
-      signed,
-      prepared.lastValidBlockHeight,
-      (signature) => {
-        checkContext(version);
-        savePending(localStorage, {
-          signature,
-          lastValidBlockHeight: prepared.lastValidBlockHeight,
-          summary: [
-            title,
-            ...allRows.map(([label, value]) => label + ": " + value),
-          ].join("\n"),
-        });
-        showPending();
-      },
-      () => {
-        if (version === contextVersion)
-          status("Waiting for devnet confirmation…", "submitted");
-      },
-    );
+    const signature = await rpc
+      .send(
+        signed,
+        prepared.lastValidBlockHeight,
+        (signature) => {
+          assertReview(signed.messageBytes);
+          // Persist only the routing hints needed for recovery. Existing
+          // records with a full review summary remain readable.
+          savePending(storage, {
+            signature,
+            lastValidBlockHeight: prepared.lastValidBlockHeight,
+            summary: [
+              title,
+              ...details
+                .filter(
+                  ([label]) =>
+                    label === "Loan" ||
+                    label === "Vault" ||
+                    (title === "Review creation" && label === "Primary"),
+                )
+                .map(([label, value]) => label + ": " + value),
+            ].join("\n"),
+          });
+          showPending();
+        },
+        () => {
+          if (version === contextVersion)
+            status("Waiting for devnet confirmation…", "submitted");
+        },
+      )
+      .catch((error) => {
+        if (error instanceof UnsuccessfulTransaction) {
+          clearPending(storage, error.signature);
+          showPending();
+        }
+        throw error;
+      });
     if (version !== contextVersion) {
-      clearPending(localStorage, signature);
+      clearPending(storage, signature);
       showPending();
       el("transaction").hidden = true;
       if (!el("status").textContent) el("notice").hidden = true;
@@ -1218,7 +1380,7 @@ function confirmed(signature: string) {
   link.hidden = false;
   status("Transaction confirmed on devnet.", "success");
   try {
-    clearPending(localStorage, signature);
+    clearPending(recoveryStorage(), signature);
     showPending();
   } catch {
     status(
@@ -1291,6 +1453,20 @@ async function createVault() {
       details,
       amount,
       version,
+      {
+        title: "Create vault",
+        facts: [
+          ["Deposit now", sol(deposit)],
+          ["Fixed recipient", recipient],
+          ["Backup wallet", backup?.address ?? "None"],
+        ],
+        rent: topUp,
+        note:
+          "Withdrawals can only go to this recipient. The address cannot be changed." +
+          (backup
+            ? " Approve with the primary wallet, then the backup. Either wallet can authorize withdrawals."
+            : ""),
+      },
     )
   ) {
     void showCreatedVault(primary.address, vault);
@@ -1396,6 +1572,18 @@ async function operate() {
       details,
       withdraw ? 0n : amount,
       version,
+      {
+        title: withdraw ? "Withdraw from vault" : "Deposit to vault",
+        facts: [
+          [withdraw ? "From vault" : "Deposit now", sol(amount)],
+          ["Vault", vault.address],
+          ["Fixed recipient", vault.recipient],
+        ],
+        rent: 0n,
+        note: withdraw
+          ? "The vault sends SOL directly to the fixed recipient. Your wallet pays only the network fee."
+          : "Only the fixed recipient can receive withdrawals from this vault.",
+      },
     )
   ) {
     if (version === contextVersion) {
@@ -1459,9 +1647,7 @@ async function refreshDetails(
         "Loan status updated. " + el("phase").textContent + ".";
     }
     if (confirmed || (loan && previousPhase !== el("phase").textContent)) {
-      const targets = loan
-        ? ["phase", "loan-balance", "maintenance"]
-        : ["metric-spendable"];
+      const targets = loan ? ["phase", "maintenance"] : ["metric-spendable"];
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
         for (const id of targets)
           el(id).animate?.(
@@ -1509,32 +1695,74 @@ async function refreshDetails(
     }
   }
 }
+function recoveryStorage() {
+  try {
+    return localStorage;
+  } catch {
+    throw storageError();
+  }
+}
+function recoveryTarget(summary: string) {
+  const match = /^(Loan|Vault): (.+)$/m.exec(summary);
+  if (!match || !isAddress(match[2])) return;
+  return {
+    kind: match[1],
+    key: match[2],
+    path: (match[1] === "Loan" ? "/loans/" : "/vaults/") + match[2],
+  };
+}
 function showPending() {
   try {
-    const pending = readPending(localStorage);
+    const pending = readPending(recoveryStorage());
     el("check-pending").hidden = el("pending").hidden = !pending;
     if (pending && busy) el("pending").hidden = true;
     if (pending) {
+      const target = recoveryTarget(pending.summary);
+      const context = target
+        ? target.kind + " " + short(target.key)
+        : "Devnet transaction";
+      el("pending-context").textContent = context;
+      // Use a single status pill while a signature is still unresolved.
+      if (!busy && !el("notice").className.includes("success"))
+        el("notice-pill").hidden = true;
+      if (!busy && !el("status").textContent)
+        el("announcement").textContent =
+          "Pending " +
+          context +
+          ". Check pending transaction before submitting again.";
       const link = el<HTMLAnchorElement>("transaction");
       link.href = explorer(pending.signature, "tx");
       link.hidden = false;
       el("notice").hidden = false;
     }
   } catch (error) {
-    status(message(error), "error");
+    el("check-pending").hidden = el("pending").hidden = true;
+    if (!el("notice").className.includes("success"))
+      status(message(error), "error");
   }
 }
 el("check-pending").onclick = () =>
   void action(() =>
     withTransactionLock(navigator.locks, async () => {
-      const pending = readPending(localStorage);
+      const pending = readPending(recoveryStorage());
       if (!pending) return;
       status("Checking the saved transaction…");
       const version = contextVersion;
-      const outcome = await rpc.transactionStatus(
-        pending.signature,
-        pending.lastValidBlockHeight,
-      );
+      let outcome;
+      try {
+        await rpc.assertNetwork();
+        outcome = await rpc.transactionStatus(
+          pending.signature,
+          pending.lastValidBlockHeight,
+        );
+      } catch {
+        if (version === contextVersion)
+          status(
+            "Could not verify this transaction on devnet. Do not repeat it. Check again shortly.",
+            "error",
+          );
+        return;
+      }
       if (version !== contextVersion) return;
       if (outcome === "pending") {
         status(
@@ -1544,26 +1772,33 @@ el("check-pending").onclick = () =>
       }
       if (outcome === "confirmed") {
         confirmed(pending.signature);
-        const loan = /^Loan: (.+)$/m.exec(pending.summary)?.[1];
-        if (loan && isAddress(loan)) {
-          await showConfirmedLoan(loan, pending.summary.split("\n", 1)[0]);
+        const target = recoveryTarget(pending.summary);
+        if (!target) return;
+        const link = el<HTMLAnchorElement>("recovered");
+        link.href = target.path;
+        link.textContent = target.kind === "Loan" ? "Open loan" : "Open vault";
+        link.hidden = location.pathname === target.path;
+        if (target.kind === "Loan") {
+          const title = pending.summary.split("\n", 1)[0];
+          if (route.page === "newLoan" && title === "Create loan offer")
+            link.hidden = true;
+          await showConfirmedLoan(target.key, title);
           return;
         }
         const primary = /^Primary: (.+)$/m.exec(pending.summary)?.[1];
-        const vault = /^Vault: (.+)$/m.exec(pending.summary)?.[1];
+        const vault = target.key;
         if (
           /^(CREATE VAULT|Review creation)\n/.test(pending.summary) &&
+          route.page === "create" &&
           primary &&
-          vault &&
-          isAddress(primary) &&
-          isAddress(vault)
+          isAddress(primary)
         )
           await showCreatedVault(primary, vault);
         else if (route.page === "details" && vault === route.address)
           await refreshDetails("confirmed");
         else if (route.page === "list") void refreshVaultList();
       } else {
-        clearPending(localStorage, pending.signature);
+        clearPending(recoveryStorage(), pending.signature);
         status(
           "Previous transaction " +
             outcome +

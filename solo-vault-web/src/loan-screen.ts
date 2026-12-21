@@ -1,4 +1,11 @@
-import { address, type Address } from "@solana/kit";
+import {
+  sortLoans,
+  phaseLabel,
+  myLoanOrder,
+  offerOrder,
+  type LoanOrder,
+} from "./loan-sort";
+import { address, isAddress, type Address } from "@solana/kit";
 import { explorer, SYSTEM } from "./vault";
 import { DevnetRpc } from "./rpc";
 import { sol, short, type Rows } from "./display";
@@ -19,7 +26,6 @@ import {
   type Asset,
 } from "./loan-wire";
 import {
-  balances,
   discover,
   eligible,
   maintenance,
@@ -44,7 +50,12 @@ export type Screen = {
   rows: (id: string, values: Rows) => void;
   addressLine: (key: string, label: string) => HTMLElement;
   run: (work: () => Promise<void>) => void;
-  review: (plan: Plan, title: string, values: Rows) => Promise<void>;
+  review: (
+    plan: Plan,
+    title: string,
+    values: Rows,
+    bps?: bigint,
+  ) => Promise<void>;
 };
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -201,10 +212,7 @@ const tones = {
 } as const;
 
 function showPhase(badge: HTMLElement, l: Loan, now: bigint) {
-  let label: keyof typeof tones = l.phase;
-  if (l.phase === "Open" && l.terms!.deadline <= now) label = "Offer expired";
-  else if (l.phase === "Active" && l.maturity <= now) label = "Past due";
-  else if (l.pending) label = "Delivery pending";
+  const label = phaseLabel(l, now);
   badge.textContent = label;
   badge.dataset.tone = tones[label];
 }
@@ -392,7 +400,7 @@ async function submit(
 ) {
   const plan = await planLoan(s.rpc, op, address(s.wallet), target, item);
   check(s.fresh(), "Page or wallet changed. Review again.");
-  await s.review(plan, titles[op], await reviewRows(plan, archive, bps));
+  await s.review(plan, titles[op], await reviewRows(plan, archive, bps), bps);
 }
 function localInput(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
@@ -418,11 +426,6 @@ function setup(s: Screen) {
   form.dataset.borrower = s.wallet;
   if (!keepDraft) form.reset();
   const submitButton = el<HTMLButtonElement>("review-offer");
-  el("borrower-wallet").replaceChildren(
-    s.wallet
-      ? s.addressLine(s.wallet, "borrower")
-      : node("p", "Connect a wallet to make an offer.", "hint"),
-  );
   const choice = (name: string) =>
     (form.elements.namedItem(name) as RadioNodeList).value;
   const syncCustomFields = (name: "term" | "window") => {
@@ -524,7 +527,9 @@ function setup(s: Screen) {
       ["Collateral", collateral],
       ...borrowerRows(pt, principal, bps, amounts),
     ]);
-    s.rows("lender-summary", lenderRows(pt, principal));
+    const [origination, funding] = lenderRows(pt, principal);
+    text("origination-amount", origination[1]);
+    text("funding-total", funding[1]);
     text(
       "mobile-total",
       amounts ? "You’ll repay " + money(amounts.repayment, pt) : "",
@@ -552,13 +557,13 @@ function setup(s: Screen) {
     s.run(async () => {
       const pt = kind("principal-asset"),
         ct = kind("collateral-asset");
-      const allowed =
-        choice("audience") === "restricted"
-          ? address(field("allowed-lender").value.trim())
-          : SYSTEM;
+      const restricted = choice("audience") === "restricted";
+      const allowed = restricted
+        ? field("allowed-lender").value.trim()
+        : SYSTEM;
       check(
-        allowed !== SYSTEM || choice("audience") === "public",
-        "Select a valid lender.",
+        isAddress(allowed) && (!restricted || allowed !== SYSTEM),
+        "Enter a valid lender address.",
       );
       const principal = units(field("principal").value, pt);
       const bps = parseRate(field("interest").value);
@@ -578,7 +583,39 @@ function setup(s: Screen) {
     });
   };
 }
+const orders = new Map<string, LoanOrder>();
+function configureSort(route: Route) {
+  const box = el("sort-control");
+  const select = el<HTMLSelectElement>("loan-sort");
+  const tab = route.page;
+  select.onchange = null;
+  box.onchange = null;
+  box.hidden = tab !== "loans" && tab !== "loanOffers" && tab !== "myLoans";
+  if (box.hidden) return;
+  const options = tab === "myLoans" ? myLoanOrder : offerOrder;
+  select.replaceChildren(
+    ...Object.entries(options).map(([key, label]) => new Option(label, key)),
+  );
+  const key = "loan-sort-" + tab;
+  let saved: string | null | undefined = orders.get(key);
+  try {
+    saved ??= sessionStorage.getItem(key);
+  } catch {
+    /* Storage is optional. */
+  }
+  if (saved && Object.hasOwn(options, saved)) select.value = saved;
+  box.onchange = () => {
+    orders.set(key, select.value as LoanOrder);
+    try {
+      sessionStorage.setItem(key, select.value);
+    } catch {
+      /* Keep the in-memory preference. */
+    }
+  };
+}
 function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
+  const sort = el<HTMLSelectElement>("loan-sort");
+  sort.onchange = null;
   const box = el("loan-list");
   box.hidden = false;
   if (!loans.length) {
@@ -609,6 +646,7 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
     return;
   }
   watchList(s, loans, now);
+  const rows = new Map<Loan, HTMLAnchorElement>();
   for (const l of loans) {
     const row = document.createElement("a");
     row.href = "/loans/" + l.address;
@@ -662,8 +700,14 @@ function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
         ),
       );
     row.append(end, badge);
-    box.append(row);
+    rows.set(l, row);
   }
+  const reorder = () => {
+    const ordered = sortLoans(loans, now, sort.value as LoanOrder);
+    box.replaceChildren(...ordered.map((loan) => rows.get(loan)!));
+  };
+  sort.onchange = reorder;
+  reorder();
 }
 export function loanMessage(l: Loan, wallet: string, now: bigint) {
   const t = l.terms,
@@ -749,23 +793,15 @@ let lastReceipt:
     }
   | undefined;
 
-function showBalance(b: Awaited<ReturnType<typeof balances>>) {
-  text(
-    "loan-balance",
-    "Wallet balance · " + sol(b.sol) + " · " + money(b.usdc, 1),
-  );
-}
-
 // Read the next view before touching any of the displayed financial state.
 export async function refreshLoanDetail(s: Screen, key: string) {
   const { rpc, wallet } = s;
-  const [snapshot, balance, invitations] = await Promise.all([
+  const [snapshot, invitations] = await Promise.all([
     readLoan(rpc, address(key)).then(async ({ loan, now }) => ({
       loan,
       now,
       cleanup: await maintenance(rpc, loan),
     })),
-    wallet ? balances(rpc, address(wallet)) : undefined,
     wallet ? discover(rpc, address(wallet), true) : undefined,
   ]);
   if (!s.fresh()) return;
@@ -779,7 +815,6 @@ export async function refreshLoanDetail(s: Screen, key: string) {
     );
     text("offers-link", `Offers for you (${invitations.loans.length})`);
   }
-  if (balance) showBalance(balance);
   el("loan-progress").hidden = true;
   await detail(s, loan, now, cleanup);
 }
@@ -1051,6 +1086,7 @@ export async function showLoans(
   const progress = el("loan-progress"),
     listBox = el("loan-list");
   if (!keepList) {
+    configureSort(r);
     lastReceipt = undefined;
     listBox.replaceChildren();
     listBox.className = "surface";
@@ -1085,7 +1121,6 @@ export async function showLoans(
           ? "Check the terms and full addresses before signing."
           : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
   );
-  if (!keepList) text("loan-balance", "");
   if (receipt && r.page === "loan")
     return showCreationReceipt(s, r.address, receipt);
   const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
@@ -1099,16 +1134,6 @@ export async function showLoans(
     .catch(() => {
       if (fresh()) text("offers-link", "Offers for you (unavailable)");
     });
-  if (wallet) {
-    if (!keepList) text("loan-balance", "Checking wallet balances…");
-    void balances(rpc, address(wallet))
-      .then((b) => {
-        if (fresh()) showBalance(b);
-      })
-      .catch(() => {
-        if (fresh()) text("loan-balance", "Wallet balances unavailable.");
-      });
-  }
   progress.hidden = true;
   if (create) {
     setup(s);
@@ -1151,7 +1176,9 @@ export async function showLoans(
       node(
         "p",
         (r.page === "loan" || keepList ? "Checking loan status… " : "") +
-          (err instanceof Error ? err.message : "Could not load loans."),
+          (err instanceof Error && err.name === "Error"
+            ? err.message
+            : "Could not verify loan data. Refresh and try again."),
       ),
       button("Try again", s.refresh, "text"),
     );

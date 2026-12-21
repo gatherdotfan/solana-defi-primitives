@@ -30,6 +30,7 @@ import {
   type Op,
 } from "../src/loan-wire";
 import {
+  newLoan,
   simulateLoan,
   revalidatePlan,
   discover,
@@ -40,6 +41,8 @@ import {
   unchanged,
 } from "../src/loan-data";
 import { parseRate, formatRate, repaymentFor } from "../src/loan-interest";
+import { loanSummary, solCosts } from "../src/review";
+import { phaseLabel, sortLoans, type LoanOrder } from "../src/loan-sort";
 import { countdown } from "../src/loan-clock";
 import { reviewRows, debit, loanMessage } from "../src/loan-screen";
 const B = address("3n8sBwM63yBwUeoq1yTgiCg1ihsLtpmMeDryZW3E1bmq"),
@@ -122,6 +125,89 @@ function rpcFor(
     reserve: async (n: number) => (n === 165 ? 800n : 700n),
   });
 }
+test("review costs separate exact SOL transfers, rent and network fees", () => {
+  assert.deepEqual(solCosts(100625725n, 625725n, 5000), [
+    ["Network fee", "0.000005 SOL"],
+    ["Account rent", "0.000625725 SOL"],
+    ["Estimated SOL cost", "0.000630725 SOL"],
+    ["Est. total SOL debit", "0.100630725 SOL"],
+  ]);
+  assert.equal(solCosts(0n, 0n, 5000).at(-1)?.[1], "0.000005 SOL");
+  assert.equal(
+    solCosts(9007199254740993n, 0n, 1).at(-1)?.[1],
+    "9007199.254740994 SOL",
+  );
+  assert.deepEqual(solCosts(1n, 0n, null).at(-1), [
+    "Est. total SOL debit",
+    "0.000000001 SOL + fee",
+  ]);
+  assert.throws(() => solCosts(0n, 1n, 1));
+  assert.throws(() => solCosts(0n, 0n, Number.MAX_SAFE_INTEGER + 1));
+});
+
+test("offer and funding summaries distinguish current debits from repayment for every asset pair", async () => {
+  for (const pt of [0, 1] as const)
+    for (const ct of [0, 1] as const) {
+      const { L, l, d } = await fixture(pt, ct);
+      const rpc = rpcFor(L, d);
+      const state = await newLoan(rpc, B, { ...l.terms!, repayment: 102n });
+      const creation = await planLoan(rpc, "create", B, state);
+      const quote = loanSummary(creation, 1n);
+      const facts = new Map(quote.facts);
+      assert.equal(facts.get("Lock now"), money(200n, ct));
+      assert.equal(facts.get("Receive if funded"), money(101n, pt));
+      assert.equal(facts.get("Full-term interest"), "0.01% · " + money(1n, pt));
+      assert.equal(facts.get("Repay once"), money(102n, pt));
+      assert.equal(debit(creation) - quote.rent, ct ? 0n : 200n);
+      assert.equal(facts.get("Lender pays"), money(103n, pt));
+      assert.equal(facts.get("Includes 1% fee"), money(2n, pt));
+      assert(quote.collateralRisk);
+      assert.throws(() => loanSummary(creation, 0n));
+      const funding = await planLoan(rpc, "fund", N, l);
+      const lender = new Map(loanSummary(funding).facts);
+      assert.equal(lender.get("Origination fee · 1%"), money(2n, pt));
+      assert.equal(lender.get("You pay now"), money(103n, pt));
+      assert.equal(lender.get("Borrower"), B);
+      assert.equal(lender.get("Repayment due"), money(99n, pt));
+      assert.equal(debit(funding) - funding.rent, pt ? 0n : 103n);
+    }
+});
+
+test("third-party repayment discloses both parties and the original exact debt", async () => {
+  const { L, l, d } = await fixture(0, 1, 1);
+  const review = loanSummary(await planLoan(rpcFor(L, d), "repay", F, l));
+  const facts = new Map(review.facts);
+  assert.equal(facts.get("You pay now"), "0.000000099 SOL");
+  assert.equal(facts.get("Borrower you’re paying for"), B);
+  assert.equal(facts.get("Lender"), N);
+  assert.match(review.note, /Only the borrower gets the collateral/);
+});
+
+test("cleanup summaries show the original rent payer or treasury even for a different submitter", async () => {
+  const { L, l, d } = await fixture(0, 1);
+  const H = await repaymentPda(L);
+  const rpc = rpcFor(
+    L,
+    d,
+    new Map([
+      [await ata(L), raw(token(L, 217n), TOKEN)],
+      [await ata(H), raw(token(H), TOKEN)],
+    ]),
+  );
+  const { items } = await maintenance(rpc, l);
+  assert.deepEqual(
+    items.map((i) => i.op),
+    ["sweepSol", "sweepCollateral", "closePayment"],
+  );
+  for (const item of items) {
+    const plan = await planLoan(rpc, item.op, B, l, item);
+    const review = loanSummary(plan);
+    assert.equal(review.facts[0][1], money(item.amount, item.token ? 1 : 0));
+    assert.equal(review.facts[1][1], item.op === "closePayment" ? F : RECOVERY);
+    assert.equal(debit(plan), plan.rent);
+  }
+});
+
 test("SOL and USDC exact units, checked fee ceiling and overflow", () => {
   assert.equal(units("0.000000001", 0), 1n);
   assert.equal(units("0.000001", 1), 1n);
@@ -536,6 +622,53 @@ test("surplus excludes rent, refund, pledge and pending payment. Cleanup pays on
     );
   }
 });
+test("funding deadlines use chain times across assets and a stable address tie-break", async () => {
+  const { l } = await fixture();
+  const early = {
+    ...l,
+    address: N,
+    terms: { ...l.terms!, deadline: 200n, principalAsset: 1 as const },
+  };
+  const late = { ...l, address: B, terms: { ...l.terms!, deadline: 300n } };
+  const tied = { ...late, address: F };
+  const source = [tied, early, late];
+  assert.deepEqual(sortLoans(source, 100n, "soonest"), [early, late, tied]);
+  assert.deepEqual(sortLoans([...source].reverse(), 100n, "latest"), [
+    late,
+    tied,
+    early,
+  ]);
+  assert.deepEqual(source, [tied, early, late]);
+});
+
+test("my loans orders displayed statuses and closes by receipt time, never an unfunded deadline", async () => {
+  const open = (await fixture()).l;
+  const active = (await fixture(0, 0, 1)).l;
+  const closed = { ...(await fixture(0, 0, 2)).l, ended: 100n };
+  const repaid = { ...(await fixture(0, 0, 4)).l, ended: 199n };
+  const expired = { ...open, terms: { ...open.terms!, deadline: 244n } };
+  const due = { ...active, maturity: 250n };
+  const pending = { ...repaid, pending: 1n, ended: 180n };
+  const all = [repaid, pending, closed, expired, due, open, active];
+  const labels = (order: LoanOrder) =>
+    sortLoans(all, 250n, order).map((l) => phaseLabel(l, 250n));
+  assert.deepEqual(labels("current").slice(0, 2).sort(), ["Active", "Open"]);
+  assert.deepEqual(labels("recent").slice(0, 3), [
+    "Repaid",
+    "Delivery pending",
+    "Cancelled",
+  ]);
+  assert.deepEqual(labels("status"), [
+    "Active",
+    "Cancelled",
+    "Delivery pending",
+    "Offer expired",
+    "Open",
+    "Past due",
+    "Repaid",
+  ]);
+});
+
 test("wallet and public discovery reject unrelated or restricted results and deduplicate", async () => {
   const { L, d } = await fixture(),
     rpc = rpcFor(L, d);
@@ -611,7 +744,6 @@ test("uncertain submission is not retried on rate limits", async (t) => {
 test("creation uses fresh automatic IDs and retains exact rent and units", async () => {
   const { L, l, d } = await fixture(0, 1);
   const rpc = rpcFor(L, d);
-  const { newLoan } = await import("../src/loan-data");
   const a = await newLoan(rpc, B, l.terms!),
     b = await newLoan(rpc, B, l.terms!);
   assert.notEqual(a.address, b.address);
@@ -712,7 +844,7 @@ test("insufficient USDC names the exact shortage before simulation, including le
   };
   await assert.rejects(
     simulateLoan(rpc, plan, 1),
-    /wallet has 0 USDC. Add 0\.000103 USDC/,
+    /Funding needs 0\.000103 USDC, including the origination fee\. Add 0\.000103 USDC/,
   );
   accounts.set(await ata(N), raw(token(N, 101n), TOKEN));
   await assert.rejects(simulateLoan(rpc, plan, 0), /Add 0\.000002 USDC/);

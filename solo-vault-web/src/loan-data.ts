@@ -113,23 +113,11 @@ export async function discover(
     );
   return {
     now,
-    loans: loans
-      .filter((l) =>
-        offers
-          ? l.phase === "Open" &&
-            l.terms!.deadline > now &&
-            l.borrower !== wallet
-          : wallet || l.terms!.deadline > now,
-      )
-      .sort((a, b) => {
-        const end = (l: Loan) =>
-          l.terms ? l.maturity || l.terms.deadline : maxTime;
-        return end(a) < end(b)
-          ? -1
-          : end(a) > end(b)
-            ? 1
-            : a.address.localeCompare(b.address);
-      }),
+    loans: loans.filter((l) =>
+      offers
+        ? l.phase === "Open" && l.terms!.deadline > now && l.borrower !== wallet
+        : wallet || l.terms!.deadline > now,
+    ),
   };
 }
 export function unchanged(previous: Loan, current: Loan) {
@@ -160,15 +148,6 @@ export async function readLoan(rpc: DevnetRpc, key: Address) {
   return {
     loan: await decodeLoan(key, snapshot[0]),
     now: decodeClock(snapshot[1]),
-  };
-}
-export async function balances(rpc: DevnetRpc, wallet: Address) {
-  const accounts = await rpc.accounts([wallet, await ata(wallet)]);
-  check(accounts.length === 2, "Wallet balances unavailable.");
-  const [sol, usdc] = accounts;
-  return {
-    sol: safeLamports(sol?.lamports ?? 0),
-    usdc: usdc ? tokenAccount(usdc, wallet).amount : 0n,
   };
 }
 const empty = (a: Account | null) =>
@@ -523,7 +502,7 @@ export async function simulateLoan(
             ? "Repayment"
             : "Collateral";
       throw new Error(
-        `Not enough devnet USDC. ${action} needs ${money(required, 1)}${plan.op === "fund" ? ", including the origination fee" : ""}. This wallet has ${money(available, 1)}. Add ${money(required - available, 1)} to the connected wallet and try again. Nothing was sent.`,
+        `Not enough devnet USDC. ${action} needs ${money(required, 1)}${plan.op === "fund" ? ", including the origination fee" : ""}. Add ${money(required - available, 1)} to the connected wallet and try again. Nothing was sent.`,
       );
     }
   }
@@ -556,6 +535,6 @@ export async function simulateLoan(
     throw error;
   }
   const simulated = await rpc.simulate(prepared.transaction, false);
-  if (simulated.err) throw failure();
+  if (simulated.err !== null) throw failure();
   return { prepared, simulated };
 }

@@ -8,6 +8,7 @@ import {
   registry,
   signWithWallets,
 } from "../src/wallet";
+import { checkWritable, savePending, readPending } from "../src/pending";
 import { DevnetRpc } from "../src/rpc";
 import type { Wallet } from "@wallet-standard/base";
 import {
@@ -113,12 +114,14 @@ test("rejected connection propagates without exposing an account", async () => {
     features: {
       "standard:connect": {
         connect: async () => {
-          throw new Error("User rejected connection");
+          throw new Error("User rejected connection PROVIDER_DETAIL");
         },
       },
     },
   } as unknown as Wallet;
-  await assert.rejects(() => connect(wallet), /User rejected connection/);
+  await assert.rejects(() => connect(wallet), {
+    message: "Wallet rejected the connection. Try again when ready.",
+  });
 });
 test("expired review and second-wallet signature rejection never return a complete transaction", async () => {
   const payer = await generateKeyPairSigner(),
@@ -142,12 +145,19 @@ test("expired review and second-wallet signature rejection never return a comple
   const wallet = (signer: typeof payer, reject = false) =>
     ({
       name: signer.address,
-      accounts: [{ address: signer.address }],
+      accounts: [
+        {
+          address: signer.address,
+          chains: ["solana:devnet"],
+          features: ["solana:signTransaction"],
+        },
+      ],
       features: {
         "solana:signTransaction": {
           signTransaction: async (input: { transaction: Uint8Array }) => {
             signed++;
-            if (reject) throw new Error("User rejected signature");
+            if (reject)
+              throw new Error("User rejected signature PROVIDER_DETAIL");
             const tx = await partiallySignTransaction(
               [signer.keyPair],
               getTransactionDecoder().decode(input.transaction),
@@ -177,10 +187,9 @@ test("expired review and second-wallet signature rejection never return a comple
     /Review expired/,
   );
   assert.equal(signed, 0);
-  await assert.rejects(
-    () => signWithWallets(tx, connections),
-    /User rejected signature/,
-  );
+  await assert.rejects(() => signWithWallets(tx, connections), {
+    message: "Wallet rejected the signature request. Nothing was sent.",
+  });
   assert.equal(signed, 2);
 });
 test("RPC transport timeout remains an error; no implicit new transaction or fallback endpoint", async (t) => {
@@ -192,6 +201,69 @@ test("RPC transport timeout remains an error; no implicit new transaction or fal
   const rpc = new DevnetRpc();
   await assert.rejects(() => rpc.call("getLatestBlockhash"), /timeout/);
   assert.equal(calls, 1);
+});
+
+test("RPC errors, invalid JSON and provider text stay out of user messages", async (t) => {
+  const hidden = "INTERNAL_PROVIDER_DETAIL";
+  for (const body of [
+    hidden,
+    JSON.stringify({ error: { message: hidden } }),
+    JSON.stringify({ jsonrpc: "2.0", id: 2, result: hidden }),
+  ]) {
+    const mock = t.mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(body),
+    );
+    await assert.rejects(
+      new DevnetRpc().call("getGenesisHash"),
+      (e: Error) => /devnet/i.test(e.message) && !e.message.includes(hidden),
+    );
+    mock.mock.restore();
+  }
+});
+
+test("incomplete or inconsistent signature history never resolves a pending transaction", async () => {
+  const rpc = new DevnetRpc();
+  for (const replies of [
+    [{ value: [] }],
+    [{ value: [null, null] }],
+    [{ value: [{ confirmationStatus: "confirmed" }] }],
+    [{ value: [{ confirmationStatus: "confirmed", err: false }] }],
+    [{ value: [{ confirmationStatus: "finalized", slot: -1, err: null }] }],
+    [{ value: [null] }, "101"],
+    [{ value: [null] }, 101, { value: [] }],
+  ]) {
+    rpc.call = async <T>() => replies.shift() as T;
+    await assert.rejects(
+      rpc.transactionStatus("fixture", 100),
+      /could not verify/,
+    );
+  }
+});
+
+test("unreadable pending records and silent storage failures block a new send", () => {
+  const record = {
+    signature: "1".repeat(64),
+    lastValidBlockHeight: 99,
+    summary: "Review deposit",
+  };
+  for (const raw of [
+    "",
+    "{",
+    JSON.stringify({ ...record, lastValidBlockHeight: -1 }),
+  ])
+    assert.throws(
+      () => readPending({ getItem: () => raw }),
+      /could not be read/,
+    );
+  const ignored = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  assert.throws(() => checkWritable(ignored), /Allow site storage/);
+  assert.throws(() => savePending(ignored, record), /Allow site storage/);
 });
 
 test("public RPC rate limits are retried with a fixed maximum", async (t) => {
