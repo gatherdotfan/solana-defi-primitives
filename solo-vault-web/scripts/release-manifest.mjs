@@ -1,4 +1,5 @@
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve, relative } from "node:path";
 const root = resolve(import.meta.dirname, "..");
@@ -25,7 +26,16 @@ for (const path of paths)
   hashes[relative(root, path)] = createHash("sha256")
     .update(await readFile(path))
     .digest("hex");
+const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: root,
+  encoding: "utf8",
+}).trim();
 const manifest = {
+  schemaVersion: 1,
+  sourceCommit,
+  nodeVersion: process.version,
+  workflowRun: process.env.GITHUB_RUN_ID ?? null,
+  workflowAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
   cluster: "devnet",
   program: "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw",
   files: hashes,

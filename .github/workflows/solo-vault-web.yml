@@ -1,16 +1,23 @@
 name: Solo Vault web checks
 on:
+  # Required checks must run on every PR, including changes outside the web app.
   pull_request:
-    paths: ['solo-vault-web/**', '.github/workflows/solo-vault-web.yml']
+    branches: [main]
   push:
-    paths: ['solo-vault-web/**', '.github/workflows/solo-vault-web.yml']
+    branches: [main]
+    paths: ["solo-vault-web/**", ".github/**"]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: web-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     defaults:
       run:
         working-directory: solo-vault-web
@@ -20,9 +27,48 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: solo-vault-web/package-lock.json
-      - run: npm ci
+          node-version: "24.24.0"
+          # Avoid dependency caches crossing untrusted PR/release boundaries.
+      - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm audit --audit-level=moderate
+      - run: npm run test:browser
+      - run: npm run release:manifest && node scripts/verify-release.mjs
+      - name: Package verified runtime only
+        run: |
+          mkdir -p artifacts/runtime/server
+          cp -R dist artifacts/runtime/dist
+          cp server/index.mjs artifacts/runtime/server/index.mjs
+          cp artifacts/release-manifest.json artifacts/runtime/release-manifest.json
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf artifacts/solo-web.tar.gz -C artifacts/runtime .
+          (cd artifacts && sha256sum solo-web.tar.gz > solo-web.tar.gz.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: bundle
+        with:
+          name: solo-web-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            solo-vault-web/artifacts/solo-web.tar.gz
+            solo-vault-web/artifacts/solo-web.tar.gz.sha256
+            solo-vault-web/artifacts/release-manifest.json
+          if-no-files-found: error
+          retention-days: 90
+  provenance:
+    # No PR code or npm scripts execute with attestation/OIDC permissions.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          path: release
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: release/solo-web.tar.gz
