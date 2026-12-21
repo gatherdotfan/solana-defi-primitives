@@ -612,7 +612,9 @@ header {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-#loan-details aside:has(#loan-check:not([hidden])) #loan-actions {
+#loan-details
+  aside:has(#loan-check:not([hidden]))
+  :is(#loan-actions, #maintenance) {
   visibility: hidden;
 }
 #loan-check {
@@ -717,12 +719,42 @@ header {
 #loan-form aside > p.hint {
   margin: 0;
 }
-#maintenance > button {
-  width: 100%;
-  margin-top: 12px;
+#maintenance:empty {
+  display: none;
+}
+#maintenance {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+#maintenance .line {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
 }
 #maintenance p {
+  margin: 0;
   overflow-wrap: anywhere;
+}
+.cleanup-group {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.cleanup-group .address {
+  margin: 0 0 4px;
+}
+.cleanup-group .secondary {
+  flex-direction: column;
+  gap: 4px;
+  font-size: 15px;
+  padding-inline: 10px;
+}
+.cleanup-group .secondary span {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 #loan-details .fold summary::after {
   content: "+";
@@ -766,6 +798,11 @@ header {
   #loan-actions {
     width: 100%;
     min-width: 0;
+  }
+  /* These follow the action panel visually but precede it in the DOM.
+     Anchor to the visible action instead when a cleanup button disappears. */
+  #loan-details :is(.loan-participants, details) {
+    overflow-anchor: none;
   }
   #loan-details .loan-participants {
     order: 1;
@@ -1289,12 +1326,6 @@ select:focus {
 }
 #cleanup-state {
   font-size: 12px;
-}
-.cleanup-next {
-  margin: 22px 0 6px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  font-size: 15px;
 }
 .cleanup-done {
   padding: 14px;

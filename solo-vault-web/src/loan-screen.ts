@@ -928,63 +928,78 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
     const { items, warnings } = cleanup ?? (await maintenance(rpc, l));
     if (!s.fresh()) return;
     secondary.replaceChildren();
-    if (!wallet && items.some((i) => i.op !== "deliver"))
-      secondary.append(button("Connect wallet", s.connect));
     const remaining = items.filter((item) => item.op !== "deliver");
-    const complete = !l.terms && !items.length && !warnings.length;
-    const label = el("cleanup-state");
-    label.hidden = !complete && !remaining.length;
-    label.dataset.tone = complete ? "success" : "open";
-    label.textContent = complete
-      ? "Complete"
-      : remaining.length + (remaining.length === 1 ? " step" : " steps");
-    if (complete)
+    if (!l.terms && !items.length && !warnings.length)
       secondary.append(node("p", "All cleanup complete", "cleanup-done"));
-    else if (!remaining.length && !warnings.length)
-      secondary.append(
-        node(
-          "p",
-          l.pending
-            ? "Deliver the pending USDC before closing its account."
-            : "No maintenance needed.",
-          "hint",
-        ),
+    if (remaining.length) {
+      const heading = node("div", "", "line");
+      const count = node(
+        "span",
+        remaining.length + (remaining.length === 1 ? " step" : " steps"),
+        "pill",
       );
-    if (remaining.length)
-      secondary.append(
-        node("h3", wallet ? "Next step" : "Available cleanup", "cleanup-next"),
-      );
+      count.id = "cleanup-state";
+      count.dataset.tone = "open";
+      heading.append(node("h2", "Loan cleanup"), count);
+      secondary.append(heading);
+    }
     for (const warning of warnings)
       secondary.append(node("p", warning, "hint"));
+
+    // Keep repayment delivery with the primary loan action. Group cleanup by
+    // purpose and destination, even if the rent payer is also the treasury.
+    const groups = new Map<string, HTMLElement>();
     for (const item of items) {
-      const box = item.op === "deliver" ? actions : secondary;
-      if (box === secondary && item === remaining[1])
-        box.append(node("h3", "Also available", "cleanup-next"));
-      box.append(
-        node(
-          "p",
-          titles[item.op] +
-            " · " +
-            money(item.amount, item.token ? 1 : 0) +
-            " to",
-          "hint",
-        ),
-        s.addressLine(item.destination, "destination"),
-      );
-      if (wallet)
+      const delivery = item.op === "deliver";
+      const amount = money(item.amount, item.token ? 1 : 0);
+      let box = actions;
+      if (delivery) {
         box.append(
-          button(
-            titles[item.op],
-            () =>
-              s.run(async () => {
-                const result = await history;
-                check(s.fresh(), "Page changed.");
-                await submit(s, item.op, l, { item, archive: result?.terms });
-              }),
-            item.op === "deliver" ? "primary" : "secondary",
-          ),
+          node("p", amount + " to the lender’s USDC account", "hint"),
+          s.addressLine(item.destination, "delivery destination"),
         );
+      } else {
+        const sweep = item.op.startsWith("sweep");
+        const key = (sweep ? "surplus:" : "rent:") + item.destination;
+        if (!groups.has(key)) {
+          const group = node("div", "", "cleanup-group");
+          const destination = sweep
+            ? "Fixed recovery treasury" + (item.token ? " · USDC account" : "")
+            : "Original rent payer";
+          group.append(
+            node(
+              "p",
+              sweep
+                ? "Surplus goes to the recovery treasury. The sender won’t receive a refund."
+                : "Rent returns to the original rent payer.",
+              "hint",
+            ),
+            s.addressLine(item.destination, destination),
+          );
+          groups.set(key, group);
+          secondary.append(group);
+        }
+        box = groups.get(key)!;
+      }
+      if (wallet) {
+        const action = button(
+          titles[item.op],
+          () =>
+            s.run(async () => {
+              const result = await history;
+              check(s.fresh(), "Page changed.");
+              await submit(s, item.op, l, { item, archive: result?.terms });
+            }),
+          delivery ? "primary" : "secondary",
+        );
+        if (!delivery) action.append(node("span", amount));
+        box.append(action);
+      } else if (!delivery) {
+        box.append(node("p", titles[item.op] + " · " + amount, "hint"));
+      }
     }
+    if (!wallet && remaining.length && !t && !l.pending)
+      secondary.append(button("Connect wallet", s.connect));
   } catch {
     if (s.fresh())
       secondary.replaceChildren(
@@ -1017,7 +1032,6 @@ export async function showLoans(
     listBox.hidden = true;
   }
   el("loan-details").hidden = true;
-  el("cleanup-state").hidden = true;
   el("loan-form").hidden = !create;
   if (!create) delete el("loan-form").dataset.borrower;
   el("loan-bar").hidden = create;

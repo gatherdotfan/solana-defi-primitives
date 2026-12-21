@@ -1211,6 +1211,10 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#loan-actions", "Repay loan");
   assert.equal(await text("#loan-facts dt:first-child"), "Repay before");
   await expectText("#loan-facts", "Original offer expiry");
+  await expectText(
+    "#loan-details details:last-of-type summary",
+    "On-chain details",
+  );
   await shot("loan-active");
   await p.setViewportSize(mobile);
   await shot("mobile-loan-active");
@@ -1277,21 +1281,26 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   );
   assert(!(await p.isVisible("#loan-actions button")));
   await expectText("#archive", "unavailable");
-  await click("#loan-details details:first-of-type summary");
+  assert(!(await p.isVisible(fold + "[open]")));
   await expectText("#maintenance", "Refund state rent");
+  await expectText("#maintenance .address", primary);
+  await visible(
+    '#maintenance button:has-text("Close empty collateral account")',
+  );
+  await p.setViewportSize(dimensions);
+  await shot("loan-cleanup");
+  await p.setViewportSize(mobile);
   await shot("mobile-loan-receipt");
   assert.equal(sends, 7);
   await expectText("#cleanup-state", "2 steps");
-  await p
-    .getByRole("button", { name: "Refund state rent", exact: true })
-    .click();
+  await p.getByRole("button", { name: /^Refund state rent/ }).click();
   const refundScroll = await p.evaluate(() => scrollY);
   await visible("#review");
   await expectText("#review", primary);
   await click("#review button[value=confirm]");
   await expectText("#status", "State rent refunded");
   await visible("#loan-details");
-  await visible("#loan-details details:first-of-type[open]");
+  assert(!(await p.isVisible(fold + "[open]")));
   await expectText("#maintenance", "Close empty collateral account");
   assert(
     !(await p.isVisible('#maintenance button:has-text("Refund state rent")')),
@@ -1305,7 +1314,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert(await p.isVisible(tech + "[open]"));
   await shot("mobile-loan-next-step");
   await p.emulateMedia({ reducedMotion: "reduce" });
-  await click("#maintenance > button.secondary");
+  await click("#maintenance button.secondary");
   await visible("#review");
   await click("#review button[value=confirm]");
   await expectText("#maintenance", "All cleanup complete");
@@ -1317,14 +1326,14 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
       () => document.getAnimations().length === 0 && window.routeChanges === 0,
     ),
   );
-  assert(await p.isVisible(fold + "[open]"));
+  assert(!(await p.isVisible(fold + "[open]")));
   await shot("mobile-cleanup-complete");
   await p.emulateMedia({ reducedMotion: "no-preference" });
   // A real user can open a direct link after a deadline, or take an
   // ineligible action to review without sending anything.
   await p.setViewportSize(dimensions);
   const reviewOnly = async (label, check) => {
-    await p.getByRole("button", { name: label, exact: true }).click();
+    await p.getByRole("button", { name: label }).click();
     await expectText("#review", check);
     await click("#review button[value=cancel]");
     await expectText("#status", "Cancelled.");
@@ -1390,15 +1399,17 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#review", lenderAccount);
   await click("#review button[value=confirm]");
   await expectText("#phase", "Repaid");
-  await click("#loan-details details:first-of-type summary");
   await expectText("#maintenance", "Close empty repayment account");
+  assert(!(await p.isVisible(fold + "[open]")));
   await reviewOnly("Close empty repayment account", primary);
   tokens.set(hold, token(H, 7000n));
   await click("#loan-refresh");
-  await visible("#loan-details details:first-of-type[open]");
+  await expectText("#maintenance", "Surplus goes to the recovery treasury");
+  await expectText("#maintenance .address", await ata(RECOVERY));
+  assert(!(await p.isVisible(fold + "[open]")));
   await reviewOnly("Sweep surplus repayment USDC", await ata(RECOVERY));
   await p
-    .getByRole("button", { name: "Sweep surplus repayment USDC", exact: true })
+    .getByRole("button", { name: /^Sweep surplus repayment USDC/ })
     .click();
   await expectText("#review", await ata(RECOVERY));
   tokens.set(hold, token(H, 8000n));
