@@ -258,6 +258,9 @@ test("discovery proxy permits only wallet-filtered Solo Vault queries", async (t
 test("only explicit product pages serve the application on direct navigation", async (t) => {
   const { request } = await fixture(t);
   for (const path of [
+    "/vaults",
+    "/vaults/",
+    "/vaults?wallet=example",
     "/loans",
     "/loans/",
     "/vaults/new",

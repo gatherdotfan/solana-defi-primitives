@@ -6,7 +6,14 @@ import { PROGRAM } from "../src/vault";
 
 test("direct links keep public lookup separate from signing and reject invalid paths", () => {
   const route = (path: string) => parseRoute(new URL(path, "http://localhost"));
-  assert.deepEqual(route("/"), { page: "list" });
+  assert.deepEqual(route("/"), { page: "home" });
+  assert.deepEqual(route("/?from=link"), { page: "home" });
+  assert.deepEqual(route("/vaults"), { page: "list" });
+  assert.deepEqual(route("/vaults/"), { page: "list" });
+  assert.deepEqual(route("/vaults?wallet=" + PROGRAM), {
+    page: "list",
+    wallet: PROGRAM,
+  });
   assert.deepEqual(route("/?wallet=" + PROGRAM), {
     page: "list",
     wallet: PROGRAM,
@@ -21,6 +28,7 @@ test("direct links keep public lookup separate from signing and reject invalid p
   for (const path of [
     "/?wallet=",
     "/?wallet=invalid",
+    "/vaults?wallet=invalid",
     "/loans/new",
     "/vaults/nope",
     "/vaults/" + PROGRAM + "/new",

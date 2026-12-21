@@ -4,7 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f8fb" />
-    <title>My vaults · DeFi Primitives</title>
+    <title>DeFi Primitives · Vaults and peer-to-peer loans on Solana</title>
+    <meta
+      name="description"
+      content="Explore simple financial tools on Solana. Try a vault with a fixed withdrawal address on devnet and learn about upcoming peer-to-peer loans."
+    />
   </head>
   <body>
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -26,7 +30,7 @@
     </svg>
     <header>
       <div class="bar">
-        <a class="brand" href="/" data-route
+        <a class="brand" id="home-link" href="/" data-route
           ><svg
             width="32"
             height="32"
@@ -38,7 +42,7 @@
           >DeFi Primitives</a
         >
         <nav class="products" aria-label="Products">
-          <a id="vault-link" href="/" data-route>Vault</a>
+          <a id="vault-link" href="/vaults" data-route>Vaults</a>
           <a id="loans-link" href="/loans" data-route>Loans</a>
         </nav>
         <span class="network">Devnet</span>
@@ -48,14 +52,14 @@
       </div>
     </header>
     <main>
-      <a id="back" class="back" href="/" data-route hidden
+      <a id="back" class="back" href="/vaults" data-route hidden
         ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>My
         vaults</a
       >
-      <div class="heading">
-        <h1 id="page-title" tabindex="-1">My vaults</h1>
-        <span id="loan-status" hidden>Coming soon</span>
-        <a class="primary" data-route id="new" href="/vaults/new"
+      <div class="heading" id="page-heading" hidden>
+        <h1 id="page-title" tabindex="-1"></h1>
+        <span id="loan-status" class="product-status" hidden>Coming soon</span>
+        <a class="primary" data-route id="new" href="/vaults/new" hidden
           ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
             <path d="M5 12h14M12 5v14" /></svg
           >Create vault</a
@@ -73,7 +77,116 @@
           >View transaction ↗</a
         >
       </div>
-      <section id="list-panel" aria-label="Vaults">
+      <section id="home-panel" aria-labelledby="home-title">
+        <div class="intro">
+          <p class="eyebrow">
+            <svg
+              width="20"
+              height="16"
+              viewBox="0 0 20 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M3 0H20L17 4H0ZM0 6H17L20 10H3ZM3 12H20L17 16H0Z" />
+            </svg>
+            Built on Solana
+          </p>
+          <h1 id="home-title" tabindex="-1">
+            DeFi made simple. <span>For everyone.</span>
+          </h1>
+          <p class="pitch">
+            We’re building safer ways to set money aside, borrow and lend.
+          </p>
+        </div>
+        <section class="vault-story" aria-labelledby="story-title">
+          <div>
+            <p class="eyebrow">
+              Vaults <span class="product-status">Devnet only</span>
+            </p>
+            <h2 id="story-title">Give your SOL a backup plan.</h2>
+            <p class="pitch">
+              A backup wallet can release your SOL, but only to the address you
+              chose.
+            </p>
+            <div class="actions">
+              <a class="primary" id="open-vaults" href="/vaults" data-route>
+                Try Vaults on devnet
+                <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+              </a>
+              <span>Test SOL only</span>
+            </div>
+          </div>
+          <div class="vault-art" aria-hidden="true">
+            <img src="/src/safe.svg" alt="" width="400" height="280" />
+            <svg
+              viewBox="0 0 400 280"
+              fill="none"
+              stroke="#304cc7"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            >
+              <defs>
+                <path
+                  id="spare-key"
+                  fill-rule="evenodd"
+                  d="M18 -7H82L87 -2V7H78V17H69V7H61V14H52V7H18A22 22 0 1 1 18 -7ZM-4 -9A9 9 0 1 0 -4 9A9 9 0 0 0 -4 -9Z"
+                />
+                <g id="vault-key-art">
+                  <use href="#spare-key" fill="currentColor" />
+                  <path
+                    d="M27 -2H78"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                  />
+                </g>
+                <use
+                  id="left-key"
+                  href="#vault-key-art"
+                  transform="matrix(.76 .405 -.76 .405 43 162)"
+                />
+                <use
+                  id="right-key"
+                  href="#vault-key-art"
+                  transform="matrix(-.76 .405 -.76 -.405 361 173)"
+                />
+                <g id="both-keys">
+                  <use href="#left-key" />
+                  <use href="#right-key" />
+                </g>
+              </defs>
+              <use
+                href="#both-keys"
+                y="12"
+                stroke="none"
+                color="#bdccff"
+                opacity=".8"
+              />
+              <use href="#both-keys" y="5" color="#2c48bf" />
+              <use href="#both-keys" y="3" color="#849dff" />
+              <use href="#left-key" color="#f4f7ff" />
+              <use href="#right-key" color="#6e89ff" />
+            </svg>
+          </div>
+        </section>
+        <section class="loan-preview" aria-labelledby="preview-title">
+          <img src="/src/loan.svg" alt="" width="320" height="224" />
+          <div>
+            <p class="eyebrow">
+              Peer-to-peer loans <span class="product-status">Coming soon</span>
+            </p>
+            <h2 id="preview-title">Borrow or lend on clear terms.</h2>
+            <p class="pitch">
+              Borrowers will propose the collateral, repayment amount and loan
+              term. Offers can be public or limited to one lender.
+            </p>
+            <a class="text" id="explore-loans" href="/loans" data-route>
+              How loans work
+              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+            </a>
+          </div>
+        </section>
+      </section>
+      <section id="list-panel" aria-label="Vaults" hidden>
         <div class="notice success" id="created" hidden>
           <div>
             <strong id="creation-confirmation" role="status"></strong>
@@ -106,7 +219,7 @@
             <div id="view-wallet"></div>
           </div>
           <div class="actions">
-            <a href="/" data-route id="exit-view">Exit lookup</a
+            <a href="/vaults" data-route id="exit-view">Exit lookup</a
             ><button class="secondary compact" id="list-refresh">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M20 11a8 8 0 1 0-2 7m2-13v6h-6" /></svg

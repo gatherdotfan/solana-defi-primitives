@@ -1,6 +1,7 @@
 import { publicAddress } from "./rpc";
 
 export type Route =
+  | { page: "home" }
   | { page: "list"; wallet?: string }
   | { page: "loans" }
   | { page: "create" }
@@ -10,7 +11,8 @@ export type Route =
 export function parseRoute(url: URL): Route {
   const path = url.pathname.replace(/\/$/, "");
   try {
-    if (!path) {
+    if (!path && !url.searchParams.has("wallet")) return { page: "home" };
+    if (path === "/vaults" || !path) {
       const wallet = url.searchParams.get("wallet");
       return wallet === null
         ? { page: "list" }

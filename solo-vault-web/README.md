@@ -16,14 +16,16 @@ The earlier screen repeated the vault heading, put an address field ahead of
 wallet discovery, and showed deposit and withdrawal forms together. Its tabs
 lost the selected screen on reload. Each task now has a URL.
 
-| Page                 | What happens                                                                                                                                       |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                  | My vaults finds the connected wallet’s primary, backup and recipient roles automatically. Each row opens the vault.                                |
-| `/?wallet=<address>` | Public lookup is read-only. The address appears in history and never selects a signer.                                                             |
-| `/loans`             | Read how fixed-term loans will work without connecting a wallet. The active wallet stays connected when switching products.                        |
-| `/vaults/new`        | Choose the primary wallet, fixed recipient, initial deposit and optional backup. The app generates the ID.                                         |
-| `/vaults/<address>`  | Inspect available SOL and the fixed recipient. Choose Deposit or Withdraw. Technical details include the full vault address, ID, bump and program. |
+| Page                       | What happens                                                                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                        | Introduces the devnet vault and upcoming loans. No wallet connection is required.                                                                  |
+| `/vaults`                  | My vaults finds the connected wallet’s primary, backup and recipient roles automatically. Each row opens the vault.                                |
+| `/vaults?wallet=<address>` | Public lookup is read-only. The address appears in history and never selects a signer.                                                             |
+| `/loans`                   | Read how fixed-term loans will work without connecting a wallet. The active wallet stays connected when switching products.                        |
+| `/vaults/new`              | Choose the primary wallet, fixed recipient, initial deposit and optional backup. The app generates the ID.                                         |
+| `/vaults/<address>`        | Inspect available SOL and the fixed recipient. Choose Deposit or Withdraw. Technical details include the full vault address, ID, bump and program. |
 
+Existing `/?wallet=<address>` bookmarks open the corresponding public lookup under `/vaults`.
 The browser history keeps page changes in the current wallet session. Reloading
 retains the page and any pending record. Reconnect to sign after a reload.
 Public wallet and vault lookups are available under **Look up a public address**.
@@ -53,7 +55,7 @@ npm run dev
 
 Open the localhost URL printed by Vite in your regular browser with Phantom,
 Solflare or Backpack installed. Enable Solana devnet in the wallet and fund it
-with devnet SOL. Choose **Connect wallet** and approve the connection. Select **Create vault**
+with devnet SOL. Open **Vaults**, choose **Connect wallet** and approve the connection. Select **Create vault**
 to enter the recipient and deposit, then choose **Review creation**. The ChatGPT in-app
 browser does not share extensions from Chrome/Brave/Firefox; use the browser
 where your wallet is installed. Undetected wallets show official download links.

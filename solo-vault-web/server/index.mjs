@@ -274,6 +274,8 @@ export function createAppServer({
       const pathname = decodeURIComponent(url.pathname);
       const page =
         pathname === "/" ||
+        pathname === "/vaults" ||
+        pathname === "/vaults/" ||
         pathname === "/loans" ||
         pathname === "/loans/" ||
         /^\/vaults\/(?:new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(pathname);

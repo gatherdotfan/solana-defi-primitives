@@ -46,7 +46,7 @@ type Vault = Awaited<ReturnType<DevnetRpc["vault"]>>;
 let connections: Connection[] = [];
 let desiredBackup = "";
 let loaded: Vault | undefined;
-let route: Route = { page: "list" };
+let route: Route = { page: "home" };
 let busy = false;
 let listVersion = 0,
   loadVersion = 0,
@@ -161,9 +161,14 @@ function renderPage(focus = true) {
   route = parseRoute(new URL(location.href));
   if (dialog("wallet-dialog").open) dialog("wallet-dialog").close();
   if (!busy) resetStatus();
-  const home = route.page === "list";
+  const home = route.page === "home";
+  const list = route.page === "list";
+  // Keep old public lookup bookmarks working without adding a Back entry.
+  if (list && location.pathname === "/")
+    history.replaceState(null, "", "/vaults" + location.search);
   const loans = route.page === "loans";
   const title = {
+    home: "Vaults and peer-to-peer loans on Solana",
     list:
       route.page === "list" && route.wallet
         ? "Public vault lookup"
@@ -174,16 +179,19 @@ function renderPage(focus = true) {
     missing: "Page not found",
   }[route.page];
   document.title = title + " · DeFi Primitives";
+  el("page-heading").hidden = home;
   el("page-title").textContent = title;
+  el("home-panel").hidden = !home;
+  el("home-link").setAttribute("aria-current", home ? "page" : "false");
   el("vault-link").setAttribute(
     "aria-current",
-    loans || route.page === "missing" ? "false" : "location",
+    home || loans || route.page === "missing" ? "false" : "location",
   );
   el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
   el("loan-status").hidden = el("loans-panel").hidden = !loans;
-  el("back").hidden = home || loans;
-  el("new").hidden = !home;
-  el("list-panel").hidden = !home;
+  el("back").hidden = home || list || loans;
+  el("new").hidden = !list;
+  el("list-panel").hidden = !list;
   el("manage-panel").hidden = route.page !== "details";
   el("create-panel").hidden = route.page !== "create";
   el("missing").hidden = route.page !== "missing";
@@ -194,7 +202,7 @@ function renderPage(focus = true) {
   input("list-address").value = "";
   input("list-address").setCustomValidity("");
   if (focus) {
-    el("page-title").focus({ preventScroll: true });
+    el(home ? "home-title" : "page-title").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
   if (route.page === "list") return refreshVaultList();
@@ -352,7 +360,7 @@ function renderAccounts() {
   updateBackup();
   if (created && created.primary !== key) created = undefined;
   if (route.page === "list") {
-    if (route.wallet && key) navigate("/");
+    if (route.wallet && key) navigate("/vaults");
     else void refreshVaultList();
   }
   if (route.page === "create") void estimate();
@@ -433,7 +441,7 @@ async function connectWallet(wallet: Connection["wallet"]) {
       ];
       renderAccounts();
       status(
-        route.page === "loans"
+        route.page === "loans" || route.page === "home"
           ? `${wallet.name} accounts changed.`
           : `${wallet.name} accounts changed. Check the active authority and optional backup before signing.`,
       );
@@ -491,7 +499,7 @@ el("search").onsubmit = (e) => {
   navigate(
     select("lookup-kind").value === "vault"
       ? "/vaults/" + field.value.trim()
-      : "/?wallet=" + field.value.trim(),
+      : "/vaults?wallet=" + field.value.trim(),
   );
 };
 for (const id of ["list-refresh", "list-retry"])
@@ -1001,7 +1009,7 @@ async function showCreatedVault(primary: string, vault: string) {
   tx.href = link.href;
   tx.hidden = link.hidden;
   link.hidden = true;
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", "/vaults");
   const refresh = renderPage();
   if (account() && account() !== primary) {
     el("created").hidden = false;
