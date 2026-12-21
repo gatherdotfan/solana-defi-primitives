@@ -1059,6 +1059,15 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#review", hold);
   await expectText("#review", lenderAccount);
   await shot("loan-fallback-review");
+  // Restoring the lender while review is open changes the payment path.
+  // Require a fresh review rather than signing the stale fallback transaction.
+  tokens.set(lenderAccount, token(backup, 0n));
+  await click("#review button[value=confirm]");
+  await expectText("#status", "destination or account rent changed");
+  assert.equal(sends, 8);
+  tokens.set(lenderAccount, token(other, 0n));
+  await click("#loan-actions button");
+  await expectText("#review", "Pending delivery");
   await click("#review button[value=confirm]");
   await expectText("#phase", "Delivery pending");
   await expectText("#loan-actions", "Deliver pending USDC");
@@ -1079,6 +1088,13 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visible("#loan-details");
   await click("#loan-details details:first-of-type summary");
   await reviewOnly("Sweep surplus repayment USDC", await ata(RECOVERY));
+  await p
+    .getByRole("button", { name: "Sweep surplus repayment USDC", exact: true })
+    .click();
+  await expectText("#review", await ata(RECOVERY));
+  tokens.set(hold, token(H, 8000n));
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Balance or destination changed");
   assert.equal(sends, 10);
   assert.deepEqual(errors, []);
 });

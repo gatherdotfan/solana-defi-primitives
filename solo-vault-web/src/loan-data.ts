@@ -356,6 +356,45 @@ export async function planLoan(
   };
 }
 
+// Revalidate the exact reviewed plan immediately before requesting a signature.
+// A changed destination, fallback mode or account-rent estimate needs new consent.
+export async function revalidatePlan(
+  rpc: DevnetRpc,
+  plan: Awaited<ReturnType<typeof planLoan>>,
+  payer: Address,
+) {
+  check(payer === plan.payer, "Wallet changed. Review again.");
+  const current = await planLoan(
+    rpc,
+    plan.op,
+    payer,
+    plan.state,
+    plan.maintenanceItem,
+  );
+  check(
+    current.fallback === plan.fallback && current.rent === plan.rent,
+    "Payment destination or account rent changed. Refresh and review again.",
+  );
+  check(
+    current.instructions.length === plan.instructions.length &&
+      current.instructions.every((ix, i) => {
+        const previous = plan.instructions[i];
+        return (
+          ix.programAddress === previous.programAddress &&
+          ix.accounts?.length === previous.accounts?.length &&
+          ix.accounts?.every(
+            (a, n) =>
+              a.address === previous.accounts![n].address &&
+              a.role === previous.accounts![n].role,
+          ) &&
+          ix.data?.length === previous.data?.length &&
+          ix.data?.every((b, n) => b === previous.data![n])
+        );
+      }),
+    "Transaction changed. Refresh and review again.",
+  );
+}
+
 // Only successful finalized top-level creates matching this permanent receipt
 // are authoritative. Never reconstruct terms from transfers or receipt balances.
 type Tx = {

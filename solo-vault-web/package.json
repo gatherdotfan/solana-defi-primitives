@@ -15,7 +15,8 @@
     "test:server": "node --test server/*.test.mjs",
     "check": "npm run format:check && npm test && npm run test:server && npm run build",
     "release:manifest": "node scripts/release-manifest.mjs",
-    "test:browser": "node --import tsx --test tests/browser.mjs"
+    "test:browser": "node --import tsx --test tests/browser.mjs",
+    "test:loan:devnet-readonly": "tsx scripts/loan-devnet-readonly.ts"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

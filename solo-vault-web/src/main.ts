@@ -1,6 +1,6 @@
 import { showLoans, isLoanRoute, debit, type Plan } from "./loan-screen";
 import { LOAN } from "./loan-wire";
-import { eligible, readLoan, unchanged, chainTime } from "./loan-data";
+import { revalidatePlan } from "./loan-data";
 import { WalletSession, WALLET_SESSION_KEY } from "./wallet-session";
 import { type Instruction, isAddress } from "@solana/kit";
 import {
@@ -269,22 +269,6 @@ function showConfirmedLoan(key: string) {
   link.href = href;
   link.hidden = false;
   status("Loan transaction confirmed on devnet.", "success");
-}
-async function recheckLoan(plan: Plan, signer: Connection) {
-  if (plan.op === "create") {
-    if ((await chainTime(rpc)) >= plan.state.terms!.deadline)
-      throw Error("Funding deadline passed. Review a new offer.");
-  } else if ("phase" in plan.state) {
-    const { loan, now } = await readLoan(rpc, plan.state.address);
-    unchanged(plan.state, loan);
-    if (
-      !plan.maintenanceItem &&
-      !eligible(loan, signer.address, now).includes(plan.op)
-    )
-      throw Error(
-        "Loan deadline or permissions changed. Refresh and review again.",
-      );
-  }
 }
 function openWallet() {
   el("wallet-error").textContent = "";
@@ -992,7 +976,7 @@ async function transact(
       signers,
       async () => {
         checkContext(version);
-        if (loanPlan) await recheckLoan(loanPlan, signers[0]);
+        if (loanPlan) await revalidatePlan(rpc, loanPlan, signers[0].address);
         if (
           (await rpc.call<number>("getBlockHeight", [
             { commitment: "confirmed" },

@@ -30,6 +30,7 @@ import {
   type Op,
 } from "../src/loan-wire";
 import {
+  revalidatePlan,
   discover,
   eligible,
   maintenance,
@@ -461,5 +462,41 @@ test("creation uses fresh automatic IDs and retains exact rent and units", async
   await assert.rejects(
     planLoan(rpc, "create", B, { ...a, terms: { ...a.terms, deadline: 250n } }),
     /deadline/,
+  );
+});
+
+test("pre-sign validation rejects a changed surplus and a switched wallet", async () => {
+  const { L, l, d } = await fixture(0, 1);
+  const custody = await ata(L);
+  const accounts = new Map([[custody, raw(token(L, 217n), TOKEN)]]);
+  const rpc = rpcFor(L, d, accounts);
+  const item = (await maintenance(rpc, l)).items.find(
+    (i) => i.op === "sweepCollateral",
+  )!;
+  const plan = await planLoan(rpc, item.op, F, l, item);
+  await revalidatePlan(rpc, plan, F);
+  await assert.rejects(revalidatePlan(rpc, plan, B), /Wallet changed/);
+  accounts.set(custody, raw(token(L, 218n), TOKEN));
+  await assert.rejects(
+    revalidatePlan(rpc, plan, F),
+    /Balance or destination changed/,
+  );
+});
+test("pre-sign validation rejects changed repayment fallback and newly required ATA rent", async () => {
+  const { L, l, d } = await fixture(1, 0, 1);
+  const lender = await ata(N);
+  const accounts = new Map([[lender, raw(token(N), TOKEN)]]);
+  const rpc = rpcFor(L, d, accounts);
+  const plan = await planLoan(rpc, "repay", B, l);
+  await revalidatePlan(rpc, plan, B);
+  accounts.set(lender, raw(token(F), TOKEN));
+  await assert.rejects(
+    revalidatePlan(rpc, plan, B),
+    /destination or account rent changed/,
+  );
+  accounts.delete(lender);
+  await assert.rejects(
+    revalidatePlan(rpc, plan, B),
+    /destination or account rent changed/,
   );
 });
