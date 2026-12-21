@@ -4,6 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
+    branches: [main]
     paths: ["solo-vault-web/**", ".github/**"]
   workflow_dispatch:
 permissions:
@@ -40,7 +41,7 @@ jobs:
           cp server/index.mjs artifacts/runtime/server/index.mjs
           cp artifacts/release-manifest.json artifacts/runtime/release-manifest.json
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf artifacts/solo-web.tar.gz -C artifacts/runtime .
-          sha256sum artifacts/solo-web.tar.gz > artifacts/solo-web.tar.gz.sha256
+          (cd artifacts && sha256sum solo-web.tar.gz > solo-web.tar.gz.sha256)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: bundle
         with:

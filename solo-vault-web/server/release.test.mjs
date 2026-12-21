@@ -41,7 +41,12 @@ test("hosted monitoring checks approved hashes and rejects missing or changed co
     await import("../scripts/check-hosted-release.mjs");
   const hash = createHash("sha256").update("approved").digest("hex");
   const manifest = {
-    files: { "dist/index.html": hash, "dist/assets/app.js": hash },
+    files: {
+      "dist/index.html": hash,
+      "dist/assets/app.js": hash,
+      "dist/wallets/README.md": hash,
+      "dist/THIRD-PARTY-LICENSES.txt": hash,
+    },
   };
   const requests = [];
   assert.equal(
