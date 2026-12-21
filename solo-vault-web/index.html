@@ -253,7 +253,7 @@
             ><button class="secondary compact" id="list-refresh">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M20 11a8 8 0 1 0-2 7m2-13v6h-6" /></svg
-              >Refresh
+              ><span id="list-refresh-label">Refresh</span>
             </button>
           </div>
         </div>
@@ -750,7 +750,17 @@
             </details>
           </div>
           <aside class="surface pad stack">
-            <div id="loan-check" role="status" hidden></div>
+            <div id="loan-sync" hidden>
+              <h2>Loan address</h2>
+              <div id="confirmed-address"></div>
+              <p class="hint" id="sync-message" role="status"></p>
+            </div>
+            <div
+              id="loan-check"
+              role="status"
+              class="visually-hidden"
+              hidden
+            ></div>
             <div id="loan-actions" class="stack"></div>
             <div id="maintenance"></div>
           </aside>

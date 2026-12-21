@@ -612,15 +612,12 @@ header {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-#loan-details
-  aside:has(#loan-check:not([hidden]))
-  :is(#loan-actions, #maintenance) {
-  visibility: hidden;
+#loan-details:has(#loan-sync:not([hidden]))
+  :is(.loan-participants, details, #loan-actions, #loan-check) {
+  display: none;
 }
-#loan-check {
-  position: absolute;
-  color: #233eaa;
-  font-weight: 650;
+#loan-sync .address {
+  margin-block: 14px;
 }
 .loan-countdown {
   color: #233eaa;

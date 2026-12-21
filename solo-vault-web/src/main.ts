@@ -5,6 +5,7 @@ import {
   loanConfirmation,
   isLoanRoute,
   debit,
+  type CreationReceipt,
   type Plan,
   type Screen,
 } from "./loan-screen";
@@ -170,7 +171,7 @@ function recheckLoans() {
     return;
   }
   if (route.page === "loan") void refreshDetails("clock");
-  else void showLoans(route, loanScreen(), false, true);
+  else renderLoans(undefined, true);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -190,6 +191,7 @@ function stopUpdating() {
   el("loan-check").hidden = true;
   el("retry-details").hidden = true;
   el("retry-details").onclick = null;
+  el("reload").textContent = "Refresh";
   for (const id of ["loan-actions", "maintenance", "operation"])
     el(id).inert = false;
 }
@@ -234,14 +236,15 @@ document.addEventListener("click", (event) => {
   );
   if (!link) return;
   event.preventDefault();
-  navigate(link.pathname + link.search);
+  const path = link.pathname + link.search;
+  if (path !== location.pathname + location.search) navigate(path);
 });
 window.addEventListener("popstate", () => renderPage());
-function renderPage(focus = true, confirmedCreation = false) {
+function renderPage(focus = true, receipt?: CreationReceipt) {
   invalidate();
   route = parseRoute(new URL(location.href));
   if (dialog("wallet-dialog").open) dialog("wallet-dialog").close();
-  if (!confirmedCreation) resetStatus();
+  if (!receipt) resetStatus();
   const home = route.page === "home";
   const list = route.page === "list";
   // Keep old public lookup bookmarks working without adding a Back entry.
@@ -295,7 +298,7 @@ function renderPage(focus = true, confirmedCreation = false) {
     el(home ? "home-title" : "page-title").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
-  if (loans) renderLoans(confirmedCreation);
+  if (loans) renderLoans(receipt);
   if (route.page === "list") return refreshVaultList();
   if (route.page === "create") {
     updatePrimary();
@@ -310,8 +313,9 @@ function renderPage(focus = true, confirmedCreation = false) {
 }
 el<HTMLAnchorElement>("program-link").href = explorer(PROGRAM);
 
-function renderLoans(deferDetail = false) {
-  if (isLoanRoute(route)) void showLoans(route, loanScreen(), deferDetail);
+function renderLoans(receipt?: CreationReceipt, keepList = false) {
+  if (isLoanRoute(route))
+    void showLoans(route, loanScreen(), receipt, keepList);
 }
 function loanScreen(): Screen {
   const version = contextVersion,
@@ -333,7 +337,7 @@ function loanScreen(): Screen {
     refresh: () => {
       if (version !== contextVersion || busy) return;
       if (route.page === "loan") void refreshDetails("manual");
-      else renderLoans();
+      else renderLoans(undefined, true);
     },
     run: (work) => {
       const retry = () => {
@@ -356,14 +360,20 @@ function loanScreen(): Screen {
         plan,
       );
       if (!ok || !fresh()) return;
-      await showConfirmedLoan(plan.state.address, title);
+      await showConfirmedLoan(plan.state.address, title, {
+        terms: plan.state.terms,
+      });
     },
   };
 }
-async function showConfirmedLoan(key: string, title: string) {
+async function showConfirmedLoan(
+  key: string,
+  title: string,
+  receipt: CreationReceipt = {},
+) {
   if (title === "Create loan offer" && route.page === "newLoan") {
     history.replaceState(null, "", "/loans/" + key);
-    renderPage(true, true);
+    renderPage(true, receipt);
   }
   if (route.page === "loan" && route.address === key)
     await refreshDetails("confirmed", 0, loanConfirmation(title));
@@ -372,7 +382,7 @@ async function showConfirmedLoan(key: string, title: string) {
     route.page === "loans" ||
     route.page === "myLoans"
   )
-    renderLoans();
+    renderLoans(undefined, true);
 }
 function openWallet() {
   el("wallet-error").textContent = "";
@@ -621,6 +631,18 @@ function subscribeWallet(wallet: Connection["wallet"]) {
   accountSubscriptions.set(
     wallet,
     watchAccounts(wallet, (updated) => {
+      // Providers can re-announce the same accounts when their popup closes.
+      // Keep fresh account objects without invalidating the current approval.
+      const prior = connections.filter((c) => c.wallet === wallet);
+      if (
+        prior.length === updated.length &&
+        prior.every((c, i) => c.address === updated[i].address)
+      ) {
+        prior.forEach((c, i) => {
+          c.account = updated[i].account;
+        });
+        return;
+      }
       connections = [
         ...connections.filter(
           (c) =>
@@ -722,7 +744,7 @@ el("search").onsubmit = (e) => {
   );
 };
 for (const id of ["list-refresh", "list-retry"])
-  el(id).onclick = () => void refreshVaultList();
+  el(id).onclick = () => void refreshVaultList(true);
 
 function vaultRow(
   vault: Vault,
@@ -754,7 +776,7 @@ function vaultRow(
   );
   return row;
 }
-async function refreshVaultList() {
+async function refreshVaultList(keepRows = false) {
   if (route.page !== "list") return;
   const version = ++listVersion;
   const lookup = route.wallet;
@@ -765,7 +787,9 @@ async function refreshVaultList() {
   el("welcome").hidden = !!requested || !!fresh;
   el("results").hidden = !requested;
   el("view-context").hidden = !requested;
-  el("vault-list").replaceChildren();
+  const updating =
+    keepRows && !!requested && !!el("vault-list").childElementCount;
+  if (!updating) el("vault-list").replaceChildren();
   if (!requested) return;
   el("view-label").textContent =
     lookup || !account()
@@ -776,8 +800,9 @@ async function refreshVaultList() {
   el("list-retry").hidden = true;
   input("list-refresh").disabled = true;
   const state = el("list-state");
-  state.hidden = false;
+  state.hidden = updating;
   state.className = "state loading";
+  el("list-refresh-label").textContent = updating ? "Updating…" : "Refresh";
   const label = el("list-status");
   label.textContent = "Finding vaults on devnet…";
   try {
@@ -789,6 +814,8 @@ async function refreshVaultList() {
     if (version !== listVersion) return;
     state.className = "state";
     if (!vaults.length) {
+      state.hidden = false;
+      el("vault-list").replaceChildren();
       label.textContent = fresh
         ? "Your new vault hasn’t appeared in the list yet. Open it above or refresh shortly."
         : lookup
@@ -816,13 +843,17 @@ async function refreshVaultList() {
   } catch (error) {
     if (version !== listVersion) return;
     state.className = "state";
+    state.hidden = false;
     label.textContent =
       (fresh
         ? "Creation confirmed. Only the list refresh failed. "
         : "Could not load vaults. ") + readError(error);
     el("list-retry").hidden = false;
   } finally {
-    if (version === listVersion) input("list-refresh").disabled = false;
+    if (version === listVersion) {
+      input("list-refresh").disabled = false;
+      el("list-refresh-label").textContent = "Refresh";
+    }
   }
 }
 
@@ -1405,6 +1436,10 @@ async function refreshDetails(
     el("loan-check").textContent = "Checking loan status…";
   }
   refresh.disabled = true;
+  refresh.textContent = "Updating…";
+  if (loan && !el("loan-sync").hidden)
+    el("sync-message").textContent =
+      "Checking the latest status and available actions…";
   const panel = el(loan ? "loan-details" : "vault-info");
   panel.setAttribute("aria-busy", "true");
   for (const id of loan ? ["loan-actions", "maintenance"] : ["operation"])
@@ -1449,6 +1484,9 @@ async function refreshDetails(
           : "Could not update details. " + readError(error),
       confirmed ? "success" : "error",
     );
+    if (loan && !el("loan-sync").hidden)
+      el("sync-message").textContent =
+        "Live details are unavailable. Retry the update without signing again.";
     el("dismiss-notice").hidden = true;
     retry.hidden = false;
     retry.dataset.confirmation = confirmed ? confirmation : "";
@@ -1466,6 +1504,7 @@ async function refreshDetails(
   } finally {
     if (current()) {
       refresh.disabled = false;
+      refresh.textContent = "Refresh";
       panel.setAttribute("aria-busy", "false");
     }
   }

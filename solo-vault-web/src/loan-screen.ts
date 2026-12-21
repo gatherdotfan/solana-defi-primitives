@@ -787,6 +787,7 @@ export async function refreshLoanDetail(s: Screen, key: string) {
 async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
   const { wallet, rpc } = s,
     t = l.terms;
+  el("loan-sync").hidden = true;
   el("loan-details").hidden = false;
   showPhase(el("phase"), l, now);
   text(
@@ -1013,10 +1014,34 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
 }
 export const isLoanRoute = (r: Route) =>
   ["loans", "loan", "myLoans", "loanOffers", "newLoan"].includes(r.page);
+// A confirmed signature establishes the submitted terms, not the current
+// loan phase. Recovery after a reload may only have the loan address.
+export type CreationReceipt = { terms?: Terms };
+function showCreationReceipt(s: Screen, key: string, receipt: CreationReceipt) {
+  const { terms } = receipt;
+  text("loan-head", "Loan offer created");
+  text("phase", "Confirmed");
+  el("phase").dataset.tone = "success";
+  el("loan-facts").classList.remove("funded");
+  s.rows("loan-facts", terms ? termsRows(terms, "Open") : []);
+  text(
+    "archive",
+    terms
+      ? "Terms submitted at creation."
+      : "Your offer was confirmed on devnet.",
+  );
+  el("confirmed-address").replaceChildren(s.addressLine(key, "loan address"));
+  el("loan-actions").replaceChildren();
+  el("maintenance").replaceChildren();
+  el("loan-progress").hidden = true;
+  el("loan-sync").hidden = false;
+  el("loan-details").hidden = false;
+}
+
 export async function showLoans(
   r: Route,
   s: Screen,
-  deferDetail = false,
+  receipt?: CreationReceipt,
   keepList = false,
 ) {
   const { wallet, rpc, fresh } = s,
@@ -1031,6 +1056,7 @@ export async function showLoans(
     listBox.className = "surface";
     listBox.hidden = true;
   }
+  el("loan-sync").hidden = true;
   el("loan-details").hidden = true;
   el("loan-form").hidden = !create;
   if (!create) delete el("loan-form").dataset.borrower;
@@ -1045,27 +1071,10 @@ export async function showLoans(
   el("offers-link").setAttribute("aria-current", offers ? "page" : "false");
   if (!keepList)
     text("offers-link", wallet ? "Offers for you (…)" : "Offers for you");
-  if (deferDetail && r.page === "loan") {
-    text("loan-intro", "Check the terms and full addresses before signing.");
-    text("loan-balance", "");
-    progress.hidden = false;
-    progress.textContent = "Reading confirmed details…";
-    return;
-  }
-  const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
-  void invitations
-    ?.then((result) => {
-      if (fresh()) {
-        text("offers-link", `Offers for you (${result.loans.length})`);
-        if (!create) watchList(s, result.loans, result.now);
-      }
-    })
-    .catch(() => {
-      if (fresh()) text("offers-link", "Offers for you (unavailable)");
-    });
   el("loan-details")
     .querySelectorAll("details")
     .forEach((d) => (d.open = false));
+  text("loan-refresh", keepList ? "Updating…" : "Refresh");
   text(
     "loan-intro",
     offers
@@ -1077,6 +1086,19 @@ export async function showLoans(
           : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
   );
   if (!keepList) text("loan-balance", "");
+  if (receipt && r.page === "loan")
+    return showCreationReceipt(s, r.address, receipt);
+  const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
+  void invitations
+    ?.then((result) => {
+      if (fresh()) {
+        text("offers-link", `Offers for you (${result.loans.length})`);
+        if (!create) watchList(s, result.loans, result.now);
+      }
+    })
+    .catch(() => {
+      if (fresh()) text("offers-link", "Offers for you (unavailable)");
+    });
   if (wallet) {
     if (!keepList) text("loan-balance", "Checking wallet balances…");
     void balances(rpc, address(wallet))
@@ -1093,6 +1115,8 @@ export async function showLoans(
     return;
   }
   if ((mine || offers) && !wallet) {
+    text("loan-refresh", "Refresh");
+    listBox.replaceChildren();
     list(s, [], 0n, true);
     return;
   }
@@ -1131,5 +1155,7 @@ export async function showLoans(
       ),
       button("Try again", s.refresh, "text"),
     );
+  } finally {
+    if (fresh()) text("loan-refresh", "Refresh");
   }
 }
