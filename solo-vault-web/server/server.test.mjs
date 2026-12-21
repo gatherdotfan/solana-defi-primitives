@@ -320,6 +320,20 @@ test("Solo Loan RPC scope accepts only the expected filters and bounded history 
     ]),
     400,
   );
+  assert.equal(
+    await query([
+      { dataSize: 224 },
+      { memcmp: { offset: 160, bytes: program } },
+    ]),
+    200,
+  );
+  assert.equal(
+    await query([
+      { dataSize: 144 },
+      { memcmp: { offset: 160, bytes: program } },
+    ]),
+    400,
+  );
   for (const offset of [16, 48])
     for (const dataSize of [144, 224])
       assert.equal(

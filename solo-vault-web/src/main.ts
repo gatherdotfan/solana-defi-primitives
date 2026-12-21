@@ -188,6 +188,7 @@ function renderPage(focus = true) {
     details: "Vault details",
     loans: "Loans",
     myLoans: "My loans",
+    loanOffers: "Offers for you",
     loan: "Loan details",
     newLoan: "Create loan",
     missing: "Page not found",
@@ -203,7 +204,10 @@ function renderPage(focus = true) {
   );
   el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
   el("loans-panel").hidden = !loans;
-  el("new-loan").hidden = route.page !== "loans" && route.page !== "myLoans";
+  el("new-loan").hidden =
+    route.page !== "loans" &&
+    route.page !== "myLoans" &&
+    route.page !== "loanOffers";
   el("back-loans").hidden = route.page !== "newLoan";
   el("back").hidden = home || list || loans;
   el("new").hidden = !list;

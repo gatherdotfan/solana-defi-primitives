@@ -160,6 +160,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   const loans = await Promise.all([
     offer(primary, 71n, 1, 0),
     offer(other, 72n, 0, 1),
+    offer(other, 73n, 0, 1, primary),
   ]);
   let failList = false,
     rejectSimulation = false,
@@ -205,7 +206,11 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
                 offset === 9
                   ? !l.d[9] && l.allowed === SYSTEM
                   : l.d.length === params[1].filters[0].dataSize &&
-                    (offset === 16 ? l.borrower : l.lender) === bytes,
+                    (offset === 16
+                      ? l.borrower
+                      : offset === 160
+                        ? l.allowed
+                        : l.lender) === bytes,
               )
               .map(({ pubkey, account }) => ({ pubkey, account }));
             break;
@@ -520,6 +525,19 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#loans-link");
   await visible("#loans-panel");
   assert.equal(await p.inputValue("#account"), primary);
+  await expectText("#offers-link", "Offers for you (1)");
+  await click("#offers-link");
+  await visible(".loan-row");
+  assert.equal(new URL(p.url()).pathname, "/loans/offers");
+  assert.equal(await p.locator(".loan-row").count(), 1);
+  await p.reload();
+  await expectText("#offers-link", "Offers for you (1)");
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#offers-link", "Offers for you (0)");
+  await expectText("#loan-list", "No offers for you right now");
+  await p.evaluate((key) => window.switchWallet(key), primary);
+  await expectText("#offers-link", "Offers for you (1)");
+  await click("#market-link");
   await click("#wallet-open");
   await click(".wallet-solflare");
   await click("#wallet-open");

@@ -63,15 +63,21 @@ export function eligible(l: Loan, payer: Address, now: bigint): Op[] {
   }
   return [];
 }
-export async function discover(rpc: DevnetRpc, wallet?: Address) {
+export async function discover(
+  rpc: DevnetRpc,
+  wallet?: Address,
+  offers = false,
+) {
   await rpc.assertDevnet(LOAN);
   const groups = wallet
-    ? [224, 144].flatMap((dataSize) =>
-        [16, 48].map((offset) => [
-          { dataSize },
-          { memcmp: { offset, bytes: wallet } },
-        ]),
-      )
+    ? offers
+      ? [[{ dataSize: 224 }, { memcmp: { offset: 160, bytes: wallet } }]]
+      : [224, 144].flatMap((dataSize) =>
+          [16, 48].map((offset) => [
+            { dataSize },
+            { memcmp: { offset, bytes: wallet } },
+          ]),
+        )
     : [
         [
           { dataSize: 224 },
@@ -96,14 +102,22 @@ export async function discover(rpc: DevnetRpc, wallet?: Address) {
   for (const l of loans)
     check(
       wallet
-        ? l.borrower === wallet || l.lender === wallet
+        ? offers
+          ? l.terms?.allowed === wallet
+          : l.borrower === wallet || l.lender === wallet
         : l.phase === "Open" && l.terms?.allowed === SYSTEM,
       "Devnet returned an unrelated loan.",
     );
   return {
     now,
     loans: loans
-      .filter((l) => wallet || l.terms!.deadline > now)
+      .filter((l) =>
+        offers
+          ? l.phase === "Open" &&
+            l.terms!.deadline > now &&
+            l.borrower !== wallet
+          : wallet || l.terms!.deadline > now,
+      )
       .sort((a, b) => {
         const end = (l: Loan) =>
           l.terms ? l.maturity || l.terms.deadline : maxTime;

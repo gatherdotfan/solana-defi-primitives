@@ -69,8 +69,8 @@ function permitted(method, params) {
   if (wallet)
     return (
       m.bytes !== "11111111111111111111111111111111" &&
-      [224, 144].includes(size) &&
-      [16, 48].includes(m.offset)
+      (([224, 144].includes(size) && [16, 48].includes(m.offset)) ||
+        (size === 224 && m.offset === 160))
     );
   return (
     f.length === 3 &&
@@ -326,7 +326,7 @@ export function createAppServer({
         pathname === "/vaults/" ||
         pathname === "/loans" ||
         pathname === "/loans/" ||
-        /^\/loans\/(?:mine|new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(
+        /^\/loans\/(?:mine|offers|new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(
           pathname,
         ) ||
         /^\/vaults\/(?:new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(pathname);

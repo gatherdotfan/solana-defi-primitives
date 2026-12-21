@@ -19,6 +19,7 @@ test("direct links keep public lookup separate from signing and reject invalid p
     wallet: PROGRAM,
   });
   assert.deepEqual(route("/loans/new"), { page: "newLoan" });
+  assert.deepEqual(route("/loans/offers"), { page: "loanOffers" });
   assert.deepEqual(route("/loans/mine"), { page: "myLoans" });
   assert.deepEqual(route("/loans/" + PROGRAM), {
     page: "loan",

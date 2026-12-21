@@ -820,10 +820,11 @@ async function detail(s: Screen, l: Loan, now: bigint) {
   }
 }
 export const isLoanRoute = (r: Route) =>
-  ["loans", "loan", "myLoans", "newLoan"].includes(r.page);
+  ["loans", "loan", "myLoans", "loanOffers", "newLoan"].includes(r.page);
 export async function showLoans(r: Route, s: Screen) {
   const { wallet, rpc, fresh } = s,
     mine = r.page === "myLoans",
+    offers = r.page === "loanOffers",
     create = r.page === "newLoan";
   const progress = el("loan-progress"),
     listBox = el("loan-list");
@@ -841,16 +842,29 @@ export async function showLoans(r: Route, s: Screen) {
     r.page === "loans" ? "page" : "false",
   );
   el("mine-link").setAttribute("aria-current", mine ? "page" : "false");
+  el("offers-link").setAttribute("aria-current", offers ? "page" : "false");
+  text("offers-link", wallet ? "Offers for you (…)" : "Offers for you");
+  const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
+  void invitations
+    ?.then((result) => {
+      if (fresh())
+        text("offers-link", `Offers for you (${result.loans.length})`);
+    })
+    .catch(() => {
+      if (fresh()) text("offers-link", "Offers for you (unavailable)");
+    });
   el("loan-details")
     .querySelectorAll("details")
     .forEach((d) => (d.open = false));
   text(
     "loan-intro",
-    mine
-      ? "Offers, active loans and receipts for your connected wallet."
-      : r.page === "loan"
-        ? "Check the terms and full addresses before signing."
-        : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
+    offers
+      ? "Restricted offers addressed to your connected wallet. Funding costs the principal plus a 1% origination fee."
+      : mine
+        ? "Offers, active loans and receipts for your connected wallet."
+        : r.page === "loan"
+          ? "Check the terms and full addresses before signing."
+          : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
   );
   text("loan-balance", "");
   if (wallet) {
@@ -872,7 +886,7 @@ export async function showLoans(r: Route, s: Screen) {
     setup(s);
     return;
   }
-  if (mine && !wallet) {
+  if ((mine || offers) && !wallet) {
     list(s, [], 0n, true);
     return;
   }
@@ -885,10 +899,18 @@ export async function showLoans(r: Route, s: Screen) {
       progress.hidden = true;
       await detail(s, loan, now);
     } else {
-      const result = await discover(rpc, mine ? address(wallet) : undefined);
+      const result = offers
+        ? await invitations!
+        : await discover(rpc, mine ? address(wallet) : undefined);
       if (!fresh()) return;
       progress.hidden = true;
       list(s, result.loans, result.now, mine);
+      if (offers && !result.loans.length) {
+        el("loan-list").querySelector("h2")!.textContent =
+          "No offers for you right now";
+        el("loan-list").querySelector("p")!.textContent =
+          "Open restricted offers addressed to this wallet will appear here.";
+      }
     }
   } catch (err) {
     if (!fresh()) return;

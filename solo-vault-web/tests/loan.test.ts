@@ -473,6 +473,11 @@ test("wallet and public discovery reject unrelated or restricted results and ded
   await assert.rejects(discover(rpcStub, N));
   assert.equal((await discover(rpcStub)).loans.length, 1);
   d.set(encode(F), 160);
+  assert.equal((await discover(rpcStub, F, true)).loans.length, 1);
+  await assert.rejects(discover(rpcStub, N, true), /unrelated/);
+  d.writeBigInt64LE(250n, 112);
+  assert.equal((await discover(rpcStub, F, true)).loans.length, 0);
+  d.writeBigInt64LE(300n, 112);
   await assert.rejects(discover(rpcStub), /unrelated/);
   d.fill(0, 160, 192);
   d.writeBigInt64LE(250n, 112);
