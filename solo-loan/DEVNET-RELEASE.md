@@ -1,8 +1,9 @@
 # Solo Loan devnet release candidate
 
-Status: sBPF v3 compatibility candidate verified in both profiles; awaiting release decision, not deployed.
-The compatibility candidate is on `codex/loan-sbpfv3-devnet`, based on the merged
-`codex/solo-loan-devnet` release.
+Status: deployed to devnet with upgrade authority retained; SOL lifecycle passed.
+USDC lifecycle is pending funding. See [deployment evidence](deployments/DEVNET.md).
+The sBPF v3 candidate was verified in both profiles and explicitly approved for
+devnet deployment.
 Only `solo-loan/` changes are in scope. All other contracts are excluded.
 
 ## Immutable devnet identities
