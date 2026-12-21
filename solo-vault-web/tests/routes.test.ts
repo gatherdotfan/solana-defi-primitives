@@ -11,6 +11,8 @@ test("direct links keep public lookup separate from signing and reject invalid p
     page: "list",
     wallet: PROGRAM,
   });
+  assert.deepEqual(route("/loans"), { page: "loans" });
+  assert.deepEqual(route("/loans/?wallet=" + PROGRAM), { page: "loans" });
   assert.deepEqual(route("/vaults/new/"), { page: "create" });
   assert.deepEqual(route("/vaults/" + PROGRAM), {
     page: "details",
@@ -19,6 +21,7 @@ test("direct links keep public lookup separate from signing and reject invalid p
   for (const path of [
     "/?wallet=",
     "/?wallet=invalid",
+    "/loans/new",
     "/vaults/nope",
     "/vaults/" + PROGRAM + "/new",
     "/other",

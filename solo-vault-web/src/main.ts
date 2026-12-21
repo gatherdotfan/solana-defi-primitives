@@ -162,19 +162,26 @@ function renderPage(focus = true) {
   if (dialog("wallet-dialog").open) dialog("wallet-dialog").close();
   if (!busy) resetStatus();
   const home = route.page === "list";
-  const title =
-    route.page === "list"
-      ? route.wallet
+  const loans = route.page === "loans";
+  const title = {
+    list:
+      route.page === "list" && route.wallet
         ? "Public vault lookup"
-        : "My vaults"
-      : route.page === "create"
-        ? "Create vault"
-        : route.page === "details"
-          ? "Vault details"
-          : "Page not found";
+        : "My vaults",
+    create: "Create vault",
+    details: "Vault details",
+    loans: "Loans",
+    missing: "Page not found",
+  }[route.page];
   document.title = title + " · DeFi Primitives";
   el("page-title").textContent = title;
-  el("back").hidden = home;
+  el("vault-link").setAttribute(
+    "aria-current",
+    loans || route.page === "missing" ? "false" : "location",
+  );
+  el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
+  el("loan-status").hidden = el("loans-panel").hidden = !loans;
+  el("back").hidden = home || loans;
   el("new").hidden = !home;
   el("list-panel").hidden = !home;
   el("manage-panel").hidden = route.page !== "details";
@@ -426,7 +433,9 @@ async function connectWallet(wallet: Connection["wallet"]) {
       ];
       renderAccounts();
       status(
-        `${wallet.name} accounts changed. Check the active authority and optional backup before signing.`,
+        route.page === "loans"
+          ? `${wallet.name} accounts changed.`
+          : `${wallet.name} accounts changed. Check the active authority and optional backup before signing.`,
       );
     }),
   );

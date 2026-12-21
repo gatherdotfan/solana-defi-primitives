@@ -37,7 +37,10 @@
             <path d="M0 9L16 1l16 8-16 8zM0 13l16 8 16-8v10l-16 8-16-8z" /></svg
           >DeFi Primitives</a
         >
-        <a class="product" href="/" data-route>Vault</a>
+        <nav class="products" aria-label="Products">
+          <a id="vault-link" href="/" data-route>Vault</a>
+          <a id="loans-link" href="/loans" data-route>Loans</a>
+        </nav>
         <span class="network">Devnet</span>
         <button id="wallet-open" class="secondary compact">
           Connect wallet
@@ -51,6 +54,7 @@
       >
       <div class="heading">
         <h1 id="page-title" tabindex="-1">My vaults</h1>
+        <span id="loan-status" hidden>Coming soon</span>
         <a class="primary" data-route id="new" href="/vaults/new"
           ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
             <path d="M5 12h14M12 5v14" /></svg
@@ -336,14 +340,55 @@
           </aside>
         </div>
       </section>
+      <section
+        id="loans-panel"
+        class="surface pad stack"
+        aria-labelledby="page-title"
+        hidden
+      >
+        <div>
+          <h2>Fixed-term lending between peers</h2>
+          <p>
+            Solo Loan will let you borrow or lend SOL or USDC directly. Either
+            asset can serve as collateral for a loan in either currency.
+          </p>
+        </div>
+        <dl class="loan-terms divided">
+          <dt>Offer</dt>
+          <dd>
+            The borrower proposes the amount, collateral, fixed total repayment
+            and duration. They can make the offer public or limit it to one
+            lender.
+          </dd>
+          <dt>Funding</dt>
+          <dd>
+            Funding starts the loan term. The lender pays the principal plus a
+            <strong>1% origination fee</strong>, rounded up to the smallest unit
+            of the loan asset.
+          </dd>
+          <dt>Repayment</dt>
+          <dd>
+            One payment of the exact total before the deadline releases the
+            collateral to the borrower.
+          </dd>
+          <dt>If unpaid</dt>
+          <dd>
+            At or after the deadline, the lender can claim the collateral by
+            submitting a transaction. The transfer is never automatic.
+          </dd>
+        </dl>
+        <p class="hint divided">
+          Solo Loan is undergoing a release audit and hasn’t been deployed.
+        </p>
+      </section>
       <section id="missing" hidden>
         <p>Check the address in the link or return to My vaults.</p>
       </section>
     </main>
     <footer>
       <span
-        ><strong>Solana devnet</strong> · Use test SOL only. Upgrade authority
-        remains enabled.</span
+        ><strong>Vault · Solana devnet</strong> · Use test SOL only. Upgrade
+        authority remains enabled.</span
       ><a
         href="https://faucet.solana.com/"
         target="_blank"
