@@ -12,12 +12,16 @@ export async function verifyRelease(root, manifest) {
     typeof manifest.files !== "object"
   )
     throw new Error("Invalid release manifest");
-  const expected = Object.keys(manifest.files).filter((p) =>
-    p.startsWith("dist/"),
+  const expected = Object.keys(manifest.files).filter(
+    (p) => p.startsWith("dist/") || p === "server/index.mjs",
   );
-  if (!expected.includes("dist/index.html") || expected.length < 2)
+  if (
+    !expected.includes("dist/index.html") ||
+    !expected.includes("server/index.mjs") ||
+    expected.length < 3
+  )
     throw new Error("Incomplete release manifest");
-  const actual = [];
+  const actual = ["server/index.mjs"];
   async function walk(dir) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = resolve(dir, entry.name);
@@ -47,7 +51,9 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const root = resolve(import.meta.dirname, "..");
+  const root = process.argv[3]
+    ? resolve(process.argv[3])
+    : resolve(import.meta.dirname, "..");
   const manifest = JSON.parse(
     await readFile(
       resolve(
