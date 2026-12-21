@@ -7,12 +7,39 @@ export type PendingTransaction = {
   lastValidBlockHeight: number;
   summary: string;
 };
+export function storageError() {
+  return new Error(
+    "Transaction recovery needs browser storage. Allow site storage and check your wallet activity before trying again.",
+  );
+}
+
+// Under the cross-tab lock, check access before asking for a signature.
+// A second, verified write still has to succeed before broadcast.
+export function checkWritable(
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+) {
+  const key = PENDING_KEY + ":check";
+  try {
+    storage.setItem(key, "1");
+    if (storage.getItem(key) !== "1") throw storageError();
+    storage.removeItem(key);
+  } catch {
+    throw storageError();
+  }
+}
+
 export function readPending(
   storage: Pick<Storage, "getItem">,
 ): PendingTransaction | undefined {
-  const raw = storage.getItem(PENDING_KEY);
-  if (!raw) return;
+  let raw;
   try {
+    raw = storage.getItem(PENDING_KEY);
+  } catch {
+    throw storageError();
+  }
+  if (raw === null) return;
+  try {
+    if (raw.length > 65536) throw new Error();
     const data = JSON.parse(raw);
     validateSignature(data.signature);
     if (
@@ -24,7 +51,7 @@ export function readPending(
     return data;
   } catch {
     throw new Error(
-      "Saved transaction record is invalid. Resolve it before submitting another transaction.",
+      "The saved transaction could not be read. Check your wallet activity and contact support before trying again.",
     );
   }
 }
@@ -36,12 +63,23 @@ export function savePending(
     throw new Error(
       "Resolve the previous transaction before submitting another.",
     );
-  storage.setItem(PENDING_KEY, JSON.stringify(record));
+  const raw = JSON.stringify(record);
+  try {
+    storage.setItem(PENDING_KEY, raw);
+    if (storage.getItem(PENDING_KEY) !== raw) throw storageError();
+  } catch {
+    throw storageError();
+  }
 }
 export function clearPending(
   storage: Pick<Storage, "getItem" | "removeItem">,
   expectedSignature: string,
 ) {
-  if (readPending(storage)?.signature === expectedSignature)
+  if (readPending(storage)?.signature !== expectedSignature) return;
+  try {
     storage.removeItem(PENDING_KEY);
+    if (storage.getItem(PENDING_KEY) !== null) throw storageError();
+  } catch {
+    throw storageError();
+  }
 }

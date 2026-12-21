@@ -1,6 +1,8 @@
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
 import {
+  getPublicKeyFromAddress,
+  verifySignature,
   getTransactionDecoder,
   getTransactionEncoder,
   type Transaction,
@@ -83,13 +85,16 @@ export function watchAccounts(
           event: "change",
           listener: (properties: {
             accounts?: readonly WalletAccount[];
+            chains?: readonly string[];
           }) => void,
         ): () => void;
       }
     | undefined;
   return (
     events?.on("change", (properties) => {
-      if (properties.accounts)
+      if (properties.chains && !properties.chains.includes("solana:devnet"))
+        changed([]);
+      else if (properties.accounts)
         changed(devnetConnections(wallet, properties.accounts));
     }) ?? (() => {})
   );
@@ -99,10 +104,29 @@ export async function connect(
   input?: { silent?: boolean },
 ): Promise<Connection[]> {
   assertUnambiguous(wallet);
-  const { accounts } = await (
-    wallet.features["standard:connect"] as ConnectFeature
-  ).connect(input);
-  return devnetConnections(wallet, accounts);
+  try {
+    const { accounts } = await (
+      wallet.features["standard:connect"] as ConnectFeature
+    ).connect(input);
+    return devnetConnections(wallet, accounts);
+  } catch (error) {
+    throw walletError(error, "connection");
+  }
+}
+// Provider messages can contain wallet internals, URLs or transaction bytes.
+function walletError(error: unknown, step: "connection" | "signature") {
+  const rejected =
+    (error as { code?: unknown } | null)?.code === 4001 ||
+    (error instanceof Error && /reject|denied|cancel/i.test(error.message));
+  return new Error(
+    rejected
+      ? step === "connection"
+        ? "Wallet rejected the connection. Try again when ready."
+        : "Wallet rejected the signature request. Nothing was sent."
+      : step === "connection"
+        ? "Could not connect. Unlock the wallet and check its devnet account."
+        : "The wallet could not sign. Nothing was sent. Check the selected account and review again.",
+  );
 }
 export function transactionVersion(connections: Connection[]): 0 | 1 {
   const features = connections.map(
@@ -114,6 +138,21 @@ export function transactionVersion(connections: Connection[]): 0 | 1 {
     return 0;
   throw new Error("All selected wallets must support v0 or v1 transactions.");
 }
+export function assertSigner(connection: Connection) {
+  const { wallet, address } = connection;
+  assertUnambiguous(wallet);
+  const account = wallet.accounts.find((a) => a.address === address);
+  if (
+    !account?.chains.includes("solana:devnet") ||
+    !account.features.includes("solana:signTransaction") ||
+    !wallet.features["solana:signTransaction"]
+  )
+    throw new Error(
+      "Selected account is disconnected or no longer supports devnet. Reconnect and review again.",
+    );
+  return account;
+}
+
 export function mergeWalletSignature(
   original: Transaction,
   returned: Transaction,
@@ -126,7 +165,7 @@ export function mergeWalletSignature(
     throw new Error(
       "Wallet changed the transaction message. Nothing was sent.",
     );
-  if (!(signer in original.signatures))
+  if (!Object.hasOwn(original.signatures, signer))
     throw new Error("Unexpected wallet signer.");
   const signature = returned.signatures[signer];
   if (!signature || signature.every((v) => v === 0))
@@ -142,28 +181,53 @@ export async function signWithWallets(
   beforeEachSignature?: () => Promise<void>,
 ): Promise<Transaction> {
   let signed = transaction;
+  const encoder = getTransactionEncoder();
   for (const connection of connections) {
-    assertUnambiguous(connection.wallet);
     await beforeEachSignature?.();
+    const account = assertSigner(connection);
+    const wire = new Uint8Array(encoder.encode(signed));
+    let response: Uint8Array;
+    let returned: Transaction;
+    try {
+      const outputs = await (
+        connection.wallet.features["solana:signTransaction"] as SignFeature
+      ).signTransaction({
+        account,
+        chain: "solana:devnet",
+        transaction: wire,
+      });
+      if (outputs.length !== 1) throw new Error();
+      // Detach from provider-owned memory before checking or awaiting anything.
+      response = new Uint8Array(outputs[0].signedTransaction);
+      returned = getTransactionDecoder().decode(response);
+    } catch (error) {
+      throw walletError(error, "signature");
+    }
+    signed = mergeWalletSignature(signed, returned, connection.address);
+    // Re-encode our original transaction with only the requested signature
+    // inserted. This also covers signer ordering and prior approvals.
+    const expected = encoder.encode(signed);
     if (
-      !connection.wallet.accounts.some((a) => a.address === connection.address)
+      expected.length !== response.length ||
+      expected.some((b, i) => b !== response[i])
     )
       throw new Error(
-        "Selected wallet account is disconnected. Reconnect and retry.",
+        "Wallet changed another signature or transaction data. Nothing was sent.",
       );
-    const outputs = await (
-      connection.wallet.features["solana:signTransaction"] as SignFeature
-    ).signTransaction({
-      account: connection.account,
-      chain: "solana:devnet",
-      transaction: new Uint8Array(getTransactionEncoder().encode(signed)),
-    });
-    if (outputs.length !== 1) throw new Error("Unexpected wallet response.");
-    signed = mergeWalletSignature(
-      signed,
-      getTransactionDecoder().decode(outputs[0].signedTransaction),
-      connection.address,
-    );
+    const verified = await getPublicKeyFromAddress(connection.address)
+      .then((key) =>
+        verifySignature(
+          key,
+          signed.signatures[connection.address]!,
+          signed.messageBytes,
+        ),
+      )
+      .catch(() => false);
+    if (!verified)
+      throw new Error(
+        "Could not verify the wallet signature for the reviewed transaction. Nothing was sent.",
+      );
+    assertSigner(connection);
   }
   return signed;
 }

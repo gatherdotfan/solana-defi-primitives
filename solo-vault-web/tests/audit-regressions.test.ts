@@ -549,6 +549,7 @@ test("recovered creation returns to its vault without treating a disconnected wa
   );
   const app = ui(
     {
+      assertNetwork: async () => {},
       transactionStatus: async () => "confirmed",
       myVaults: async () => [],
       reserve: async () => 10n,

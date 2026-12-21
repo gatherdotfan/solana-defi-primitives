@@ -77,7 +77,13 @@
         role="status"
         aria-atomic="true"
       ></div>
-      <div class="notice" id="notice" hidden>
+      <div
+        class="notice"
+        id="notice"
+        role="region"
+        aria-label="Transaction updates"
+        hidden
+      >
         <span id="notice-pill" class="pill" hidden></span>
         <div id="status"></div>
         <button id="retry-action" class="text" type="button" hidden>
@@ -96,11 +102,17 @@
         </button>
         <div id="pending" hidden>
           <span class="pill" data-tone="warning">Pending</span>
-          Check the pending transaction before submitting another.
+          <span id="pending-context"></span>
         </div>
-        <button id="check-pending" class="secondary compact" hidden>
+        <button
+          id="check-pending"
+          class="secondary compact"
+          aria-describedby="pending-context"
+          hidden
+        >
           Check pending transaction
         </button>
+        <a id="recovered" data-route hidden></a>
         <a id="transaction" hidden target="_blank" rel="noopener noreferrer"
           >View on Explorer ↗</a
         >
@@ -857,7 +869,7 @@
           Disconnect all from this app
         </button>
       </div>
-      <p id="wallet-help" class="hint"></p>
+      <p id="wallet-help" class="hint" role="status" aria-atomic="true"></p>
       <div id="wallet-options"></div>
       <p id="wallet-error" role="alert"></p>
       <details id="other" class="fold">

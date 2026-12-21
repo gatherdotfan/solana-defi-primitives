@@ -1,5 +1,5 @@
 // Production HTML, CSP and routing with an in-process RPC fixture.
-// Wallet doubles only fill signature slots with dummy bytes. No keys or live RPC.
+// Test-only, ephemeral signers and mocked RPC. No external wallets or network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdir } from "node:fs/promises";
@@ -8,16 +8,21 @@ import axe from "axe-core";
 import {
   getAddressDecoder,
   getAddressEncoder,
+  generateKeyPairSigner,
+  partiallySignTransaction,
+  getTransactionEncoder,
   getTransactionDecoder,
   getSignatureFromTransaction,
   getCompiledTransactionMessageDecoder,
 } from "@solana/kit";
 import { createAppServer } from "../server/index.mjs";
+import { PENDING_KEY } from "../src/pending.ts";
 import { deriveVault, PROGRAM, GENESIS, SYSTEM } from "../src/vault.ts";
 
-const [primary, backup, recipient, other] = [17, 35, 69, 105].map((n) =>
-  getAddressDecoder().decode(new Uint8Array(32).fill(n)),
+const signers = await Promise.all(
+  Array.from({ length: 4 }, () => generateKeyPairSigner()),
 );
+const [primary, backup, recipient, other] = signers.map((s) => s.address);
 import {
   LOAN,
   TOKEN,
@@ -116,6 +121,12 @@ function providers(keys) {
                 name,
                 silent: options?.silent === true,
               });
+              if (window.failConnect)
+                throw new Error("CONNECTION_PROVIDER_INTERNAL");
+              if (window.delayConnect)
+                await new Promise((resolve) => {
+                  window.completeConnect = resolve;
+                });
               if (sessionStorage.getItem("mock-connect") === "locked")
                 throw new Error("Wallet locked");
               wallet.accounts = [account];
@@ -134,17 +145,30 @@ function providers(keys) {
           },
           "solana:signTransaction": {
             supportedTransactionVersions: [0],
-            signTransaction: async ({ transaction }) => {
+            signTransaction: async ({
+              account: signer,
+              transaction,
+              chain,
+            }) => {
               window.approvals.push(name);
               if (window.pauseApproval)
                 await new Promise((resolve) => {
                   window.releaseApproval = resolve;
                 });
-              if (window.rejectLoan) throw Error("Wallet rejected");
-              const slot = window.signatureSlot ?? 0;
-              transaction.fill(i + 1, 1 + slot * 64, 65 + slot * 64);
-              window.signatureSlot = (slot + 1) % transaction[0];
-              return [{ signedTransaction: transaction }];
+              if (window.rejectLoan)
+                throw Error("Wallet rejected SIGNER_INTERNAL");
+              const signedTransaction = new Uint8Array(
+                await window.signFixture(
+                  signer.address,
+                  chain,
+                  Array.from(transaction),
+                ),
+              );
+              if (window.alterMessage)
+                signedTransaction[signedTransaction.length - 1] ^= 1;
+              if (window.invalidSignature) signedTransaction[1] ^= 1;
+              if (window.alterFirst && i === 1) signedTransaction[1] ^= 1;
+              return [{ signedTransaction }];
             },
           },
         },
@@ -168,7 +192,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     offer(other, 73n, 0, 1, primary),
   ]);
   loans[1].d.writeBigInt64LE(now + 172800n, 112);
-  let discoveryCalls = 0;
+  let discoveryCalls = 0,
+    wrongNetwork = false;
   let failList = false,
     rejectSimulation = false,
     failDetail = false,
@@ -188,12 +213,13 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     log: () => {},
     // This single simulated journey spans many wallets, pages and deadlines.
     rateLimit: 2000,
+    globalRateLimit: 2000,
     fetchImpl: async (_, init) => {
       const { method, params, id } = JSON.parse(init.body);
       let result;
       switch (method) {
         case "getGenesisHash":
-          result = GENESIS;
+          result = wrongNetwork ? SYSTEM : GENESIS;
           break;
         case "getAccountInfo":
           if (failDetail && params[0] === first.pubkey)
@@ -437,6 +463,19 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: dimensions });
+  await context.exposeBinding(
+    "signFixture",
+    async ({ frame }, address, chain, wire) => {
+      assert.equal(new URL(frame.url()).origin, base);
+      assert.equal(chain, "solana:devnet");
+      const signer = signers.find((s) => s.address === address);
+      const signed = await partiallySignTransaction(
+        [signer.keyPair],
+        getTransactionDecoder().decode(new Uint8Array(wire)),
+      );
+      return Array.from(getTransactionEncoder().encode(signed));
+    },
+  );
   await context.addInitScript(providers, [
     ["Phantom", primary],
     ["Solflare", backup],
@@ -861,6 +900,34 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#back");
   await click("#discover");
   await shot("02-providers");
+  await p.evaluate(() => {
+    window.delayConnect = true;
+  });
+  await click(".wallet-phantom");
+  await expectText("#wallet-help", "Waiting for wallet approval");
+  assert.equal(
+    await p.evaluate(() => document.activeElement.id),
+    "wallet-close",
+  );
+  await p.keyboard.press("Escape");
+  await click("#discover");
+  await p.evaluate(() => {
+    window.delayConnect = false;
+    window.completeConnect();
+    window.failConnect = true;
+  });
+  assert(await p.isVisible("#wallet-dialog"));
+  assert.equal(await p.inputValue("#account"), "");
+  await click(".wallet-solflare");
+  await expectText("#wallet-error", "Could not connect");
+  assert(
+    !(await text("#wallet-error")).includes("CONNECTION_PROVIDER_INTERNAL"),
+  );
+  assert.equal(await text("#wallet-open"), "Connect wallet");
+  assert.equal(await p.inputValue("#account"), "");
+  await p.evaluate(() => {
+    window.failConnect = false;
+  });
   await p.keyboard.press("Escape");
   await click("#lookup summary");
   await p.fill("#list-address", primary);
@@ -1090,6 +1157,18 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
   await p.setViewportSize(dimensions);
+  // A second signer must not replace the first signer's approval.
+  await p.evaluate(() => {
+    window.alterFirst = true;
+  });
+  await click("#review button[value=confirm]");
+  await expectText("#status", "changed another signature");
+  assert.equal(sends, 2);
+  await p.evaluate(() => {
+    window.alterFirst = false;
+  });
+  await click("#create");
+  await visible("#review");
   failList = true;
   await traceRoutes();
   await click("#review button[value=confirm]");
@@ -1122,6 +1201,25 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await visit();
   await visible("#check-pending");
   await expectText("#role", "Primary");
+  const pendingRaw = () =>
+    p.evaluate((key) => localStorage.getItem(key), PENDING_KEY);
+  const saved = await pendingRaw();
+  assert.equal(
+    JSON.parse(saved).summary,
+    "Review deposit\nVault: " + new URL(p.url()).pathname.split("/").pop(),
+  );
+  await expectText("#pending-context", "Vault");
+  assert((await text("#announcement")).includes("Check pending transaction"));
+  await p.locator("#check-pending").focus();
+  await p.keyboard.press("Enter");
+  await expectText("#status", "Could not verify");
+  assert.equal(await pendingRaw(), saved);
+  assert.equal(sends, 4);
+  await click("#dismiss-notice");
+  assert.equal(
+    await p.evaluate(() => document.activeElement.id),
+    "check-pending",
+  );
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
   await p.fill("#amount", "0.01");
   await click("#confirm-config");
@@ -1425,6 +1523,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   });
   await click("#review button[value=confirm]");
   await expectText("#status", "Wallet rejected");
+  assert(!(await text("#status")).includes("SIGNER_INTERNAL"));
   await expectText("#retry-action", "Review again");
   assert.equal(await p.inputValue("#interest"), "5");
   assert.equal(await p.inputValue("#principal"), "0.1");
@@ -1434,6 +1533,62 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     window.rejectLoan = false;
   });
   await p.setViewportSize(dimensions);
+  const review = async () => {
+    await click("#review-offer");
+    await visible("#review");
+  };
+  const noSend = async (reason) => {
+    await click("#review button[value=confirm]");
+    await expectText("#status", reason);
+    assert.equal(sends, 4);
+    assert.equal(await pendingRaw(), null);
+  };
+  const promptCount = await p.evaluate(() => window.approvals.length);
+  await review();
+  await p.evaluate(() => {
+    document.querySelector("#review-summary dd").textContent = "0 USDC";
+  });
+  await noSend("Review details changed");
+  await review();
+  await p.evaluate(() => {
+    document.querySelector("#principal").value = "0.2";
+  });
+  await noSend("action changed");
+  await p.fill("#principal", "0.1");
+  await review();
+  wrongNetwork = true;
+  await noSend("not Solana devnet");
+  wrongNetwork = false;
+  assert.equal(await p.evaluate(() => window.approvals.length), promptCount);
+  for (const [mode, error] of [
+    ["alterMessage", "changed the transaction message"],
+    ["invalidSignature", "Could not verify the wallet signature"],
+  ]) {
+    await review();
+    await p.evaluate((mode) => {
+      window[mode] = true;
+    }, mode);
+    await noSend(error);
+    await p.evaluate((mode) => {
+      window[mode] = false;
+    }, mode);
+  }
+  await review();
+  await p.evaluate(() => {
+    window.pauseApproval = true;
+  });
+  await click("#review button[value=confirm]");
+  await p.waitForFunction(() => !!window.releaseApproval);
+  wrongNetwork = true;
+  await p.evaluate(() => {
+    window.pauseApproval = false;
+    window.releaseApproval();
+    delete window.releaseApproval;
+  });
+  await expectText("#status", "not Solana devnet");
+  wrongNetwork = false;
+  assert.equal(sends, 4);
+  assert.equal(await pendingRaw(), null);
   await p.evaluate(() => {
     document.querySelector("#review-offer").click();
     document.querySelector("#review-offer").click();
@@ -1579,6 +1734,11 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await p.inputValue("#account"), backup);
   await expectText("#offers-link", "Offers for you (1)");
   await visible("#check-pending");
+  await expectText("#pending-context", "Loan");
+  assert.equal(
+    JSON.parse(await pendingRaw()).summary,
+    "Fund offer\nLoan: " + new URL(p.url()).pathname.split("/").pop(),
+  );
   failPoll = false;
   await click("#check-pending");
   await expectText("#status", "Offer funded.");
@@ -2042,6 +2202,25 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#new-loan");
   await fillOffer();
   await traceRoutes();
+  // Storage failure blocks review before wallet approval, without clearing inputs.
+  const prompts = await p.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    window.restoreStorage = () => {
+      Storage.prototype.setItem = setItem;
+    };
+    Storage.prototype.setItem = () => {
+      throw Error("STORAGE_INTERNAL");
+    };
+    return window.approvals.length;
+  });
+  await click("#review-offer");
+  await expectText("#status", "Allow site storage");
+  assert(!(await text("#status")).includes("STORAGE_INTERNAL"));
+  assert(!(await p.isVisible("#review")));
+  assert.equal(await p.evaluate(() => window.approvals.length), prompts);
+  assert.equal(await p.inputValue("#principal"), "0.12");
+  await p.evaluate(() => window.restoreStorage());
+  await click("#dismiss-notice");
   // Lost broadcast response. Check the original signature, never resubmit
   // until the failed outcome has actually been established.
   failSubmission = true;
@@ -2053,6 +2232,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectRoutes();
   assert.equal(await p.inputValue("#principal"), "0.12");
   assert(!(await p.isVisible("#retry-action")));
+  await shot("mobile-pending-review");
   await click("#check-pending");
   await expectText("#status", "Previous transaction failed");
   assert.equal(sends, 14);
@@ -2119,6 +2299,38 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#loan-actions", "Claim collateral");
   await settle("Claim collateral", "Defaulted");
   assert.equal(sends, 18);
+
+  // A saved creation can be checked from elsewhere without a forced redirect.
+  const currentPage = p.url();
+  const recoveredRecord = {
+    signature: "1".repeat(64),
+    lastValidBlockHeight: 100,
+    summary: "Create loan offer\nLoan: " + mobileLoan.pubkey,
+  };
+  await p.evaluate(
+    ([key, record]) => localStorage.setItem(key, JSON.stringify(record)),
+    [PENDING_KEY, recoveredRecord],
+  );
+  await visit();
+  await expectText("#pending-context", "Loan");
+  // Phantom exposes the original account again, not the previously switched
+  // account. Recovery must not depend on reconnecting a different signer.
+  await p.waitForFunction(() => window.connectionRequests.length === 1);
+  assert.equal(await p.inputValue("#account"), "");
+  await click("#check-pending");
+  await expectText("#recovered", "Open loan");
+  assert.equal(
+    await p.getAttribute("#recovered", "href"),
+    "/loans/" + mobileLoan.pubkey,
+  );
+  assert.equal(p.url(), currentPage);
+  assert.equal(await pendingRaw(), null);
+  await click("#recovered");
+  await visible("#loan-details");
+  assert.equal(new URL(p.url()).pathname, "/loans/" + mobileLoan.pubkey);
+  await sameDocument();
+  assert.equal(sends, 18);
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
   console.log(
     "Explicit document visits and reloads:",
     expectedDocuments,

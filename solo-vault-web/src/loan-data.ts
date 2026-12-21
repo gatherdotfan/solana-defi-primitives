@@ -535,6 +535,6 @@ export async function simulateLoan(
     throw error;
   }
   const simulated = await rpc.simulate(prepared.transaction, false);
-  if (simulated.err) throw failure();
+  if (simulated.err !== null) throw failure();
   return { prepared, simulated };
 }

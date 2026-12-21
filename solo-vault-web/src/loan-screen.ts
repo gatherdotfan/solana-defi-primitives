@@ -5,7 +5,7 @@ import {
   offerOrder,
   type LoanOrder,
 } from "./loan-sort";
-import { address, type Address } from "@solana/kit";
+import { address, isAddress, type Address } from "@solana/kit";
 import { explorer, SYSTEM } from "./vault";
 import { DevnetRpc } from "./rpc";
 import { sol, short, type Rows } from "./display";
@@ -557,13 +557,13 @@ function setup(s: Screen) {
     s.run(async () => {
       const pt = kind("principal-asset"),
         ct = kind("collateral-asset");
-      const allowed =
-        choice("audience") === "restricted"
-          ? address(field("allowed-lender").value.trim())
-          : SYSTEM;
+      const restricted = choice("audience") === "restricted";
+      const allowed = restricted
+        ? field("allowed-lender").value.trim()
+        : SYSTEM;
       check(
-        allowed !== SYSTEM || choice("audience") === "public",
-        "Select a valid lender.",
+        isAddress(allowed) && (!restricted || allowed !== SYSTEM),
+        "Enter a valid lender address.",
       );
       const principal = units(field("principal").value, pt);
       const bps = parseRate(field("interest").value);
@@ -1176,7 +1176,9 @@ export async function showLoans(
       node(
         "p",
         (r.page === "loan" || keepList ? "Checking loan status… " : "") +
-          (err instanceof Error ? err.message : "Could not load loans."),
+          (err instanceof Error && err.name === "Error"
+            ? err.message
+            : "Could not verify loan data. Refresh and try again."),
       ),
       button("Try again", s.refresh, "text"),
     );

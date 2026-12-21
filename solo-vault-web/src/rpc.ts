@@ -28,6 +28,19 @@ export type Account = {
   lamports: number;
   data: [string, string];
 };
+export class UnsuccessfulTransaction extends Error {
+  constructor(
+    readonly signature: string,
+    outcome: "failed" | "expired",
+  ) {
+    super(
+      outcome === "failed"
+        ? "Transaction failed on devnet. Review the details before trying again."
+        : "Transaction expired without confirmation. Review a new transaction.",
+    );
+  }
+}
+
 export class DevnetRpc {
   // A lagging RPC replica must not replace a confirmed result with older data.
   private confirmedSlot = 0;
@@ -46,6 +59,10 @@ export class DevnetRpc {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         signal: AbortSignal.timeout(30_000),
+      }).catch(() => {
+        throw new Error(
+          "Devnet connection failed or reached its timeout. Check your connection and try again.",
+        );
       });
       if (
         response.status === 429 &&
@@ -61,15 +78,27 @@ export class DevnetRpc {
         throw new Error(
           `Devnet RPC returned HTTP ${response.status}. Try again later.`,
         );
-      const body = await response.json();
-      if (body.error) throw new Error(`${method}: ${body.error.message}`);
+      const body = await response.json().catch(() => null);
+      if (body?.error)
+        throw new Error(
+          "Devnet could not process this request. Refresh and try again.",
+        );
+      if (
+        body?.jsonrpc !== "2.0" ||
+        body.id !== 1 ||
+        !Object.hasOwn(body, "result")
+      )
+        throw new Error("Invalid response from devnet. Try again shortly.");
       return body.result as T;
     }
     throw new Error("Devnet RPC rate limit. Try again later.");
   }
-  async assertDevnet(expected: Address = PROGRAM) {
+  async assertNetwork() {
     if ((await this.call<string>("getGenesisHash")) !== GENESIS)
       throw new Error("Refusing to transact: RPC is not Solana devnet.");
+  }
+  async assertDevnet(expected: Address = PROGRAM) {
+    await this.assertNetwork();
     const program = await this.account(expected);
     if (!program?.executable)
       throw new Error(
@@ -160,6 +189,13 @@ export class DevnetRpc {
     const { value } = await this.call<{
       value: { blockhash: string; lastValidBlockHeight: number };
     }>("getLatestBlockhash", [{ commitment: "confirmed" }]);
+    if (
+      !Number.isSafeInteger(value.lastValidBlockHeight) ||
+      value.lastValidBlockHeight < 0
+    )
+      throw new Error(
+        "Devnet returned an invalid transaction lifetime. Review again.",
+      );
     const message = appendTransactionMessageInstructions(
       instructions,
       setTransactionMessageLifetimeUsingBlockhash(
@@ -188,9 +224,9 @@ export class DevnetRpc {
         ),
       );
       const estimate = await this.simulate(provisional, false);
-      if (estimate.err)
+      if (estimate.err !== null)
         throw new Error(
-          `Simulation failed: ${JSON.stringify(estimate.err)}\n${estimate.logs?.join("\n") ?? ""}`,
+          "Simulation failed: Check the account, amount and network costs. Nothing was sent.",
         );
       if (!estimate.unitsConsumed || !estimate.loadedAccountsDataSize)
         throw new Error("RPC did not return resource estimates.");
@@ -225,48 +261,59 @@ export class DevnetRpc {
     signature: string,
     lastValidBlockHeight: number,
   ): Promise<"confirmed" | "failed" | "pending" | "expired"> {
-    const lookup = async () =>
-      (
-        await this.call<{
-          value: ({
-            err: unknown;
-            confirmationStatus: string;
-            slot?: number;
-          } | null)[];
-        }>("getSignatureStatuses", [
-          [signature],
-          { searchTransactionHistory: true },
-        ])
-      ).value[0];
-    const classify = (status: Awaited<ReturnType<typeof lookup>>) => {
+    const invalid = () =>
+      new Error(
+        "Devnet could not verify the transaction status. Check again before retrying.",
+      );
+    const lookup = async () => {
+      const result = await this.call<{
+        value: ({
+          err: unknown;
+          confirmationStatus: string;
+          slot?: number;
+        } | null)[];
+      }>("getSignatureStatuses", [
+        [signature],
+        { searchTransactionHistory: true },
+      ]);
+      if (!Array.isArray(result?.value) || result.value.length !== 1)
+        throw invalid();
+      const status = result.value[0];
+      // Only an explicit null means history has no entry. Malformed replies
+      // must never clear a pending record or authorize another submission.
+      if (status === null) return "absent";
       if (
-        status?.confirmationStatus === "confirmed" ||
-        status?.confirmationStatus === "finalized"
-      ) {
-        if (
-          !status.err &&
-          status.slot !== undefined &&
-          Number.isSafeInteger(status.slot)
-        )
-          this.confirmedSlot = Math.max(this.confirmedSlot, status.slot);
-        return status.err ? ("failed" as const) : ("confirmed" as const);
+        !status ||
+        !["processed", "confirmed", "finalized"].includes(
+          status.confirmationStatus,
+        ) ||
+        (status.slot !== undefined &&
+          (!Number.isSafeInteger(status.slot) || status.slot < 0)) ||
+        (status.err !== null &&
+          typeof status.err !== "string" &&
+          typeof status.err !== "object")
+      )
+        throw invalid();
+      if (status.confirmationStatus === "processed") return "pending";
+      if (status.err !== null) {
+        if (Array.isArray(status.err) || !Object.keys(status.err).length)
+          throw invalid();
+        return "failed";
       }
-      return "pending" as const;
+      if (status.slot !== undefined)
+        this.confirmedSlot = Math.max(this.confirmedSlot, status.slot);
+      return "confirmed";
     };
     const first = await lookup();
-    if (classify(first) !== "pending") return classify(first);
-    // Never call a merely processed transaction expired. Recheck history after
-    // finalized height passes expiry before declaring an absent transaction expired.
-    if (
-      !first &&
-      (await this.call<number>("getBlockHeight", [
-        { commitment: "finalized" },
-      ])) > lastValidBlockHeight
-    ) {
-      const final = await lookup();
-      return final ? classify(final) : "expired";
-    }
-    return "pending";
+    if (first !== "absent") return first;
+    const height = await this.call<number>("getBlockHeight", [
+      { commitment: "finalized" },
+    ]);
+    if (!Number.isSafeInteger(height) || height < 0) throw invalid();
+    if (height <= lastValidBlockHeight) return "pending";
+    // Recheck history after finalized height passes expiry.
+    const final = await lookup();
+    return final === "absent" ? "expired" : final;
   }
   async send(
     transaction: Transaction,
@@ -277,9 +324,9 @@ export class DevnetRpc {
     assertIsFullySignedTransaction(transaction);
     const signature = getSignatureFromTransaction(transaction);
     const sim = await this.simulate(transaction);
-    if (sim.err)
+    if (sim.err !== null)
       throw new Error(
-        `Simulation rejected: ${JSON.stringify(sim.err)}\n${sim.logs?.join("\n") ?? ""}`,
+        "Simulation rejected the signed transaction. Nothing was sent. Check the latest details and review again.",
       );
     beforeBroadcast?.(signature);
     try {
@@ -294,9 +341,9 @@ export class DevnetRpc {
       ]);
       if (returned !== signature)
         throw new Error("RPC returned an unexpected signature.");
-    } catch (error) {
+    } catch {
       throw new Error(
-        `Submission could not be confirmed. Check transaction ${signature} before retrying. ${error instanceof Error ? error.message : String(error)}`,
+        `Submission could not be confirmed. Check transaction ${signature} before retrying.`,
       );
     }
     onSubmitted?.();
@@ -308,15 +355,14 @@ export class DevnetRpc {
           lastValidBlockHeight,
         );
         if (outcome === "confirmed") return signature;
-        if (outcome === "failed")
-          throw new Error("Confirmed transaction failure.");
-        if (outcome === "expired")
-          throw new Error("Transaction expired without confirmation.");
+        if (outcome !== "pending")
+          throw new UnsuccessfulTransaction(signature, outcome);
       }
       throw new Error("Confirmation timed out.");
     } catch (error) {
+      if (error instanceof UnsuccessfulTransaction) throw error;
       throw new Error(
-        `Transaction ${signature}: ${error instanceof Error ? error.message : String(error)} Check its status before creating another transaction.`,
+        `Transaction ${signature}: Check its status before creating another transaction.`,
       );
     }
   }
