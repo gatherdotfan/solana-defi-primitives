@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p artifacts
+rm -f artifacts/verified.sha256 artifacts/verified.json artifacts/verification-input.json
+trap 'rm -f artifacts/verified.sha256 artifacts/verified.json' ERR
 source scripts/profile.sh
 export CARGO_TERM_COLOR=never PYTHONDONTWRITEBYTECODE=1
 export LAKE="${LAKE:-lake}" NO_DNA=1
 unset CARGO_TARGET_DIR
-mkdir -p artifacts
-rm -f artifacts/verified.sha256
+python3 scripts/verification-record.py start
 for tool in cargo rustc solana-test-validator solana-keygen python3 curl shasum "$LAKE"; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
@@ -64,6 +66,7 @@ done
 scripts/local-validator.sh | tee artifacts/validator.txt
 python3 scripts/validator-results.py artifacts/validator.txt artifacts/validator-results.json
 scripts/squads-validator.sh | tee artifacts/squads-validator.txt
+python3 scripts/squads-results.py artifacts/squads-results.json "$LOAN_PROFILE"
 shasum -a 256 -c artifacts/candidate.sha256
-cp artifacts/candidate.sha256 artifacts/verified.sha256
+python3 scripts/verification-record.py finish
 echo "PASS $LOAN_PROFILE verification"

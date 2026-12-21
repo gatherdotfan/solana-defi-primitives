@@ -2,6 +2,7 @@
 # Disposable loopback validator only; never reads the user's Solana CLI config.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+rm -f artifacts/squads-results.json
 source scripts/profile.sh
 for tool in cargo cargo-build-sbf solana-test-validator solana-keygen curl python3; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
@@ -85,3 +86,4 @@ for _ in $(seq 1 90); do
 done
 [[ "$ready" == true ]] || { echo 'Validator readiness timeout' >&2; exit 1; }
 node tests/squads/lifecycle.mjs "$port" | tee "$run_dir/lifecycle.log"
+python3 scripts/squads-results.py artifacts/squads-results.json "$LOAN_PROFILE"

@@ -64,7 +64,7 @@ Run both profiles as documented in `VERIFICATION.md`. Each full run includes:
 - 17 Rust tests for each of two pinned Token binaries, including 2,368 total
   differential comparisons and the required acceptance/rejection histogram.
 - 35 Lean theorem dependency audits; no proof placeholders or custom axioms.
-- Six verification-gate tests, including deletion of mandatory proof declarations,
+- Eleven verification-gate tests, including deletion of mandatory proof declarations,
   corrupted validator transcripts and removal of required release hashes.
 - 46 submitted lifecycle transactions: 34 successes and 12 exact rejections,
   with executable identity and rollback checks.
@@ -82,9 +82,10 @@ The matrix asserts exact principal, fee, repayment and collateral deltas;
 permanent receipt fields; and Loan execution at CPI depth 2. Multisigs are created
 with threshold two using actual Squads instructions. Vault indices 0 and 7 cover
 both rent-collector layouts, and a separate index-3 vault covers the timelock.
-The largest observed transaction was 912 bytes and the largest observed compute
-use was 76,324 CU in the devnet-profile run. These are measurements of these cases,
-not universal limits or performance guarantees.
+The initial devnet run observed 912 bytes and 76,324 CU at peak; the independent
+auditor later observed 83,826 CU. Generated keys and PDA derivations vary between
+runs. These historical measurements are not resource caps; each run records
+current measurements and enforces the transaction packet and compute budgets.
 
 Static program lint completed with no unresolved high/critical findings. Four
 critical-rule fingerprints were verified as false positives: every CPI target is
@@ -112,3 +113,12 @@ lifecycle checks are still required. Mainnet is out of scope.
 Verification launchers stop their own validators and remove their keys and ledgers.
 Before handoff, temporary build outputs and test dependencies are removed from the
 worktree after recording evidence. Shared wallets and unrelated worktrees are retained.
+
+
+## Verification-only release-audit fixes
+
+The ordered Squads evidence gate, early success-marker invalidation, revision and
+profile binding, and complete custody/receipt assertions are documented in the
+release-audit follow-up section of `VERIFICATION.md`. They address both low findings
+and promote the auditor's supplemental accounting checks into permanent tests.
+No production Rust, Lean, build configuration or pinned ELF hash changes.

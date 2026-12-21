@@ -49,6 +49,7 @@ const snapshot = async (keys) =>
             lamports: k.equals(payer.publicKey) ? 0 : x.lamports,
             data: x.data.toString("base64"),
             executable: x.executable,
+            rentEpoch: x.rentEpoch,
           }
         : null;
     }),
@@ -111,10 +112,30 @@ async function send(label, instructions, signers = [], expected = null) {
     );
     assert.deepEqual(await snapshot(writable), before, `${label} rollback`);
   }
+  let observedStatus;
+  for (let i = 0; i < 30; i++) {
+    observedStatus = (
+      await c.getSignatureStatuses([sig], { searchTransactionHistory: true })
+    ).value[0];
+    if (
+      observedStatus &&
+      ["confirmed", "finalized"].includes(observedStatus.confirmationStatus)
+    )
+      break;
+    await sleep(100);
+  }
+  assert(
+    observedStatus &&
+      ["confirmed", "finalized"].includes(observedStatus.confirmationStatus),
+  );
+  assert.deepEqual(observedStatus.err, result.value.err);
+  assert.equal(observedStatus.slot, detail.slot);
   evidence.push({
     label,
     signature: sig,
-    confirmationStatus: "confirmed",
+    status: observedStatus,
+    slot: detail.slot,
+    rollbackChecked: expected !== null,
     error: result.value.err,
     bytes: bytes.length,
     units: detail.meta.computeUnitsConsumed,
@@ -407,6 +428,26 @@ await tokens(revenue, 0n);
 const squads = [await makeSquad(0), await makeSquad(7)];
 let id = 1n;
 const completed = [];
+const custodyReceiptsChecked = [];
+const liveRent = BigInt(await c.getMinimumBalanceForRentExemption(224));
+const receiptRent = BigInt(await c.getMinimumBalanceForRentExemption(144));
+assert(liveRent >= receiptRent);
+const pendingRefund = liveRent - receiptRent;
+async function checkTokenCustody(loan, amount, lamports) {
+  const info = await c.getAccountInfo(ata(loan));
+  assert(info && info.owner.equals(TOKEN_PROGRAM_ID) && !info.executable);
+  const bytes = info.data;
+  assert.equal(bytes.length, 165);
+  assert(bytes.subarray(0, 32).equals(mint.toBuffer()));
+  assert(bytes.subarray(32, 64).equals(loan.toBuffer()));
+  assert.equal(bytes.readBigUInt64LE(64), amount);
+  assert.equal(bytes.readUInt32LE(72), 0);
+  assert.equal(bytes[108], 1);
+  assert.equal(bytes.readUInt32LE(109), 0);
+  assert.equal(bytes.readBigUInt64LE(121), 0n);
+  assert.equal(bytes.readUInt32LE(129), 0);
+  assert.equal(info.lamports, lamports);
+}
 for (const role of ["borrower", "lender"])
   for (const pt of [0, 1])
     for (const ct of [0, 1]) {
@@ -418,7 +459,7 @@ for (const role of ["borrower", "lender"])
         lender = role === "lender" ? s.vault : wallet.publicKey;
       const seed = Buffer.alloc(8);
       seed.writeBigUInt64LE(id);
-      const [loan] = PublicKey.findProgramAddressSync(
+      const [loan, bump] = PublicKey.findProgramAddressSync(
         [Buffer.from("solo-loan"), borrower.toBuffer(), seed],
         program,
       );
@@ -436,6 +477,13 @@ for (const role of ["borrower", "lender"])
       };
       if (ct) await tokens(loan, 0n);
       const label = `${role} principal=${pt} collateral=${ct}`;
+      assert.equal(await c.getAccountInfo(loan), null);
+      const borrowerSolBefore = await value(borrower, false);
+      const borrowerCollateralBefore = await value(borrower, ct);
+      const custodyLamports = ct
+        ? (await c.getAccountInfo(ata(loan))).lamports
+        : 0;
+      if (ct) await checkTokenCustody(loan, 0n, custodyLamports);
       if (role === "borrower")
         await via(
           s,
@@ -444,7 +492,24 @@ for (const role of ["borrower", "lender"])
           d.id === 1n,
         );
       else await send(label + " create", [instruction(d, 0)], [wallet]);
-      assert.equal((await c.getAccountInfo(loan)).data[9], 0);
+      const opened = await c.getAccountInfo(loan);
+      assert(opened.owner.equals(program) && !opened.executable);
+      assert.equal(opened.data.length, 224);
+      assert.equal(opened.data.subarray(0, 8).toString(), "SOLOLOAN");
+      assert.equal(opened.data[8], bump);
+      assert.equal(opened.data[9], 0);
+      assert.equal(opened.data.readBigUInt64LE(144), liveRent);
+      assert(opened.data.subarray(192, 224).equals(borrower.toBuffer()));
+      assert.equal(BigInt(opened.lamports), liveRent + (ct ? 0n : 20_000_000n));
+      assert.equal(
+        (await value(borrower, false)) - borrowerSolBefore,
+        -liveRent - (ct ? 0n : 20_000_000n),
+      );
+      assert.equal(
+        (await value(borrower, ct)) - borrowerCollateralBefore,
+        -20_000_000n - (ct ? 0n : liveRent),
+      );
+      if (ct) await checkTokenCustody(loan, 20_000_000n, custodyLamports);
       const beforeFund = await Promise.all([
         value(borrower, pt),
         value(lender, pt),
@@ -453,7 +518,20 @@ for (const role of ["borrower", "lender"])
       if (role === "lender")
         await via(s, instruction(d, 3, s.q, s.index), label + " fund");
       else await send(label + " fund", [instruction(d, 3)], [wallet]);
-      assert.equal((await c.getAccountInfo(loan)).data[9], 1);
+      const funded = await c.getAccountInfo(loan);
+      assert(funded.owner.equals(program) && !funded.executable);
+      assert.equal(funded.lamports, opened.lamports);
+      const activation = funded.data.readBigInt64LE(128);
+      const maturity = funded.data.readBigInt64LE(136);
+      assert(activation > 0n && activation < d.deadline);
+      assert.equal(maturity, activation + 600n);
+      const expectedActive = Buffer.from(opened.data);
+      expectedActive[9] = 1;
+      lender.toBuffer().copy(expectedActive, 48);
+      expectedActive.writeBigInt64LE(activation, 128);
+      expectedActive.writeBigInt64LE(maturity, 136);
+      assert.deepEqual(funded.data, expectedActive);
+      if (ct) await checkTokenCustody(loan, 20_000_000n, custodyLamports);
       const afterFund = await Promise.all([
         value(borrower, pt),
         value(lender, pt),
@@ -487,11 +565,29 @@ for (const role of ["borrower", "lender"])
         20_000_000n - (pt === ct ? 9_000_000n : 0n),
       );
       completed.push(label);
-      const state = (await c.getAccountInfo(loan)).data;
-      assert(state.subarray(16, 48).equals(borrower.toBuffer()));
-      assert(state.subarray(48, 80).equals(lender.toBuffer()));
+      const terminal = await c.getAccountInfo(loan);
+      assert(terminal.owner.equals(program) && !terminal.executable);
+      const state = terminal.data;
       assert.equal(state.length, 144);
-      assert.equal(state.subarray(0, 8).toString(), "SOLOEND1");
+      const timestamp = state.readBigInt64LE(88);
+      assert(timestamp >= activation && timestamp < maturity);
+      const expectedReceipt = Buffer.alloc(144);
+      expectedReceipt.write("SOLOEND1");
+      expectedReceipt[8] = bump;
+      expectedReceipt[9] = 4;
+      expectedReceipt[10] = pt;
+      expectedReceipt[11] = ct;
+      borrower.toBuffer().copy(expectedReceipt, 16);
+      lender.toBuffer().copy(expectedReceipt, 48);
+      expectedReceipt.writeBigUInt64LE(d.id, 80);
+      expectedReceipt.writeBigInt64LE(timestamp, 88);
+      borrower.toBuffer().copy(expectedReceipt, 96);
+      expectedReceipt.writeBigUInt64LE(pendingRefund, 128);
+      // Ordinary repayment leaves no pending USDC; reserved bytes remain zero.
+      assert.deepEqual(state, expectedReceipt);
+      assert.equal(BigInt(terminal.lamports), receiptRent + pendingRefund);
+      if (ct) await checkTokenCustody(loan, 0n, custodyLamports);
+      custodyReceiptsChecked.push(label);
     }
 // Timelocked governance uses actual on-chain time and retries the same proposal.
 const delayed = await makeSquad(3, 10),
@@ -556,6 +652,7 @@ const report = {
   ),
   scenarios: completed.length,
   completed,
+  custodyReceiptsChecked,
   transactions: evidence.length,
   success: evidence.filter((x) => !x.error).length,
   rejections: evidence.filter((x) => x.error).length,

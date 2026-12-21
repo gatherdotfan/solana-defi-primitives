@@ -2,7 +2,7 @@
 
 Run `LAKE=/absolute/path/to/lean-4.36.0/bin/lake scripts/verify.sh` from this directory or pass `LAKE` in the environment. The script is fail closed. It pins Rust 1.100.0, Solana cargo-build-sbf 4.1.0 with platform-tools 1.54 and sBPF rustc 1.89.0, solana-test-validator 4.1.2, Lean 4.36.0, Cargo lockfiles, LiteSVM 0.18.4, Pinocchio 0.12.0, and SHA-256 checked Token and ATA ELF fixtures. It checks formatting, Clippy with warnings denied, builds both sBPF programs, runs the full Rust suite against two classic Token binaries, builds Lean, audits all theorem dependencies, and runs an isolated loopback validator. The validator uses in-memory transaction keys and a disposable ledger. It removes its run directory when complete.
 
-The script writes candidate hashes at the start and verified hashes only after every required gate passes. It clears an earlier verified marker before starting. Check the final `PASS local verification` or `PASS devnet verification` line for the selected profile and `artifacts/verified.sha256`. The Rust `cdylib` and `rlib` dual crate type causes a Solana build warning that LTO is disabled for this candidate. This is disclosed in the audit and must be considered when freezing a production artifact.
+The script writes candidate hashes at the start and verified hashes only after every required gate passes. It clears earlier `verified.sha256`, `verified.json` and input identity records before profile parsing or any other gate. An invalid profile therefore cannot leave a previous success marker. Check the final `PASS local verification` or `PASS devnet verification` line for the selected profile and `artifacts/verified.sha256`. The Rust `cdylib` and `rlib` dual crate type causes a Solana build warning that LTO is disabled for this candidate. This is disclosed in the audit and must be considered when freezing a production artifact.
 
 Historical local-only evidence: the checked candidate source revision was `d740cafd80cd4b62d6f8af869cc7a0bbd69bfdbb`; the later documentation commit changes no compiled source. That historical verification evidence was captured in `artifacts/verified.sha256` with program ELF `647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9` and CPI fixture ELF `17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad`. The verification script reran after the documentation commit and matched both ELF hashes. Earlier test output from prior candidate binaries is historical and cannot certify this hash.
 
@@ -62,3 +62,47 @@ The SDK creates real multisig accounts, stores vault transactions, creates propo
 The output is `artifacts/squads-results.json`. Keys are generated only in memory (the launcher's local faucet key is confined to its disposable directory). The validator and ledger are removed by traps on success or failure. Shared devnet wallet files are never read by either verification script. These local runs do not establish live devnet landing, wallet UI behavior, every Squads policy combination, future Squads upgrades, or Rust-to-Lean refinement.
 
 Network constants now live in a separate module. Although the default constants and lifecycle logic are unchanged, this source organization changes the default ELF hash too. Both new hashes require independent reproduction; historical binary approval must not be reused for this candidate.
+
+## Release-audit follow-up at 391437a
+
+The full gate requires committed, clean scoped source in a Git worktree. For a
+clean `git archive` export, set `SOURCE_REVISION` to the full archived commit:
+
+```sh
+export SOURCE_REVISION=<full-40-character-archived-commit>
+LOAN_PROFILE=devnet LAKE=/path/to/lean-4.36.0/bin/lake scripts/verify.sh
+LOAN_PROFILE=local LAKE=/path/to/lean-4.36.0/bin/lake scripts/verify.sh
+```
+
+In a Git checkout the revision is obtained from HEAD and any supplied revision
+must match. Archive revision attribution is supplied by the exporting caller;
+the runner also fingerprints every source input, including executable bits,
+excluding only build/cache/artifact directories. `artifacts/verified.json` binds
+success to profile, revision, source-tree digest, a unique run ID, timestamps,
+binary hashes and evidence hashes. Inputs are compared again before success.
+Consumers must require exit zero, the matching final `PASS <profile> verification`
+line, and matching `verified.json`/`verified.sha256`; an old copied marker is not a
+fresh verification. Copy both records before switching profiles.
+
+`scripts/squads-results.py` checks a separate ordered 103-row manifest. The
+standalone Squads launcher and full verifier both require this gate. Every row
+must match its label, exact error/index, Loan CPI presence, RPC-observed
+confirmed/finalized status and slot, rollback check, packet bound and compute
+budget. Counts are fixed at 97 successes and six rejections. Signatures must be
+unique. All eight scenario and custody/receipt assertion completions are required.
+Missing, substituted, reordered and duplicate evidence, altered errors/statuses,
+missing CPI, incomplete custody coverage and the original 102/97/5 reproduction
+are covered by permanent controls. There are now 11 verification-gate tests.
+
+The real-Squads matrix additionally checks create-side borrower SOL/token debits,
+loan rent and collateral custody, token custody fields, unchanged custody through
+funding, the full active-state transition, and all 144 terminal receipt bytes.
+Receipt timestamps must fall inside the funded term; rent payer, ID, bump, asset
+tags, reserved bytes, pending refund, zero pending USDC and retained rent are
+checked. Native/token collateral custody is empty after ordinary repayment.
+
+These are verification-only changes. Rust program sources, Lean sources, build
+configuration and all release-manifest entries remain unchanged from 391437a.
+Compute usage varies with generated keys and PDA derivations: historical observed
+peaks (including the auditor's 83,826 CU) are not caps. Current per-transaction
+measurements remain in the evidence and must fit the explicit transaction budget.

@@ -4,6 +4,11 @@ import json
 from pathlib import Path
 import re
 import unittest
+import copy
+import os
+import shutil
+import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -18,9 +23,102 @@ def load(name):
 axioms = load('axioms')
 validator = load('validator-results')
 release = load('check-release')
+squads = load('squads-results')
+record = load('verification-record')
 
 
 class VerificationGates(unittest.TestCase):
+    def squads_report(self, profile='devnet'):
+        pins = json.loads((ROOT / 'profiles/release-hashes.json').read_text())
+        rows = [dict(row, signature=f'test-signature-{i}',
+                     status={'confirmationStatus': 'confirmed', 'err': row['error'], 'slot': i},
+                     slot=i, rollbackChecked=row['error'] is not None, bytes=500, units=1000)
+                for i, row in enumerate(squads.EXPECTED, 1)]
+        return dict(profile=profile, programSha256=pins[profile]['program/target/deploy/solo_loan.so'],
+                    squadsPin=json.loads((ROOT / 'fixtures/squads-devnet.json').read_text()),
+                    scenarios=8, completed=squads.SCENARIOS, custodyReceiptsChecked=squads.SCENARIOS,
+                    transactions=103, success=97, rejections=6, evidence=rows)
+
+    def test_squads_valid_and_profile_binding(self):
+        for profile in ('local', 'devnet'):
+            self.assertTrue(squads.validate(self.squads_report(profile), profile)['passed'])
+        with self.assertRaises(ValueError):
+            squads.validate(self.squads_report(), 'local')
+
+    def test_squads_every_omission_duplicate_and_swap_rejected(self):
+        for i in range(103):
+            report = self.squads_report()
+            del report['evidence'][i]
+            with self.assertRaises(ValueError):
+                squads.validate(report, 'devnet')
+            report = self.squads_report()
+            report['evidence'][i]['signature'] = report['evidence'][(i + 1) % 103]['signature']
+            with self.assertRaises(ValueError):
+                squads.validate(report, 'devnet')
+        report = self.squads_report()
+        report['evidence'][9], report['evidence'][11] = report['evidence'][11], report['evidence'][9]
+        with self.assertRaises(ValueError):
+            squads.validate(report, 'devnet')
+        report = self.squads_report()
+        del report['evidence'][9]
+        report.update(transactions=102, rejections=5)
+        with self.assertRaises(ValueError):
+            squads.validate(report, 'devnet')
+
+    def test_squads_errors_status_and_invocations_required(self):
+        for i in range(103):
+            original = self.squads_report()
+            substitutions = {'label': 'substituted', 'loanCpi': not original['evidence'][i]['loanCpi'],
+                             'error': {'InstructionError': [1, {'Custom': 999}]},
+                             'status': {'confirmationStatus': 'processed', 'err': None, 'slot': i + 1},
+                             'rollbackChecked': not original['evidence'][i]['rollbackChecked'], 'slot': -1}
+            for field, value in substitutions.items():
+                report = copy.deepcopy(original)
+                report['evidence'][i][field] = value
+                with self.assertRaises(ValueError):
+                    squads.validate(report, 'devnet')
+        for error in [None, {'InstructionError': [1, {'Custom': 6005}]}, {'InstructionError': [0, {'Custom': 6008}]}]:
+            report = self.squads_report()
+            report['evidence'][9]['error'] = error
+            report['evidence'][9]['status']['err'] = error
+            with self.assertRaises(ValueError):
+                squads.validate(report, 'devnet')
+        for field in ('completed', 'custodyReceiptsChecked'):
+            report = self.squads_report()
+            report[field] = report[field][:-1]
+            with self.assertRaises(ValueError):
+                squads.validate(report, 'devnet')
+
+    def test_invalid_profile_removes_all_previous_success_markers(self):
+        with tempfile.TemporaryDirectory(prefix='loan-marker-control-') as name:
+            root = Path(name)
+            (root / 'scripts').mkdir()
+            (root / 'artifacts').mkdir()
+            for script in ('verify.sh', 'profile.sh'):
+                shutil.copyfile(ROOT / 'scripts' / script, root / 'scripts' / script)
+            markers = ['verified.sha256', 'verified.json', 'verification-input.json']
+            for marker in markers:
+                (root / 'artifacts' / marker).write_text('prior-success')
+            result = subprocess.run(['bash', 'scripts/verify.sh'], cwd=root,
+                                    env=dict(os.environ, LOAN_PROFILE='unsupported'), capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(all(not (root / 'artifacts' / marker).exists() for marker in markers))
+
+    def test_success_identity_binds_revision_profile_and_source(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix='loan-identity-control-') as name:
+            root = Path(name) / 'solo-loan'
+            root.mkdir()
+            (root / 'source.rs').write_text('original')
+            with patch.dict(os.environ, SOURCE_REVISION='a' * 40, LOAN_PROFILE='devnet'):
+                first = record.identity(root)
+                with patch.dict(os.environ, LOAN_PROFILE='local'):
+                    self.assertNotEqual(first, record.identity(root))
+                with patch.dict(os.environ, SOURCE_REVISION='b' * 40):
+                    self.assertNotEqual(first, record.identity(root))
+                (root / 'source.rs').write_text('changed')
+                self.assertNotEqual(first, record.identity(root))
+
     def test_release_manifest_cannot_omit_hashes(self):
         pins = json.loads((ROOT / 'profiles/release-hashes.json').read_text())
         for profile in ('local', 'devnet'):
