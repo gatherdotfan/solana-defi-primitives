@@ -1,7 +1,8 @@
 # Solo Loan devnet release candidate
 
-Status: sBPF v3 compatibility candidate awaiting verification/release decision; not deployed. The candidate is
-on `codex/solo-loan-devnet`, based on `7cd61b31fac6c6b7f7aad430b4d9fe8e695e4d72`.
+Status: sBPF v3 compatibility candidate verified in both profiles; awaiting release decision, not deployed.
+The compatibility candidate is on `codex/loan-sbpfv3-devnet`, based on the merged
+`codex/solo-loan-devnet` release.
 Only `solo-loan/` changes are in scope. All other contracts are excluded.
 
 ## Immutable devnet identities
@@ -169,3 +170,15 @@ were initialized in transaction
 `4LHZMJVmobEyUNJEPgPWa3SDzgTc9jdc2soB6ARgr41nMMcGigxqvL12rZjLDKef5j6mEo6QJebS66nngCUBmoTC`.
 Upgrade authority remains assigned to the existing deployer when a deployment
 is eventually authorized; no authority has been revoked.
+
+## Compatibility candidate verification
+
+Both complete profiles passed at `21f7678f0e615e741f19f689af288bbef5ce11ac` on
+2026-12-21 UTC. Each profile passed 34 Rust executions, 2,368 differential
+comparisons with zero disagreements, 35 Lean theorem audits, 17 verification-gate
+tests, 46 lifecycle transactions and 103 real Squads transactions on disposable
+local validators. Formatting, Clippy and pinned binary checks passed.
+Production Rust and Lean files are unchanged from `e63b384`. These results do not
+constitute live devnet lifecycle verification or an independent audit of the new
+executable. The historical v0 release was merged and pushed to main at
+`5fbc4c795649f470a3d86b642bdf3bfedb14bb59`; the v3 candidate awaits a release decision.
