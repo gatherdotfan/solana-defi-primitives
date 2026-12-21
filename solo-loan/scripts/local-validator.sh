@@ -2,6 +2,7 @@
 # Disposable loopback validator only; never reads the user's Solana CLI config.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/profile.sh
 for tool in cargo cargo-build-sbf solana-test-validator solana-keygen curl python3; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
@@ -33,10 +34,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 echo "Local-only run artifacts: $run_dir"
-NO_DNA=1 cargo build-sbf --manifest-path program/Cargo.toml -- --locked > "$run_dir/build.log" 2>&1
-cargo build --locked --manifest-path tests/Cargo.toml --example local_validator >> "$run_dir/build.log" 2>&1
+NO_DNA=1 cargo build-sbf --manifest-path program/Cargo.toml -- --locked ${loan_features[@]+"${loan_features[@]}"} > "$run_dir/build.log" 2>&1
+cargo build --locked --manifest-path tests/Cargo.toml ${loan_features[@]+"${loan_features[@]}"} --example local_validator >> "$run_dir/build.log" 2>&1
 # cargo run locates the executable even with a customized Cargo target directory.
-program_id="$(cargo run --quiet --locked --manifest-path tests/Cargo.toml --example local_validator -- --program-id)"
+program_id="$(cargo run --quiet --locked --manifest-path tests/Cargo.toml ${loan_features[@]+"${loan_features[@]}"} --example local_validator -- --program-id)"
 solana-keygen new --no-bip39-passphrase --silent --outfile "$run_dir/mint.json" >/dev/null
 mint="$(solana-keygen pubkey "$run_dir/mint.json")"
 cat > "$run_dir/cli.yml" <<CONFIG
@@ -57,7 +58,7 @@ pathlib.Path(output).write_text(json.dumps({"pubkey": pubkey, "account": {
 PYTHON
 solana-test-validator --version > "$run_dir/versions.txt"
 cargo-build-sbf --version >> "$run_dir/versions.txt"
-usdc=$(cargo run --quiet --locked --manifest-path tests/Cargo.toml --example local_validator -- --mint)
+usdc=$(cargo run --quiet --locked --manifest-path tests/Cargo.toml ${loan_features[@]+"${loan_features[@]}"} --example local_validator -- --mint)
 python3 - "$usdc" "$run_dir/usdc.json" <<'PY'
 import base64,json,sys
 json.dump(dict(pubkey=sys.argv[1],account=dict(lamports=2000000,owner='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',executable=False,rentEpoch=0,data=[base64.b64encode(bytes(82)).decode(),'base64'])),open(sys.argv[2],'w'))
@@ -80,7 +81,7 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 [[ "$ready" == true ]] || { echo 'Validator readiness timeout' >&2; exit 1; }
-cargo run --quiet --locked --manifest-path tests/Cargo.toml --example local_validator -- \
+cargo run --quiet --locked --manifest-path tests/Cargo.toml ${loan_features[@]+"${loan_features[@]}"} --example local_validator -- \
   "$port" "$run_dir/results.json" "$PWD/program/target/deploy/solo_loan.so" | tee "$run_dir/lifecycle.log"
 
 python3 scripts/validator-results.py "$run_dir/lifecycle.log" artifacts/validator-results.json

@@ -21,10 +21,8 @@ pub const SYSTEM: K = K::new_from_array([0; 32]);
 pub const TOKEN: K = K::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 pub const ATA: K = K::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 pub const SQUADS: K = K::from_str_const("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
-// Local test profile only.
-pub const MINT: K = K::new_from_array([11; 32]);
-pub const REV: K = K::new_from_array([12; 32]);
-pub const REC: K = K::new_from_array([13; 32]);
+mod network;
+pub use network::{MINT, REC, REV};
 pub const LEN: usize = 224;
 pub const END: usize = 144;
 fn err(n: u32) -> ProgramError {
