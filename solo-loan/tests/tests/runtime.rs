@@ -718,3 +718,10 @@ fn malformed_wire_runtime() {
     x.accounts.truncate(3);
     e.send(vec![x], false)
 }
+
+#[path = "support/differential.rs"]
+mod reference;
+#[test]
+fn differential() {
+    reference::campaign()
+}

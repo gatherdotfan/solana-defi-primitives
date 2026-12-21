@@ -21,9 +21,14 @@ def validate_source(src):
 
 def main():
     src = Path('SoloLoan.lean').read_text()
-    names = validate_source(src)
+    validate_source(src)
+    reference = Path('Reference.lean').read_text()
+    names = validate_source(src + '\n' + reference)
+    expected = {'evaluate_iff','accept_iff','reject_iff','attempt_correct'}
+    if not expected <= set(names):
+        raise SystemExit('missing reference proofs')
     path=Path('../artifacts/Audit.lean')
-    path.write_text('import SoloLoan\n' + ''.join(f'#print axioms SoloLoan.{n}\n' for n in names))
+    path.write_text(reference + '\n' + ''.join(f'#print axioms SoloLoan.{n}\n' for n in names))
     out=subprocess.check_output([os.environ['LAKE'],'env','lean',str(path)],text=True)
     print(out)
     Path('../artifacts/axioms.txt').write_text(out)

@@ -28,11 +28,18 @@ for dir in program tests/cpi-caller tests; do
   cargo fmt --manifest-path "$dir/Cargo.toml" -- --check
   cargo clippy --locked --manifest-path "$dir/Cargo.toml" --all-targets -- -D warnings
 done
+shasum -a 256 -c <<'HASHES'
+647488c9fabd720c8896ecd2495bde08a98fc8671d3acce82a128822b52b94c9  program/target/deploy/solo_loan.so
+17ca2fbe67fbdc618d852d39a9a37289d160aa63d0fd6833615b4265dfeb47ad  tests/cpi-caller/target/deploy/solo_loan_cpi_caller.so
+a6420cbb1f5dbb3a43dcd0b41146a6576fccafd03a6a907f4f504276c147d250  program/src/lib.rs
+45d34fad2416087842e7bc9e0a0d0a848718605c4fa23e675022809efd422536  spec-lean/SoloLoan.lean
+HASHES
+(cd spec-lean && "$LAKE" build)
 python3 scripts/token-fixtures.py
 for elf in spl_token-3.5.0.so pinocchio_token_program.so; do
   export LOAN_TOKEN="$PWD/artifacts/token-fixtures/$elf"
   echo "Testing with $elf"
-  cargo test --locked --manifest-path tests/Cargo.toml --tests | tee "artifacts/$elf.txt"
+  cargo test --locked --manifest-path tests/Cargo.toml --tests -- --show-output | tee "artifacts/$elf.txt"
   python3 - "artifacts/$elf.txt" <<'PY'
 import re,sys,pathlib
 out=pathlib.Path(sys.argv[1]).read_text()
@@ -40,7 +47,10 @@ for src in pathlib.Path('tests/tests').glob('*.rs'):
     names=re.findall(r'#\[test\]\s*fn (\w+)',src.read_text())
     if not names or any('test '+n+' ... ok' not in out for n in names):
         raise SystemExit('test omitted in '+str(src))
-required={'decoding','rounding','wire_offsets','matrix','sequence_oracle','malformed_state',
+expected = 'DIFF seed=20261221 checked=1184 environment=35 reject_accept=[[198, 70], [101, 13], [99, 15], [180, 39], [90, 22], [87, 11], [68, 8], [112, 51], [4, 4], [4, 2], [4, 2]]'
+if [line for line in out.splitlines() if line.startswith('DIFF ')] != [expected]:
+    raise SystemExit('missing or incomplete differential comparisons')
+required={'differential','decoding','rounding','wire_offsets','matrix','sequence_oracle','malformed_state',
           'fallback_and_freeze','mock_squads','nested','adverse','limits_and_prefunding',
           'serialization_and_aliases','live_destination_changes_and_retries',
           'one_second_and_replacement','separate_refund_and_sweep','malformed_wire_runtime'}

@@ -39,3 +39,7 @@ and compared to the local binaries, following loader-v3 ProgramData where needed
 See `AUDIT-FOLLOWUP.md` for the latest results. Network fixture constants, real
 Squads V4 integration and model-to-Rust refinement remain unresolved release
 boundaries. This follow-up changes verification only, not the contract or proofs.
+
+## Differential gate after 9d5810d
+
+[CORRESPONDENCE.md](CORRESPONDENCE.md) records the current projection, seed, reproduction and results. The gate builds the unchanged Lean model before running the differential test for both pinned Token fixtures. It requires the complete outcome histogram, audits all original declarations plus four evaluator proofs, and pins source and ELF hashes to the follow-up audit. The original 31-proof manifest remains mandatory. The proof boundary ends at the Lean evaluator. The transport, fixture assumptions, host projection and compiled execution are checked empirically.
