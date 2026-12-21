@@ -2,6 +2,7 @@ import { publicAddress } from "./rpc";
 
 export type Route =
   | { page: "list"; wallet?: string }
+  | { page: "loans" }
   | { page: "create" }
   | { page: "details"; address: string }
   | { page: "missing" };
@@ -15,6 +16,7 @@ export function parseRoute(url: URL): Route {
         ? { page: "list" }
         : { page: "list", wallet: publicAddress(wallet) };
     }
+    if (path === "/loans") return { page: "loans" };
     if (path === "/vaults/new") return { page: "create" };
     const match = /^\/vaults\/([^/]+)$/.exec(path);
     if (match) return { page: "details", address: publicAddress(match[1]) };

@@ -176,23 +176,67 @@ header {
   margin: auto;
   gap: 21px;
 }
-.brand,
-.product {
+.brand {
   color: inherit;
   letter-spacing: -0.04em;
   font-size: 20px;
   font-weight: 750;
 }
 .brand:hover,
-.product:hover {
+.products a:hover {
   text-decoration: none;
 }
-.product {
-  border-left: 1px solid #d6dae4;
-  padding-left: 22px;
+.products {
+  display: flex;
+  gap: 24px;
+  align-self: stretch;
+  align-items: center;
+}
+.products::before {
+  content: "";
+  height: 24px;
+  border-left: 1px solid var(--line);
+}
+.products a {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.products a:hover,
+.products a[aria-current]:not([aria-current="false"]) {
+  color: var(--blue);
+}
+.products a[aria-current]:not([aria-current="false"]) {
+  box-shadow: inset 0 -3px var(--blue);
+}
+#loan-status {
+  margin-left: 6px;
+  margin-right: auto;
+  padding: 5px 12px;
+  border-radius: 20px;
+  color: #2846c8;
+  background: var(--soft);
+  font-size: 14px;
+  font-weight: 650;
+}
+#loans-panel p:not(.hint) {
+  max-width: 72ch;
+  margin-top: 8px;
   font-size: 16px;
-  letter-spacing: 0;
-  font-weight: 600;
+}
+.loan-terms {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 20px;
+}
+.loan-terms dt {
+  font-weight: 650;
+}
+.loan-terms dd,
+#loans-panel p {
+  color: var(--muted);
 }
 .network {
   margin-left: auto;
@@ -748,8 +792,10 @@ dialog h2 {
     width: 92%;
   }
   .bar {
-    height: 68px;
-    gap: 12px;
+    height: auto;
+    flex-wrap: wrap;
+    padding-top: 14px;
+    gap: 10px 12px;
   }
   .brand {
     font-size: 17px;
@@ -758,8 +804,21 @@ dialog h2 {
   .brand svg {
     width: 26px;
   }
-  .product {
+  .products {
+    order: 1;
+    flex-basis: 100%;
+    height: 44px;
+    gap: 18px;
+  }
+  .products::before {
     display: none;
+  }
+  .loan-terms {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .loan-terms dd + dt {
+    margin-top: 12px;
   }
   .layout {
     display: flex;

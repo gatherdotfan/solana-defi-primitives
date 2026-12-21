@@ -1,9 +1,8 @@
 # DeFi Primitives web app
 
-A standalone, wallet-connected interface for DeFi tools on Solana. Vault is the
-only currently visible product; the platform branding accommodates additional
-programs without advertising unavailable features. The directory retains its
-original `solo-vault-web` name.
+A standalone interface for DeFi tools on Solana. Vault is the only active product.
+Loans is a public preview of Solo Loan, which is under audit and has not been
+deployed. The preview has no loan transactions, signature requests or RPC calls.
 
 The current devnet product uses the native-SOL Solo Vault primitive.
 It creates vaults, deposits SOL, and withdraws exact amounts to the stored
@@ -21,6 +20,7 @@ lost the selected screen on reload. Each task now has a URL.
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`                  | My vaults finds the connected wallet’s primary, backup and recipient roles automatically. Each row opens the vault.                                |
 | `/?wallet=<address>` | Public lookup is read-only. The address appears in history and never selects a signer.                                                             |
+| `/loans`             | Read how fixed-term loans will work without connecting a wallet. The active wallet stays connected when switching products.                        |
 | `/vaults/new`        | Choose the primary wallet, fixed recipient, initial deposit and optional backup. The app generates the ID.                                         |
 | `/vaults/<address>`  | Inspect available SOL and the fixed recipient. Choose Deposit or Withdraw. Technical details include the full vault address, ID, bump and program. |
 

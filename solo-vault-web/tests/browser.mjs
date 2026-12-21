@@ -276,6 +276,61 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
     await visible("#view-context, #vault-info, #primary-address code");
   };
   const row = 'a[href="/vaults/' + first.pubkey + '"].vault-row';
+  const loanRequests = [];
+  p.on("request", (request) => {
+    if (
+      new URL(p.url()).pathname === "/loans" &&
+      new URL(request.url()).pathname === "/rpc"
+    )
+      loanRequests.push(request.method());
+  });
+  await p.goto(base + "/loans");
+  await visible("#loans-panel");
+  await p.reload();
+  await expectText("#loan-status", "Coming soon");
+  assert.equal(await text("h1"), "Loans");
+  assert.equal(await text("#wallet-open"), "Connect wallet");
+  assert.equal(
+    await p.locator("main :is(form,button,input,a):visible").count(),
+    0,
+  );
+  await shot("loans");
+  await p.setViewportSize(mobile);
+  await shot("mobile-loans");
+  await p.setViewportSize({ width: 768, height: 900 });
+  await shot("tablet-loans");
+  await p.setViewportSize({ width: 320, height: 680 });
+  await shot("narrow-loans", false);
+  await visible("#vault-link");
+  await visible("#loans-link");
+  await click("#vault-link");
+  await visible("#discover");
+  await p.goBack();
+  await visible("#loans-panel");
+  await p.goForward();
+  await visible("#discover");
+  await p.setViewportSize(dimensions);
+  await connect();
+  await visible(row);
+  await click("#loans-link");
+  await visible("#loans-panel");
+  assert.equal(await p.inputValue("#account"), primary);
+  await click("#wallet-open");
+  await click(".wallet-solflare");
+  await click("#wallet-open");
+  await p.selectOption("#account", backup);
+  assert.equal(await p.inputValue("#account"), backup);
+  assert.equal(new URL(p.url()).pathname, "/loans");
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  assert.deepEqual(loanRequests, []);
+  await click("#vault-link");
+  await expectText("#view-wallet", backup);
+  await expectText(row + " .role", "Backup");
+  await click("#wallet-open");
+  await p.selectOption("#account", primary);
+  await expectText(row + " .role", "Primary");
+
+  // Start the single-wallet Vault journey with a fresh document.
   await p.goto(base);
   await visible("#discover");
   assert(!(await p.isVisible("#setup")));
@@ -290,7 +345,24 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
     await p.evaluate(() => document.activeElement.className),
     "brand",
   );
-  for (let i = 0; i < 3; i++) await p.keyboard.press("Tab");
+  await p.keyboard.press("Tab");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "vault-link");
+  await p.keyboard.press("Tab");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "loans-link");
+  await p.keyboard.press("Enter");
+  await visible("#loans-panel");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "page-title");
+  await visible('#loans-link[aria-current="page"]');
+  await p.keyboard.press("Shift+Tab");
+  assert.equal(
+    await p.evaluate(() => document.activeElement.id),
+    "wallet-open",
+  );
+  await p.keyboard.press("Shift+Tab");
+  await p.keyboard.press("Shift+Tab");
+  await p.keyboard.press("Enter");
+  await visible("#discover");
+  await p.keyboard.press("Tab");
   assert.equal(await p.evaluate(() => document.activeElement.id), "new");
   await p.keyboard.press("Enter");
   await visible("#setup");

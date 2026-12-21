@@ -274,6 +274,8 @@ export function createAppServer({
       const pathname = decodeURIComponent(url.pathname);
       const page =
         pathname === "/" ||
+        pathname === "/loans" ||
+        pathname === "/loans/" ||
         /^\/vaults\/(?:new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(pathname);
       if (!page && !/^\/(?:assets|wallets)\/[a-zA-Z0-9._/-]+$/.test(pathname))
         return reply(404, { error: "Not found" });
