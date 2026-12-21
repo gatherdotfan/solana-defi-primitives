@@ -49,6 +49,10 @@ their scope.
 - Compose functionality without granting unrestricted authority over other capital.
 - Preserve agreement guarantees when financial rights are transferable.
 
+## Roadmap
+
+See the [roadmap](ROADMAP.md) for planned improvements and known limitations.
+
 ## Contributing
 
 Start with the relevant specification and verification guide. Keep behavior,
