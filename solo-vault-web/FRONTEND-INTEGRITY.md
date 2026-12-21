@@ -25,8 +25,16 @@ CSP without third-party scripts or eval, security headers, bounded RPC resources
 redacted errors/logs and a devnet genesis guard. Provider credentials stay server
 side. Origin checks are not user authentication or a substitute for edge quotas.
 
-The wallet integration compares returned message bytes with the original before
-broadcast and preserves earlier signatures. Wallet/provider labels are not
+The client snapshots action fields, displayed review values and exact simulated
+message bytes. It checks account/network/context changes before signing and
+broadcast. The wallet integration compares returned message bytes with the
+original, rejects changes to other signer slots, verifies the requested signature
+with Solana Kit and preserves earlier signatures. Pending storage writes must
+succeed before submission; malformed confirmation data keeps recovery pending.
+These flows are covered by simulated-wallet browser tests, not a proof of UI-to-
+contract refinement or acceptance of every wallet implementation. Browsers must
+support Ed25519 verification; unsupported verification fails closed.
+Wallet/provider labels are not
 identity authentication. Client-side checks protect the legitimate application;
 a compromised JavaScript bundle can remove those checks.
 
@@ -72,3 +80,15 @@ do not protect unrelated wallet assets from separately approved transfers.
 Mainnet readiness is not established by local tests. Real-provider acceptance,
 hosted controls and operational release configuration remain outstanding. No
 contract modification, AWS deployment or authority change is included here.
+
+## App Check and request direction
+
+`connect-src 'self'` restricts the legitimate page's script API connections to
+its own origin. Server-only RPC credentials never go into the bundle. This is
+not a guarantee against browser extensions or malicious first-party code using
+the permitted backend. Firebase App Check can be added to a custom AWS backend
+as an abuse-reduction layer; it is not installed here and must not be presented
+as transaction correctness or trusted-display attestation for the web app.
+
+References: [CSP connect-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src),
+[custom backend App Check](https://firebase.google.com/docs/app-check/custom-resource-backend).
