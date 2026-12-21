@@ -263,6 +263,9 @@ test("only explicit product pages serve the application on direct navigation", a
     "/vaults?wallet=example",
     "/loans",
     "/loans/",
+    "/loans/mine",
+    "/loans/new",
+    "/loans/" + "1".repeat(32),
     "/vaults/new",
     "/vaults/new/",
     "/vaults/" + "1".repeat(32),
@@ -275,7 +278,7 @@ test("only explicit product pages serve the application on direct navigation", a
     assert.equal((await request(path, { method: "POST" })).status, 405);
   }
   for (const path of [
-    "/loans/new",
+    "/loans/nope",
     "/vaults/other",
     "/vaults/new/file",
     "/vaults/.env",
@@ -283,4 +286,82 @@ test("only explicit product pages serve the application on direct navigation", a
     "/anything",
   ])
     assert.equal((await request(path)).status, 404);
+});
+test("Solo Loan RPC scope accepts only the expected filters and bounded history shapes", async (t) => {
+  const { request } = await fixture(t);
+  const program = "62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV";
+  const invoke = async (method, params) =>
+    (
+      await request("/rpc", {
+        method: "POST",
+        headers: {
+          Origin: "http://localhost",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+      })
+    ).status;
+  const query = (filters) =>
+    invoke("getProgramAccounts", [
+      program,
+      { encoding: "base64", commitment: "confirmed", filters },
+    ]);
+  const pub = [
+    { dataSize: 224 },
+    { memcmp: { offset: 9, bytes: "1" } },
+    { memcmp: { offset: 160, bytes: "1".repeat(32) } },
+  ];
+  assert.equal(await query(pub), 200);
+  assert.equal(await query(pub.slice(0, 2)), 400);
+  assert.equal(
+    await query([
+      ...pub.slice(0, 2),
+      { memcmp: { offset: 160, bytes: program } },
+    ]),
+    400,
+  );
+  for (const offset of [16, 48])
+    for (const dataSize of [144, 224])
+      assert.equal(
+        await query([{ dataSize }, { memcmp: { offset, bytes: program } }]),
+        200,
+      );
+  assert.equal(
+    await query([
+      { dataSize: 224 },
+      { memcmp: { offset: 80, bytes: program } },
+    ]),
+    400,
+  );
+  for (const limit of [50, 1000])
+    assert.equal(
+      await invoke("getSignaturesForAddress", [
+        program,
+        { limit, commitment: "finalized" },
+      ]),
+      limit === 50 ? 200 : 400,
+    );
+  for (const encoding of ["json", "base64"])
+    assert.equal(
+      await invoke("getTransaction", [
+        "1".repeat(64),
+        {
+          encoding,
+          commitment: "finalized",
+          maxSupportedTransactionVersion: 1,
+        },
+      ]),
+      encoding === "json" ? 200 : 400,
+    );
+  assert.equal(
+    await invoke("getFeeForMessage", ["AQID", { commitment: "confirmed" }]),
+    200,
+  );
+  assert.equal(
+    await invoke("getFeeForMessage", [
+      "z".repeat(2049),
+      { commitment: "confirmed" },
+    ]),
+    400,
+  );
 });

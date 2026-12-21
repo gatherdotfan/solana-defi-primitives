@@ -1,10 +1,8 @@
 # DeFi Primitives web app
 
-A standalone interface for DeFi tools on Solana. Vault is the only active product.
-Loans is a public preview of Solo Loan, which is under audit and has not been
-deployed. The preview has no loan transactions, signature requests or RPC calls.
+DeFi Primitives provides wallet-based access to Solo Vault and Solo Loan V1 on Solana devnet.
 
-The current devnet product uses the native-SOL Solo Vault primitive.
+Solo Vault works with native SOL.
 It creates vaults, deposits SOL, and withdraws exact amounts to the stored
 recipient. Optional backup authorities are supported: connect both wallets
 before creation, select the backup account, and approve both signatures.
@@ -18,10 +16,13 @@ lost the selected screen on reload. Each task now has a URL.
 
 | Page                       | What happens                                                                                                                                       |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                        | Introduces the devnet vault and upcoming loans. No wallet connection is required.                                                                  |
+| `/`                        | Introduces devnet vaults and peer-to-peer lending. No wallet connection is required.                                                               |
 | `/vaults`                  | My vaults finds the connected wallet’s primary, backup and recipient roles automatically. Each row opens the vault.                                |
 | `/vaults?wallet=<address>` | Public lookup is read-only. The address appears in history and never selects a signer.                                                             |
-| `/loans`                   | Read how fixed-term loans will work without connecting a wallet. The active wallet stays connected when switching products.                        |
+| `/loans`                   | Browse open, public offers without connecting.                                                                                                     |
+| `/loans/mine`              | Find live loans and receipts as borrower or lender.                                                                                                |
+| `/loans/new`               | Create a public or restricted offer.                                                                                                               |
+| `/loans/<address>`         | Review full terms, fund, settle, share the URL or inspect a receipt.                                                                               |
 | `/vaults/new`              | Choose the primary wallet, fixed recipient, initial deposit and optional backup. The app generates the ID.                                         |
 | `/vaults/<address>`        | Inspect available SOL and the fixed recipient. Choose Deposit or Withdraw. Technical details include the full vault address, ID, bump and program. |
 
@@ -43,7 +44,7 @@ Public wallet and vault lookups are available under **Look up a public address**
 Discovery validates the owner, layout, canonical address and wallet role of each
 result from the filtered devnet queries. An unavailable RPC presents a retry.
 
-The creation estimate excludes fees until simulation. Review uses the fee from
+The vault creation estimate excludes fees until simulation. Review uses the fee from
 the [simulation response](https://solana.com/developers/docs/rpc/http/simulatetransaction)
 when available. Missing fees are labeled unavailable and no fee-inclusive
 total is shown. Compare the full addresses and final fee in the wallet.
@@ -53,6 +54,26 @@ links directly to the new vault even if discovery fails or lags.
 **Devnet only. Upgrade authority remains enabled.** This is a developer test
 deployment, not an immutable production release. The app never reads the
 repository's wallet key files and never asks for a seed phrase or private key.
+
+## Solo Loan V1
+
+[Devnet deployment](../solo-loan/deployments/DEVNET.md) · [Wire specification](../solo-loan/SPEC.md)
+
+The app uses program `62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV`
+and classic six-decimal devnet USDC `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`.
+Anyone can browse without connecting. Wallet signing is supported. Squads proposal creation and execution are unavailable.
+
+- Select **Create loan**, choose SOL or USDC independently for principal and collateral, then set the exact repayment, UTC funding deadline and term. Restricted offers are accessible by link and remain visible on-chain. Only the chosen lender can fund one.
+- Creation locks collateral. Before the deadline the borrower may cancel or a lender can fund. Funding binds the complete original terms, starts the clock and charges the lender the principal plus a separately rounded-up 1% fee. After the deadline, anyone may return an unfunded pledge to the borrower.
+- Before maturity a payer other than the lender may repay in full to release collateral to the borrower. At or after maturity anyone can submit settlement to the lender. There is no automatic liquidation.
+- For a reassigned, initialized and unfrozen lender USDC account only, review shows the repayment custody account and sole final destination. After restoration, submit delivery from the receipt. Frozen or invalid accounts can prevent settlement.
+- **Recovery and maintenance** previews each fixed destination. Extra deposits never change obligations. Supported surplus goes only to the recovery treasury. There is no recovery guarantee for other tokens. State refunds and eligible empty custody account rent go to the original rent payer, while the permanent receipt retains rent.
+- The UI displays confirmed snapshots. Refresh to update deadlines and balances. Signing uses the devnet Clock, fresh state, idempotent canonical token account preparation, simulation and a shared cross-tab lock. Review includes estimated rent and network fees. Check a pending signature before submitting another transaction.
+- Receipt details search up to 50 recent finalized signatures and inspect up to eight of the oldest successful transactions in that window. Only a matching top-level creation supplies original terms. Missing history, CPI creation or rate limits can leave terms unavailable. Activation and maturity are not inferred from receipt timestamps.
+
+`src/loan-wire.ts` defines the ABI, fixed identities and checked integer amounts.
+`src/loan-data.ts` handles discovery, account checks, maintenance and transaction planning.
+`src/loan-screen.ts` renders the pages and supplies the shared wallet review flow with loan details.
 
 ## Run
 
@@ -81,11 +102,11 @@ npm test
 npm run build
 ```
 
-The deployed program is
+The deployed Solo Vault program is
 [`GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw`](https://explorer.solana.com/address/GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw?cluster=devnet).
 See [deployment evidence](../solo-vault/deployments/2026-12-20-devnet.md).
 
-## Test flow
+## Vault test flow
 
 1. Connect the operational authority wallet. Optionally connect a second wallet
    and select its distinct account as backup. The wallets must expose the
@@ -122,7 +143,7 @@ desktop, tablet and phone views. Screenshots contain simulated data.
 The journey exercises wallet discovery and switching, public lookup, direct
 entry, history and reload, transaction review, two-wallet creation, withdrawal,
 deposit, cross-tab exclusion, duplicate prevention, confirmation independent
-of refresh, and pending recovery. It also checks keyboard interaction, layout
+of refresh, and pending recovery. Loan coverage includes public discovery, restricted creation, stale funding, rejection, repayment, fallback delivery and maintenance. It also checks keyboard interaction, layout
 widths and automated accessibility rules with axe. Actual extension signing,
 hardware wallets, physical phone behavior and manual screen-reader testing
 remain separate acceptance steps.

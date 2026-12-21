@@ -7,6 +7,9 @@ import { randomUUID } from "node:crypto";
 const GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const METHODS = new Set([
   "getGenesisHash",
+  "getSignaturesForAddress",
+  "getTransaction",
+  "getFeeForMessage",
   "getAccountInfo",
   "getMultipleAccounts",
   "getProgramAccounts",
@@ -17,6 +20,67 @@ const METHODS = new Set([
   "simulateTransaction",
   "sendTransaction",
 ]);
+const key = (v) =>
+  typeof v === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
+function permitted(method, params) {
+  const [id, opts] = params;
+  if (method === "getSignaturesForAddress")
+    return (
+      params.length === 2 &&
+      key(id) &&
+      opts?.limit === 50 &&
+      opts.commitment === "finalized" &&
+      Object.keys(opts).length === 2
+    );
+  if (method === "getTransaction")
+    return (
+      params.length === 2 &&
+      typeof id === "string" &&
+      /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(id) &&
+      opts?.encoding === "json" &&
+      opts.commitment === "finalized" &&
+      opts.maxSupportedTransactionVersion === 1 &&
+      Object.keys(opts).length === 3
+    );
+  if (method === "getFeeForMessage")
+    return (
+      params.length === 2 &&
+      typeof id === "string" &&
+      /^[A-Za-z0-9+/=]{1,2048}$/.test(id) &&
+      opts?.commitment === "confirmed" &&
+      Object.keys(opts).length === 1
+    );
+  if (method !== "getProgramAccounts") return true;
+  const f = opts?.filters;
+  if (
+    params.length !== 2 ||
+    opts?.encoding !== "base64" ||
+    opts.commitment !== "confirmed" ||
+    Object.keys(opts).length !== 3 ||
+    !Array.isArray(f)
+  )
+    return false;
+  const size = f[0]?.dataSize,
+    m = f[1]?.memcmp;
+  const wallet = f.length === 2 && key(m?.bytes);
+  if (id === "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw")
+    return wallet && size === 115 && [10, 42, 74].includes(m.offset);
+  if (id !== "62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV") return false;
+  if (wallet)
+    return (
+      m.bytes !== "11111111111111111111111111111111" &&
+      [224, 144].includes(size) &&
+      [16, 48].includes(m.offset)
+    );
+  return (
+    f.length === 3 &&
+    size === 224 &&
+    m?.offset === 9 &&
+    m.bytes === "1" &&
+    f[2]?.memcmp?.offset === 160 &&
+    f[2].memcmp.bytes === "11111111111111111111111111111111"
+  );
+}
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MIME = {
@@ -219,26 +283,10 @@ export function createAppServer({
           (!Array.isArray(body.params[0]) || body.params[0].length > 20)
         )
           return reply(400, { error: "At most 20 accounts permitted" });
-        if (body.method === "getProgramAccounts") {
-          const [program, options] = body.params;
-          const filters = options?.filters;
-          if (
-            body.params.length !== 2 ||
-            program !== "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw" ||
-            options?.encoding !== "base64" ||
-            options?.commitment !== "confirmed" ||
-            !Array.isArray(filters) ||
-            filters.length !== 2 ||
-            filters[0]?.dataSize !== 115 ||
-            ![10, 42, 74].includes(filters[1]?.memcmp?.offset) ||
-            !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(
-              filters[1]?.memcmp?.bytes ?? "",
-            )
-          )
-            return reply(400, {
-              error: "Only wallet-filtered Solo Vault discovery permitted",
-            });
-        }
+        if (!permitted(body.method, body.params))
+          return reply(400, {
+            error: "Unsupported discovery or transaction query",
+          });
         await ready();
         const response = await fetchImpl(upstream, {
           method: "POST",
@@ -278,6 +326,9 @@ export function createAppServer({
         pathname === "/vaults/" ||
         pathname === "/loans" ||
         pathname === "/loans/" ||
+        /^\/loans\/(?:mine|new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(
+          pathname,
+        ) ||
         /^\/vaults\/(?:new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(pathname);
       if (!page && !/^\/(?:assets|wallets)\/[a-zA-Z0-9._/-]+$/.test(pathname))
         return reply(404, { error: "Not found" });

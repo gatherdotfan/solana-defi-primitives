@@ -1,0 +1,465 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  AccountRole,
+  address,
+  getAddressEncoder,
+  getBase58Decoder,
+  type Address,
+} from "@solana/kit";
+import { SYSTEM, MAX_U64 } from "../src/vault";
+import { DevnetRpc, type Account } from "../src/rpc";
+import {
+  LOAN,
+  USDC,
+  TOKEN,
+  REVENUE,
+  RECOVERY,
+  ata,
+  loanPda,
+  repaymentPda,
+  decodeLoan,
+  tokenAccount,
+  buildLoan,
+  fee,
+  units,
+  money,
+  creationTerms,
+  termBytes,
+  type Asset,
+  type Op,
+} from "../src/loan-wire";
+import {
+  discover,
+  eligible,
+  maintenance,
+  originalTerms,
+  planLoan,
+  unchanged,
+} from "../src/loan-data";
+import { reviewRows, debit } from "../src/loan-screen";
+const B = address("3n8sBwM63yBwUeoq1yTgiCg1ihsLtpmMeDryZW3E1bmq"),
+  N = address("83mWTManrJ9VY7uk53oSgVcCYudSY3keFcjA8iyK1JeU"),
+  F = address("7WUn1YVXkBmsG1wBg2zpbVRCEqKfLVQXqvKRgtNA7oqq");
+const encode = (a: Address) => getAddressEncoder().encode(a);
+function raw(d: Buffer, owner: Address = LOAN, lamports = 1100): Account {
+  return {
+    owner,
+    executable: false,
+    lamports,
+    data: [d.toString("base64"), "base64"],
+  };
+}
+function token(owner: Address, n = 0n) {
+  const d = Buffer.alloc(165);
+  d.set(encode(USDC));
+  d.set(encode(owner), 32);
+  d.writeBigUInt64LE(n, 64);
+  d[108] = 1;
+  return d;
+}
+async function fixture(
+  pt: Asset = 0,
+  ct: Asset = 0,
+  status = 0,
+  allowed: Address = SYSTEM,
+) {
+  const id = 179785401113300n,
+    [L, bump] = await loanPda(B, id),
+    active = [1, 4, 5].includes(status);
+  assert.equal(L, "77Bm2WN7FruonASwCTSVKMeFwVVvXobnZeuNb7uW6ghT");
+  const d = Buffer.alloc(status < 2 ? 224 : 144);
+  d.write(status < 2 ? "SOLOLOAN" : "SOLOEND1");
+  d[8] = bump;
+  d[9] = status;
+  d[10] = pt;
+  d[11] = ct;
+  d.set(encode(B), 16);
+  if (active) d.set(encode(N), 48);
+  d.writeBigUInt64LE(id, 80);
+  d.set(encode(F), status < 2 ? 192 : 96);
+  if (status < 2) {
+    [
+      101n,
+      200n,
+      99n,
+      300n,
+      60n,
+      active ? 240n : 0n,
+      active ? 300n : 0n,
+      700n,
+    ].forEach((value, i) => d.writeBigUInt64LE(value, 88 + i * 8));
+    d.set(encode(allowed), 160);
+  } else d.writeBigInt64LE(299n, 88);
+  return { L, d, l: await decodeLoan(L, raw(d)) };
+}
+function rpcFor(
+  L: Address,
+  d: Buffer,
+  extra: Map<Address, Account> = new Map(),
+) {
+  const mint = Buffer.alloc(82);
+  mint[44] = 6;
+  mint[45] = 1;
+  const time = Buffer.alloc(40);
+  time.writeBigInt64LE(250n, 32);
+  const account = async (k: Address) =>
+    k === L
+      ? raw(d)
+      : k === USDC
+        ? raw(mint, TOKEN)
+        : k.startsWith("SysvarC1ock")
+          ? raw(time, address("Sysvar1111111111111111111111111111111111111"))
+          : (extra.get(k) ?? null);
+  return Object.assign(new DevnetRpc(), {
+    account,
+    accounts: (keys: Address[]) => Promise.all(keys.map(account)),
+    assertDevnet: async (p: Address) => assert.equal(p, LOAN),
+    reserve: async (n: number) => (n === 165 ? 800n : 700n),
+  });
+}
+test("SOL and USDC exact units, checked fee ceiling and overflow", () => {
+  assert.equal(units("0.000000001", 0), 1n);
+  assert.equal(units("0.000001", 1), 1n);
+  assert.equal(units("18446744073709.551615", 1), MAX_U64);
+  assert.equal(money(9007199254740993n, 1), "9007199254.740993 USDC");
+  for (const bad of ["0", "-1", "1e4", "0.0000001", "18446744073709.551616"])
+    assert.throws(() => units(bad, 1));
+  assert.deepEqual([1n, 99n, 100n, 101n, 10001n].map(fee), [
+    1n,
+    1n,
+    1n,
+    2n,
+    101n,
+  ]);
+  assert.throws(() => fee(MAX_U64));
+});
+test("reject noncanonical loan and receipt data, wrong program, role, phase, asset and bump", async () => {
+  const { L, d } = await fixture();
+  for (const a of [
+    null,
+    raw(d, TOKEN),
+    raw(d.subarray(0, 144)),
+    raw(Buffer.concat([d, Buffer.of(1)])),
+    { ...raw(d), executable: true },
+  ])
+    await assert.rejects(decodeLoan(L, a));
+  for (const i of [0, 8, 9, 10, 11, 12, 16, 48, 80, 128, 136, 152]) {
+    const bad = Buffer.from(d);
+    bad[i] ^= 7;
+    await assert.rejects(decodeLoan(L, raw(bad)));
+  }
+  await assert.rejects(decodeLoan(B, raw(d)));
+  for (const status of [2, 3, 4, 5]) {
+    const receipt = await fixture(0, 1, status);
+    assert.equal(receipt.l.terms, undefined);
+    receipt.d[136] = 1;
+    await assert.rejects(decodeLoan(L, raw(receipt.d)));
+  }
+  await assert.rejects(fixture(1, 1, 1, F));
+});
+test("deadline and maturity are exclusive, restrictions bind and changed terms stop funding", async () => {
+  const { l } = await fixture(1, 1, 0, N);
+  assert.deepEqual(eligible(l, F, 299n), []);
+  assert.deepEqual(eligible(l, N, 299n), ["fund"]);
+  assert.deepEqual(eligible(l, B, 299n), ["cancel"]);
+  assert.deepEqual(eligible(l, F, 300n), ["expire"]);
+  unchanged(l, structuredClone(l));
+  for (const change of [
+    { principal: 100n },
+    { allowed: F },
+    { duration: 61n },
+    { collateral: 201n },
+    { deadline: 301n },
+    { repayment: 101n },
+    { principalAsset: 0 as Asset },
+  ]) {
+    assert.throws(
+      () => unchanged(l, { ...l, terms: { ...l.terms!, ...change } }),
+      /Loan changed/,
+    );
+  }
+  const { l: active } = await fixture(1, 1, 1);
+  assert.throws(() => unchanged(l, active));
+  assert.deepEqual(eligible(active, N, 299n), []);
+  assert.deepEqual(eligible(active, B, 299n), ["repay"]);
+  assert.deepEqual(eligible(active, F, 300n), ["claim"]);
+});
+for (const pt of [0, 1] as const)
+  for (const ct of [0, 1] as const)
+    test("Exact entry and settlement metas for " + pt + "/" + ct, async () => {
+      const { l, L, d } = await fixture(pt, ct);
+      const owner = { ...l, rentPayer: B };
+      const { l: active } = await fixture(pt, ct, 1);
+      const [b, n, c, r] = await Promise.all([B, N, L, REVENUE].map(ata));
+      const create = (await buildLoan("create", owner, B)).instruction;
+      const fund = (await buildLoan("fund", l, N)).instruction;
+      const keys = (ix: typeof create) => ix.accounts!.map((a) => a.address);
+      assert.deepEqual(keys(create), [
+        L,
+        B,
+        B,
+        SYSTEM,
+        ...(ct ? [b, c, USDC, TOKEN] : []),
+      ]);
+      assert.deepEqual(keys(fund), [
+        L,
+        N,
+        B,
+        REVENUE,
+        SYSTEM,
+        ...(pt ? [n, b, r, USDC, TOKEN] : []),
+      ]);
+      assert.equal(create.accounts![1].role, AccountRole.WRITABLE_SIGNER);
+      assert.equal(create.accounts![2].role, AccountRole.WRITABLE_SIGNER);
+      const wire = Buffer.concat([
+        Buffer.of(0),
+        d.subarray(80, 88),
+        d.subarray(10, 12),
+        d.subarray(88, 128),
+        d.subarray(160, 192),
+        Buffer.of(0, 0),
+      ]);
+      assert.deepEqual(Buffer.from(create.data!), wire);
+      assert.deepEqual(creationTerms(wire, B), l.terms);
+      wire[0] = 3;
+      assert.deepEqual(Buffer.from(fund.data!), wire);
+      for (const [op, tag] of [
+        ["cancel", 1],
+        ["expire", 2],
+        ["claim", 5],
+      ] as const) {
+        const ix = (await buildLoan(op, op === "claim" ? active : l, B))
+          .instruction;
+        assert.deepEqual([...ix.data!], [tag]);
+        assert.deepEqual(keys(ix), [
+          L,
+          op === "claim" ? N : B,
+          ...(ct ? [c, op === "claim" ? n : b, USDC, TOKEN] : []),
+        ]);
+        assert.equal(
+          ix.accounts![1].role,
+          op === "cancel" ? AccountRole.WRITABLE_SIGNER : AccountRole.WRITABLE,
+        );
+      }
+      const repay = (await buildLoan("repay", active, B)).instruction;
+      assert.deepEqual(keys(repay), [
+        L,
+        B,
+        N,
+        B,
+        SYSTEM,
+        ...(pt ? [b, n] : []),
+        ...(ct ? [c, b] : []),
+        ...(pt || ct ? [USDC, TOKEN] : []),
+      ]);
+      assert.deepEqual([...repay.data!], [4, 0]);
+      const plan = await planLoan(rpcFor(L, d), "fund", N, l);
+      assert.equal(plan.instructions.length, pt ? 4 : 1);
+      assert.equal(debit(plan), pt ? 2400n : 103n);
+      if (pt)
+        assert.deepEqual(keys(plan.instructions[1]), [
+          N,
+          b,
+          B,
+          USDC,
+          SYSTEM,
+          TOKEN,
+        ]);
+      assert(
+        plan.instructions
+          .slice(0, -1)
+          .every((ix) => ix.data?.length === 1 && ix.data[0] === 1),
+      );
+    });
+test("repayment fallback is confined to wrong-owner USDC, never frozen, with fixed delivery", async () => {
+  const { L, d, l } = await fixture(1, 1, 1),
+    H = await repaymentPda(L),
+    n = await ata(N),
+    h = await ata(H),
+    b = await ata(B),
+    c = await ata(L);
+  const lender = token(F),
+    accounts = new Map([[n, raw(lender, TOKEN)]]);
+  const rpc = rpcFor(L, d, accounts);
+  const plan = await planLoan(rpc, "repay", B, l);
+  assert(plan.fallback);
+  assert(!plan.owners.has(N));
+  const ix = plan.instructions.at(-1)!;
+  assert.deepEqual([...ix.data!], [4, 1]);
+  assert.deepEqual(
+    ix.accounts!.map((a) => a.address),
+    [L, B, N, B, SYSTEM, b, n, H, h, c, b, USDC, TOKEN],
+  );
+  assert(
+    (await reviewRows(plan)).some(
+      ([label, value]) => label === "Payment destination" && value === h,
+    ),
+  );
+  lender[108] = 2;
+  accounts.set(n, raw(lender, TOKEN));
+  await assert.rejects(planLoan(rpc, "repay", B, l), /frozen/);
+  for (const i of [0, 72, 108, 109, 121, 129]) {
+    const bad = token(L);
+    bad[i] ^= 1;
+    assert.throws(() => tokenAccount(raw(bad, TOKEN), L, true));
+  }
+  accounts.delete(n);
+  assert.equal((await planLoan(rpc, "repay", B, l)).fallback, false);
+  accounts.set(n, raw(token(N), TOKEN));
+  assert.equal((await planLoan(rpc, "repay", B, l)).fallback, false);
+  const receipt = await fixture(1, 1, 4);
+  receipt.d.writeBigUInt64LE(99n, 136);
+  const paid = await decodeLoan(L, raw(receipt.d));
+  accounts.set(h, raw(token(H, 101n), TOKEN));
+  const deliveryRpc = rpcFor(L, receipt.d, accounts);
+  const { items } = await maintenance(deliveryRpc, paid);
+  const item = items.find((a) => a.op === "deliver")!;
+  assert.equal(item.destination, n);
+  assert.equal(items.find((a) => a.op === "sweepPayment")?.amount, 2n);
+  assert(!items.some((a) => a.op === "closePayment"));
+  const delivery = await planLoan(deliveryRpc, "deliver", F, paid, item);
+  assert.deepEqual(
+    delivery.instructions.at(-1)!.accounts!.map((a) => a.address),
+    [L, H, h, n, USDC, TOKEN],
+  );
+  await assert.rejects(
+    planLoan(deliveryRpc, "deliver", F, paid, { ...item, destination: F }),
+  );
+});
+test("surplus excludes rent, refund, pledge and pending payment. Cleanup pays only rent payer", async () => {
+  const { L, l, d } = await fixture(0, 1),
+    c = await ata(L),
+    H = await repaymentPda(L),
+    h = await ata(H),
+    r = await ata(RECOVERY);
+  const rpc = rpcFor(
+    L,
+    d,
+    new Map([
+      [c, raw(token(L, 217n), TOKEN)],
+      [h, raw(token(H), TOKEN)],
+    ]),
+  );
+  const { items } = await maintenance(rpc, l);
+  assert.deepEqual(
+    items.map((i) => [i.op, i.amount, i.destination]),
+    [
+      ["sweepSol", 400n, RECOVERY],
+      ["sweepCollateral", 17n, r],
+      ["closePayment", 800n, F],
+    ],
+  );
+  const native = await fixture();
+  assert.equal(
+    (await maintenance(rpcFor(L, native.d), native.l)).items[0].amount,
+    200n,
+  );
+  const closed = await fixture(1, 1, 4);
+  closed.d.writeBigUInt64LE(300n, 128);
+  const paid = await decodeLoan(L, raw(closed.d));
+  assert.deepEqual(
+    (await maintenance(rpcFor(L, closed.d), paid)).items.map((i) => i.amount),
+    [300n, 100n],
+  );
+  const expected: [Op, number[], Address[]][] = [
+    ["refund", [7], [L, F]],
+    ["closePayment", [8, 2], [L, F, H, h, TOKEN]],
+    ["closeCollateral", [8, 1], [L, F, c, TOKEN]],
+    ["sweepSol", [6, 0], [L, RECOVERY]],
+    ["sweepCollateral", [6, 1], [L, c, r, USDC, TOKEN]],
+    ["sweepPayment", [6, 2], [L, H, h, r, USDC, TOKEN]],
+    ["deliver", [9], [L, H, h, await ata(N), USDC, TOKEN]],
+  ];
+  for (const [op, tag, keys] of expected) {
+    const { instruction } = await buildLoan(op, paid, F);
+    assert.deepEqual([...instruction.data!], tag);
+    assert.deepEqual(
+      instruction.accounts!.map((a) => a.address),
+      keys,
+    );
+  }
+});
+test("wallet and public discovery reject unrelated or restricted results and deduplicate", async () => {
+  const { L, d } = await fixture(),
+    rpc = rpcFor(L, d);
+  const rpcStub = Object.assign(rpc, {
+    call: async () => [{ pubkey: L, account: raw(d) }],
+  });
+  assert.equal((await discover(rpcStub, B)).loans.length, 1);
+  await assert.rejects(discover(rpcStub, N));
+  assert.equal((await discover(rpcStub)).loans.length, 1);
+  d.set(encode(F), 160);
+  await assert.rejects(discover(rpcStub), /unrelated/);
+  d.fill(0, 160, 192);
+  d.writeBigInt64LE(250n, 112);
+  assert.equal((await discover(rpcStub)).loans.length, 0);
+});
+test("archive uses only matching successful creation from finalized transaction history", async () => {
+  const { L, d, l } = await fixture(0, 1, 4),
+    t = (await fixture(0, 1)).l.terms!;
+  const sig = "1".repeat(64),
+    meta: { err: unknown } = { err: null };
+  const msg = {
+    accountKeys: [
+      LOAN,
+      L,
+      B,
+      F,
+      SYSTEM,
+      await ata(B),
+      await ata(L),
+      USDC,
+      TOKEN,
+    ],
+    instructions: [
+      {
+        programIdIndex: 0,
+        accounts: [1, 2, 3, 4, 5, 6, 7, 8],
+        data: getBase58Decoder().decode(
+          Uint8Array.of(0, ...termBytes(t), 0, 0),
+        ),
+      },
+    ],
+  };
+  const rpc = Object.assign(rpcFor(L, d), {
+    call: async (method: string) =>
+      method === "getSignaturesForAddress"
+        ? [{ signature: sig, err: null }]
+        : { meta, transaction: { message: msg, signatures: [sig] } },
+  });
+  assert.deepEqual((await originalTerms(rpc, l))?.terms, t);
+  meta.err = { failed: true };
+  assert.equal(await originalTerms(rpc, l), undefined);
+  meta.err = null;
+  msg.accountKeys[0] = TOKEN;
+  assert.equal(await originalTerms(rpc, l), undefined);
+});
+test("uncertain submission is not retried on rate limits", async (t) => {
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    return new Response(null, { status: 429 });
+  });
+  await assert.rejects(
+    new DevnetRpc().call("sendTransaction", ["fixture"]),
+    /429/,
+  );
+  assert.equal(requests, 1);
+});
+test("creation uses fresh automatic IDs and retains exact rent and units", async () => {
+  const { L, l, d } = await fixture(0, 1);
+  const rpc = rpcFor(L, d);
+  const { newLoan } = await import("../src/loan-data");
+  const a = await newLoan(rpc, B, l.terms!),
+    b = await newLoan(rpc, B, l.terms!);
+  assert.notEqual(a.address, b.address);
+  const plan = await planLoan(rpc, "create", B, a);
+  assert.equal(plan.stateRent, 700n);
+  assert.equal(plan.rent, 2300n);
+  assert.equal(debit(plan), 2300n);
+  await assert.rejects(
+    planLoan(rpc, "create", B, { ...a, terms: { ...a.terms, deadline: 250n } }),
+    /deadline/,
+  );
+});

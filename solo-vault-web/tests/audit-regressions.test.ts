@@ -19,6 +19,9 @@ import {
   getSignatureFromTransaction,
 } from "@solana/kit";
 import * as kit from "@solana/kit";
+import * as loanScreen from "../src/loan-screen";
+import * as loanWire from "../src/loan-wire";
+import * as loanData from "../src/loan-data";
 import * as routes from "../src/routes";
 import * as display from "../src/display";
 import * as vaultIdModule from "../src/vault-id";
@@ -127,6 +130,9 @@ function ui(
     require: (name: string) => {
       if (name === "@solana/kit") return kit;
       if (name === "./wallet-session") return walletSessionModule;
+      if (name === "./loan-screen") return loanScreen;
+      if (name === "./loan-wire") return loanWire;
+      if (name === "./loan-data") return loanData;
       if (name === "./routes") return routes;
       if (name === "./display") return display;
       if (name === "./coordination") return coordinationModule;

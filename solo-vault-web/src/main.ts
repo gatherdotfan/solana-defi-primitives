@@ -1,3 +1,6 @@
+import { showLoans, isLoanRoute, debit, type Plan } from "./loan-screen";
+import { LOAN } from "./loan-wire";
+import { eligible, readLoan, unchanged, chainTime } from "./loan-data";
 import { WalletSession, WALLET_SESSION_KEY } from "./wallet-session";
 import { type Instruction, isAddress } from "@solana/kit";
 import {
@@ -167,7 +170,7 @@ function renderPage(focus = true) {
   // Keep old public lookup bookmarks working without adding a Back entry.
   if (list && location.pathname === "/")
     history.replaceState(null, "", "/vaults" + location.search);
-  const loans = route.page === "loans";
+  const loans = isLoanRoute(route);
   const title = {
     home: "Vaults and peer-to-peer loans on Solana",
     list:
@@ -177,6 +180,9 @@ function renderPage(focus = true) {
     create: "Create vault",
     details: "Vault details",
     loans: "Loans",
+    myLoans: "My loans",
+    loan: "Loan details",
+    newLoan: "Create loan",
     missing: "Page not found",
   }[route.page];
   document.title = title + " · DeFi Primitives";
@@ -189,7 +195,8 @@ function renderPage(focus = true) {
     home || loans || route.page === "missing" ? "false" : "location",
   );
   el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
-  el("loan-status").hidden = el("loans-panel").hidden = !loans;
+  el("loans-panel").hidden = !loans;
+  el("new-loan").hidden = route.page !== "loans" && route.page !== "myLoans";
   el("back").hidden = home || list || loans;
   el("new").hidden = !list;
   el("list-panel").hidden = !list;
@@ -206,6 +213,7 @@ function renderPage(focus = true) {
     el(home ? "home-title" : "page-title").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
+  if (loans) renderLoans();
   if (route.page === "list") return refreshVaultList();
   if (route.page === "create") {
     updatePrimary();
@@ -220,6 +228,64 @@ function renderPage(focus = true) {
 }
 el<HTMLAnchorElement>("program-link").href = explorer(PROGRAM);
 
+function renderLoans() {
+  if (!isLoanRoute(route)) return;
+  const version = contextVersion;
+  const fresh = () => version === contextVersion;
+  void showLoans(route, {
+    rpc,
+    wallet: account(),
+    fresh,
+    connect: openWallet,
+    rows,
+    addressLine,
+    refresh: () => {
+      if (fresh() && !busy) renderPage();
+    },
+    run: (work) => {
+      if (fresh()) void action(work);
+    },
+    review: async (plan, title, details) => {
+      checkContext(version);
+      const ok = await transact(
+        plan.instructions,
+        [active()],
+        title,
+        details,
+        debit(plan),
+        version,
+        plan,
+      );
+      if (!ok || !fresh()) return;
+      showConfirmedLoan(plan.state.address);
+    },
+  });
+}
+function showConfirmedLoan(key: string) {
+  const link = el<HTMLAnchorElement>("transaction"),
+    href = link.href;
+  history.replaceState(null, "", "/loans/" + key);
+  renderPage();
+  link.href = href;
+  link.hidden = false;
+  status("Loan transaction confirmed on devnet.", "success");
+}
+async function recheckLoan(plan: Plan, signer: Connection) {
+  if (plan.op === "create") {
+    if ((await chainTime(rpc)) >= plan.state.terms!.deadline)
+      throw Error("Funding deadline passed. Review a new offer.");
+  } else if ("phase" in plan.state) {
+    const { loan, now } = await readLoan(rpc, plan.state.address);
+    unchanged(plan.state, loan);
+    if (
+      !plan.maintenanceItem &&
+      !eligible(loan, signer.address, now).includes(plan.op)
+    )
+      throw Error(
+        "Loan deadline or permissions changed. Refresh and review again.",
+      );
+  }
+}
 function openWallet() {
   el("wallet-error").textContent = "";
   dialog("wallet-dialog").showModal();
@@ -377,6 +443,7 @@ function renderAccounts(selected?: string, preserveRoute = false) {
   );
   updatePrimary();
   updateBackup();
+  renderLoans();
   if (created && created.primary !== key) created = undefined;
   if (route.page === "list") {
     if (route.wallet && key && !preserveRoute) navigate("/vaults");
@@ -468,7 +535,7 @@ function subscribeWallet(wallet: Connection["wallet"]) {
       renderAccounts();
       rememberWallet();
       status(
-        route.page === "loans" || route.page === "home"
+        isLoanRoute(route) || route.page === "home"
           ? `${wallet.name} accounts changed.`
           : `${wallet.name} accounts changed. Check the active authority and optional backup before signing.`,
       );
@@ -487,7 +554,7 @@ function setBusy(value: boolean) {
   document
     .querySelectorAll<
       HTMLButtonElement | HTMLInputElement | HTMLSelectElement
-    >("#setup input,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#action-connect,#discover,#reload,#check-pending,.switch button")
+    >("#loans-panel input,#loans-panel button,#loans-panel select,#setup input,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#action-connect,#discover,#reload,#check-pending,.switch button")
     .forEach((b) => (b.disabled = value));
   walletsChanged();
 }
@@ -863,6 +930,7 @@ async function transact(
   details: Rows,
   transfer: bigint,
   version: number,
+  loanPlan?: Plan,
 ) {
   return withTransactionLock(navigator.locks, async () => {
     if (readPending(localStorage))
@@ -875,20 +943,46 @@ async function transact(
       signers[0].address,
       instructions,
       transactionVersion(signers),
+      loanPlan ? LOAN : PROGRAM,
     );
     const simulated = await rpc.simulate(prepared.transaction, false);
     checkContext(version);
+    if (simulated.err && loanPlan) {
+      throw new Error(
+        "Simulation failed. Nothing was sent. Refresh the loan and check the deadline, balances and USDC accounts before retrying. " +
+          JSON.stringify(simulated.err),
+      );
+    }
     if (simulated.err)
       throw new Error(
         `Simulation failed: ${JSON.stringify(simulated.err)}\n${simulated.logs?.join("\n") ?? ""}`,
       );
+    if (loanPlan && simulated.fee == null) {
+      simulated.fee = (
+        await rpc.call<{ value: number | null }>("getFeeForMessage", [
+          btoa(String.fromCharCode(...prepared.transaction.messageBytes)),
+          { commitment: "confirmed" },
+        ])
+      ).value;
+      if (simulated.fee == null)
+        throw Error("Network fee unavailable. Refresh and review again.");
+      checkContext(version);
+    }
     const allRows: Rows = [
       ...details,
       ["Fee payer", signers[0].address],
-      ...reviewCosts(transfer, simulated.fee),
+      ...reviewCosts(transfer, simulated.fee).map(
+        ([label, value]): [string, string] => [
+          loanPlan && label === "Estimated wallet total"
+            ? "Estimated SOL debit"
+            : label,
+          value,
+        ],
+      ),
     ];
     if (!(await review(title, allRows, signers))) {
-      status("Cancelled. Nothing was signed or sent.");
+      if (version === contextVersion)
+        status("Cancelled. Nothing was signed or sent.");
       return false;
     }
     checkContext(version);
@@ -898,6 +992,7 @@ async function transact(
       signers,
       async () => {
         checkContext(version);
+        if (loanPlan) await recheckLoan(loanPlan, signers[0]);
         if (
           (await rpc.call<number>("getBlockHeight", [
             { commitment: "confirmed" },
@@ -1163,6 +1258,11 @@ el("check-pending").onclick = () =>
       }
       if (outcome === "confirmed") {
         confirmed(pending.signature);
+        const loan = /^Loan: (.+)$/m.exec(pending.summary)?.[1];
+        if (loan && isAddress(loan)) {
+          showConfirmedLoan(loan);
+          return;
+        }
         const primary = /^Primary: (.+)$/m.exec(pending.summary)?.[1];
         const vault = /^Vault: (.+)$/m.exec(pending.summary)?.[1];
         if (

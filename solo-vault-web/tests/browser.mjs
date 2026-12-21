@@ -18,6 +18,57 @@ import { deriveVault, PROGRAM, GENESIS, SYSTEM } from "../src/vault.ts";
 const [primary, backup, recipient, other] = [17, 35, 69, 105].map((n) =>
   getAddressDecoder().decode(new Uint8Array(32).fill(n)),
 );
+import {
+  LOAN,
+  TOKEN,
+  USDC,
+  loanPda,
+  ata,
+  repaymentPda,
+  RECOVERY,
+} from "../src/loan-wire.ts";
+const now = BigInt(Math.floor(Date.now() / 1000));
+function raw(owner, d, lamports = reserve) {
+  return {
+    owner,
+    executable: false,
+    lamports,
+    data: [d.toString("base64"), "base64"],
+  };
+}
+function sysvar() {
+  const bytes = Buffer.alloc(40);
+  bytes.writeBigInt64LE(now, 32);
+  return raw("Sysvar1111111111111111111111111111111111111", bytes);
+}
+const encode = (k) => getAddressEncoder().encode(k);
+async function offer(b, id, pt, ct, allowed = SYSTEM) {
+  const [pubkey, bump] = await loanPda(b, id);
+  const d = Buffer.alloc(224);
+  d.write("SOLOLOAN");
+  d[8] = bump;
+  d[10] = pt;
+  d[11] = ct;
+  d.set(encode(b), 16);
+  d.writeBigUInt64LE(id, 80);
+  d.writeBigUInt64LE(pt ? 125000000n : 2000000000n, 88);
+  d.writeBigUInt64LE(ct ? 240000000n : 3000000000n, 96);
+  d.writeBigUInt64LE(pt ? 132000000n : 2100000000n, 104);
+  d.writeBigInt64LE(now + 86400n, 112);
+  d.writeBigInt64LE(604800n, 120);
+  d.set(encode(allowed), 160);
+  d.set(encode(b), 192);
+  return {
+    pubkey,
+    d,
+    borrower: b,
+    lender: SYSTEM,
+    allowed,
+    get account() {
+      return raw(LOAN, d, reserve + (ct ? 0 : Number(d.readBigUInt64LE(96))));
+    },
+  };
+}
 const reserve = 625725;
 async function fixtureVault(id, p, b, r, amount) {
   const [pubkey, bump] = await deriveVault(r, id);
@@ -84,6 +135,7 @@ function providers(keys) {
             supportedTransactionVersions: [0],
             signTransaction: async ({ transaction }) => {
               window.approvals.push(name);
+              if (window.rejectLoan) throw Error("Wallet rejected");
               const slot = window.signatureSlot ?? 0;
               transaction.fill(i + 1, 1 + slot * 64, 65 + slot * 64);
               window.signatureSlot = (slot + 1) % transaction[0];
@@ -98,18 +150,24 @@ function providers(keys) {
 }
 const dimensions = { width: 1200, height: 800 },
   mobile = { width: 390, height: 844 };
-test("Vault browser journey with simulated wallets and network", async (t) => {
+test("Vault and Loan browser journeys with simulated wallets and network", async (t) => {
   const records = await Promise.all([
     fixtureVault(1n, primary, backup, recipient, 1250000000),
     fixtureVault(2n, backup, primary, other, 450000000),
     fixtureVault(3n, other, null, primary, 10000000),
   ]);
   const [first] = records;
+  const loans = await Promise.all([
+    offer(primary, 71n, 1, 0),
+    offer(other, 72n, 0, 1),
+  ]);
   let failList = false,
+    rejectSimulation = false,
     failDetail = false,
     slow = false,
     sends = 0,
     failPoll = false;
+  const tokens = new Map();
   const errors = [];
   const server = createAppServer({
     appOrigin: "http://localhost",
@@ -126,11 +184,14 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
           if (failDetail && params[0] === first.pubkey)
             return new Response("", { status: 503 });
           result = {
-            value:
-              params[0] === PROGRAM
-                ? { executable: true }
-                : (records.find((v) => v.pubkey === params[0])?.account ??
-                  null),
+            value: params[0].startsWith("SysvarC1ock")
+              ? sysvar()
+              : (tokens.get(params[0]) ??
+                loans.find((l) => l.pubkey === params[0])?.account ??
+                (params[0] === PROGRAM || params[0] === LOAN
+                  ? { executable: true }
+                  : (records.find((v) => v.pubkey === params[0])?.account ??
+                    null))),
           };
           break;
         case "getMinimumBalanceForRentExemption":
@@ -138,6 +199,17 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
           break;
         case "getProgramAccounts": {
           const { offset, bytes } = params[1].filters[1].memcmp;
+          if (params[0] === LOAN) {
+            result = loans
+              .filter((l) =>
+                offset === 9
+                  ? !l.d[9] && l.allowed === SYSTEM
+                  : l.d.length === params[1].filters[0].dataSize &&
+                    (offset === 16 ? l.borrower : l.lender) === bytes,
+              )
+              .map(({ pubkey, account }) => ({ pubkey, account }));
+            break;
+          }
           if (failList) return new Response("", { status: 503 });
           if (slow && bytes === primary)
             await new Promise((r) => setTimeout(r, 700));
@@ -145,7 +217,18 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
           break;
         }
         case "getMultipleAccounts":
-          result = { value: [null, null] };
+          result = {
+            value: params[0].map((k) => {
+              if (k !== USDC) return tokens.get(k) ?? null;
+              const mint = Buffer.alloc(82);
+              mint[44] = 6;
+              mint[45] = 1;
+              return raw(TOKEN, mint);
+            }),
+          };
+          break;
+        case "getSignaturesForAddress":
+          result = [];
           break;
         case "getLatestBlockhash":
           result = { value: { blockhash: SYSTEM, lastValidBlockHeight: 200 } };
@@ -153,12 +236,18 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
         case "getBlockHeight":
           result = 100;
           break;
+        case "getFeeForMessage":
+          result = { value: 5000 };
+          break;
         case "simulateTransaction":
           result = {
             value: {
-              err: null,
+              err: rejectSimulation
+                ? { InstructionError: [0, { Custom: 8 }] }
+                : null,
               logs: [],
-              fee: Buffer.from(params[0], "base64")[0] * 5000,
+              fee:
+                sends >= 4 ? null : Buffer.from(params[0], "base64")[0] * 5000,
             },
           };
           break;
@@ -170,6 +259,65 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
           const msg = getCompiledTransactionMessageDecoder().decode(
             tx.messageBytes,
           );
+          const operation = msg.instructions.find(
+            (i) => msg.staticAccounts[i.programAddressIndex] === LOAN,
+          );
+          if (operation) {
+            const keys = operation.accountIndices.map(
+              (i) => msg.staticAccounts[i],
+            );
+            const data = Buffer.from(operation.data),
+              op = data[0];
+            if (op === 0) {
+              const allowed = getAddressDecoder().decode(data.subarray(51, 83));
+              const l = await offer(
+                keys[1],
+                data.readBigUInt64LE(1),
+                data[9],
+                data[10],
+                allowed,
+              );
+              assert.equal(l.pubkey, keys[0]);
+              l.d.set(data.subarray(11, 51), 88);
+              loans.push(l);
+            } else {
+              const l = loans.find((item) => item.pubkey === keys[0]);
+              if (op === 3) {
+                assert(l.d.subarray(88, 128).equals(data.subarray(11, 51)));
+                l.d[9] = 1;
+                l.lender = keys[1];
+                l.d.set(encode(keys[1]), 48);
+                l.d.writeBigInt64LE(now, 128);
+                l.d.writeBigInt64LE(now + l.d.readBigInt64LE(120), 136);
+              } else if (op === 4) {
+                const pending = data[1] === 1 ? l.d.readBigUInt64LE(104) : 0n;
+                if (pending) tokens.set(keys[8], token(keys[7], pending));
+                l.d.write("SOLOEND1");
+                l.d[9] = 4;
+                l.d.writeBigInt64LE(now, 88);
+                l.d.set(encode(l.borrower), 96);
+                l.d.writeBigUInt64LE(200n, 128);
+                l.d.writeBigUInt64LE(pending, 136);
+                Object.defineProperty(l, "account", {
+                  value: raw(LOAN, l.d.subarray(0, 144), reserve + 200),
+                  configurable: true,
+                });
+              } else if (op === 9) {
+                tokens.set(keys[2], token(keys[1], 0n));
+                l.d.writeBigUInt64LE(0n, 136);
+                Object.defineProperty(l, "account", {
+                  value: raw(LOAN, l.d.subarray(0, 144), reserve + 200),
+                });
+              } else if (op === 7) {
+                l.d.writeBigUInt64LE(0n, 128);
+                Object.defineProperty(l, "account", {
+                  value: raw(LOAN, l.d.subarray(0, 144)),
+                });
+              } else throw Error("Unexpected loan op");
+            }
+            result = getSignatureFromTransaction(tx);
+            break;
+          }
           const [ix, create] = msg.instructions;
           const amount = Number(
             Buffer.from(ix.data).readBigUInt64LE(
@@ -289,7 +437,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   const publicPageRequests = [];
   p.on("request", (request) => {
     if (
-      ["/", "/loans"].includes(new URL(p.url()).pathname) &&
+      new URL(p.url()).pathname === "/" &&
       new URL(request.url()).pathname === "/rpc"
     )
       publicPageRequests.push(request.method());
@@ -305,7 +453,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
       .count(),
     1,
   );
-  await expectText(".loan-preview", "Coming soon");
+  await expectText(".loan-preview", "Devnet only");
   await expectText("#open-vaults", "devnet");
   assert.equal(await p.locator("main :is(form,input):visible").count(), 0);
   assert(!(await p.isVisible("#list-panel")));
@@ -318,6 +466,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await p.setViewportSize({ width: 768, height: 900 });
   await shot("tablet-home");
   await p.setViewportSize(dimensions);
+  assert.deepEqual(publicPageRequests, []);
   await click("#open-vaults");
   await visible("#discover");
   assert.equal(new URL(p.url()).pathname, "/vaults");
@@ -341,13 +490,10 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await p.goto(base + "/loans");
   await visible("#loans-panel");
   await p.reload();
-  await expectText("#loan-status", "Coming soon");
+  await visible(".loan-row");
   assert.equal(await p.getByRole("heading", { level: 1 }).innerText(), "Loans");
   assert.equal(await text("#wallet-open"), "Connect wallet");
-  assert.equal(
-    await p.locator("main :is(form,button,input,a):visible").count(),
-    0,
-  );
+  assert.equal(await p.locator("main :is(form,input):visible").count(), 0);
   await shot("loans");
   await p.setViewportSize(mobile);
   await shot("mobile-loans");
@@ -379,7 +525,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   assert.equal(await p.inputValue("#account"), backup);
   assert.equal(new URL(p.url()).pathname, "/loans");
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
-  assert.deepEqual(publicPageRequests, []);
+  // Public browsing never opens a signing request.
   await p.reload();
   await p.waitForFunction(
     (key) => document.querySelector("#account").value === key,
@@ -734,5 +880,205 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   assert.equal(await text("#wallet-open"), "Connect wallet");
   assert.deepEqual(await p.evaluate(() => window.connectionRequests), []);
   await peer.close();
+  // Loan flows exercise real message construction with wallet and RPC doubles.
+  await p.goto(base + "/loans");
+  await visible(".loan-row");
+  await click("#mine-link");
+  await visible(".loan-empty");
+  await click(".loan-empty button");
+  await click(".wallet-phantom");
+  await visible(".loan-row");
+  await shot("my-loans");
+  await click("#new-loan");
+  await p.reload();
+  await expectText("#borrower-wallet", primary);
+  await p.fill("#principal", "1.000000001");
+  await p.fill("#collateral", "220");
+  await p.fill("#repayment", "1.05");
+  await p.selectOption("#audience", "restricted");
+  await p.fill("#allowed-lender", backup);
+  await expectText("#offer-summary", "0.010000001 SOL");
+  await shot("loan-create");
+  await p.setViewportSize(mobile);
+  await shot("mobile-loan-create");
+  await p.setViewportSize({ width: 320, height: 680 });
+  await shot("narrow-loan-create");
+  await p.setViewportSize(mobile);
+  rejectSimulation = true;
+  await click("#review-offer");
+  await expectText("#status", "Simulation failed");
+  assert.equal(await p.isVisible("#review"), false);
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  rejectSimulation = false;
+  await click("#review-offer");
+  await visible("#review");
+  await expectText("#review", backup);
+  await expectText("#review", "0.000005 SOL");
+  await shot("mobile-loan-review");
+  await p.evaluate(() => {
+    window.rejectLoan = true;
+  });
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Wallet rejected");
+  assert.equal(sends, 4);
+  await p.evaluate(() => {
+    window.rejectLoan = false;
+  });
+  await p.setViewportSize(dimensions);
+  await p.evaluate(() => {
+    document.querySelector("#review-offer").click();
+    document.querySelector("#review-offer").click();
+  });
+  await visible("#review");
+  await shot("loan-review");
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Loan transaction confirmed");
+  const created = loans.at(-1);
+  assert.equal(p.url(), base + "/loans/" + created.pubkey);
+  await expectText("#loan-actions", "Cancel offer");
+  await expectText("#loan-parties", backup);
+  await shot("loan-created");
+  assert.equal(sends, 5);
+  await click("#market-link");
+  await visible(".loan-row");
+  assert.equal(await p.locator(".loan-row").count(), 2);
+  await p.goto(base + "/loans/" + created.pubkey);
+  await expectText("#loan-actions", "Cancel offer");
+  await p.evaluate((key) => window.switchWallet(key), other);
+  await expectText("#loan-actions", "No action");
+  assert(!(await p.isVisible("#loan-actions button")));
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#loan-actions", "Fund offer");
+  created.d.writeBigUInt64LE(2000000000n, 88);
+  await click("#loan-actions button");
+  await expectText("#status", "Loan changed");
+  assert(!(await p.isVisible("#review")));
+  created.d.writeBigUInt64LE(1000000001n, 88);
+  await click("#loan-refresh");
+  await expectText("#loan-actions", "Fund offer");
+  await click("#loan-actions button");
+  await visible("#review, #notice.error");
+  assert(await p.isVisible("#review"), await text("#status"));
+  await p.evaluate((key) => window.switchWallet(key), primary);
+  await expectText("#loan-actions", "Cancel offer");
+  assert(!(await p.isVisible("#review")));
+  assert.equal(sends, 5);
+  await p.evaluate((key) => window.switchWallet(key), backup);
+  await expectText("#loan-actions", "Fund offer");
+  await click("#loan-actions button");
+  await expectText("#review", "1.010000002 SOL");
+  created.d.writeBigUInt64LE(1200000000n, 104);
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Loan changed");
+  assert.equal(sends, 5);
+  created.d.writeBigUInt64LE(1050000000n, 104);
+  await click("#loan-refresh");
+  await expectText("#loan-actions", "Fund offer");
+  await click("#loan-actions button");
+  await visible("#review");
+  failPoll = true;
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Check its status");
+  assert.equal(sends, 6);
+  await p.reload();
+  await visible("#check-pending");
+  failPoll = false;
+  await click("#check-pending");
+  await expectText("#status", "Loan transaction confirmed");
+  await expectText("#phase", "Active");
+  assert.equal(sends, 6);
+  await click("#wallet-open");
+  await click(".wallet-phantom");
+  await expectText("#loan-actions", "Repay loan");
+  await shot("loan-active");
+  await p.setViewportSize(mobile);
+  await shot("mobile-loan-active");
+  await click("#loan-actions button");
+  await visible("#review");
+  await click("#review button[value=confirm]");
+  await expectText("#phase", "Repaid");
+  await expectText("#archive", "unavailable");
+  await click("#loan-details details:first-of-type summary");
+  await expectText("#maintenance", "Refund state rent");
+  await shot("mobile-loan-receipt");
+  assert.equal(sends, 7);
+  await click("#maintenance > button.secondary");
+  await visible("#review");
+  await expectText("#review", primary);
+  await click("#review button[value=confirm]");
+  await expectText("#status", "Loan transaction confirmed");
+  await visible("#loan-details");
+  await click("#loan-details details:first-of-type summary");
+  await expectText("#maintenance", "No maintenance");
+  assert.equal(sends, 8);
+  // A real user can open a direct link after a deadline, or take an
+  // ineligible action to review without sending anything.
+  await p.setViewportSize(dimensions);
+  const reviewOnly = async (label, check) => {
+    await p.getByRole("button", { name: label, exact: true }).click();
+    await expectText("#review", check);
+    await click("#review button[value=cancel]");
+    await expectText("#status", "Cancelled.");
+  };
+  const draft = loans[0];
+  await p.goto(base + "/loans/" + draft.pubkey);
+  await expectText("#loan-actions", "Cancel offer");
+  await reviewOnly("Cancel offer", primary);
+  draft.d.writeBigInt64LE(now, 112);
+  await click("#loan-refresh");
+  await expectText("#phase", "expired");
+  await reviewOnly("Return collateral", primary);
+
+  draft.d[9] = 1;
+  draft.d.set(encode(backup), 48);
+  draft.lender = backup;
+  draft.d.writeBigInt64LE(now - 60n, 128);
+  draft.d.writeBigInt64LE(60n, 120);
+  draft.d.writeBigInt64LE(now, 136);
+  await click("#loan-refresh");
+  await expectText("#phase", "Past due");
+  await reviewOnly("Send collateral to lender", backup);
+  draft.d.writeBigInt64LE(300n, 120);
+  draft.d.writeBigInt64LE(now + 240n, 136);
+  const lenderAccount = await ata(backup),
+    H = await repaymentPda(draft.pubkey),
+    hold = await ata(H);
+  const token = (owner, amount) => {
+    const a = Buffer.alloc(165);
+    a.set(encode(USDC));
+    a.set(encode(owner), 32);
+    a[108] = 1;
+    a.writeBigUInt64LE(amount, 64);
+    return raw(TOKEN, a);
+  };
+  tokens.set(lenderAccount, token(other, 0n));
+  await click("#loan-refresh");
+  await expectText("#loan-actions", "Repay loan");
+  await click("#loan-actions button");
+  await expectText("#review", "Pending delivery");
+  await expectText("#review", hold);
+  await expectText("#review", lenderAccount);
+  await shot("loan-fallback-review");
+  await click("#review button[value=confirm]");
+  await expectText("#phase", "Delivery pending");
+  await expectText("#loan-actions", "Deliver pending USDC");
+  await shot("loan-pending-delivery");
+  await click("#loan-actions > button.primary");
+  await expectText("#status", "Restore");
+  assert.equal(sends, 9);
+  tokens.set(lenderAccount, token(backup, 0n));
+  await click("#loan-actions > button.primary");
+  await expectText("#review", lenderAccount);
+  await click("#review button[value=confirm]");
+  await expectText("#phase", "Repaid");
+  await click("#loan-details details:first-of-type summary");
+  await expectText("#maintenance", "Close empty repayment account");
+  await reviewOnly("Close empty repayment account", primary);
+  tokens.set(hold, token(H, 7000n));
+  await click("#loan-refresh");
+  await visible("#loan-details");
+  await click("#loan-details details:first-of-type summary");
+  await reviewOnly("Sweep surplus repayment USDC", await ata(RECOVERY));
+  assert.equal(sends, 10);
   assert.deepEqual(errors, []);
 });

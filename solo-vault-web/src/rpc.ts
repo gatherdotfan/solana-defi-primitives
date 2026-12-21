@@ -38,7 +38,11 @@ export class DevnetRpc {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         signal: AbortSignal.timeout(30_000),
       });
-      if (response.status === 429 && attempt < 3) {
+      if (
+        response.status === 429 &&
+        method !== "sendTransaction" &&
+        attempt < 3
+      ) {
         await new Promise((resolve) =>
           setTimeout(resolve, 2000 * (attempt + 1)),
         );
@@ -54,13 +58,13 @@ export class DevnetRpc {
     }
     throw new Error("Devnet RPC rate limit. Try again later.");
   }
-  async assertDevnet() {
+  async assertDevnet(expected: Address = PROGRAM) {
     if ((await this.call<string>("getGenesisHash")) !== GENESIS)
       throw new Error("Refusing to transact: RPC is not Solana devnet.");
-    const program = await this.account(PROGRAM);
+    const program = await this.account(expected);
     if (!program?.executable)
       throw new Error(
-        "Solo Vault is not deployed at the configured devnet address.",
+        "Program is not deployed at the configured devnet address.",
       );
   }
   async account(key: Address) {
@@ -141,8 +145,9 @@ export class DevnetRpc {
     payer: Address,
     instructions: Instruction[],
     version: 0 | 1 = 0,
+    program: Address = PROGRAM,
   ) {
-    await this.assertDevnet();
+    await this.assertDevnet(program);
     const { value } = await this.call<{
       value: { blockhash: string; lastValidBlockHeight: number };
     }>("getLatestBlockhash", [{ commitment: "confirmed" }]);

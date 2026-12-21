@@ -4,6 +4,9 @@ export type Route =
   | { page: "home" }
   | { page: "list"; wallet?: string }
   | { page: "loans" }
+  | { page: "myLoans" }
+  | { page: "newLoan" }
+  | { page: "loan"; address: string }
   | { page: "create" }
   | { page: "details"; address: string }
   | { page: "missing" };
@@ -19,6 +22,10 @@ export function parseRoute(url: URL): Route {
         : { page: "list", wallet: publicAddress(wallet) };
     }
     if (path === "/loans") return { page: "loans" };
+    if (path === "/loans/mine") return { page: "myLoans" };
+    if (path === "/loans/new") return { page: "newLoan" };
+    const loan = /^\/loans\/([^/]+)$/.exec(path);
+    if (loan) return { page: "loan", address: publicAddress(loan[1]) };
     if (path === "/vaults/new") return { page: "create" };
     const match = /^\/vaults\/([^/]+)$/.exec(path);
     if (match) return { page: "details", address: publicAddress(match[1]) };

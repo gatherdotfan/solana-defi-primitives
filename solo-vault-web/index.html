@@ -7,7 +7,7 @@
     <title>DeFi Primitives · Vaults and peer-to-peer loans on Solana</title>
     <meta
       name="description"
-      content="Explore simple financial tools on Solana. Try a vault with a fixed withdrawal address on devnet and learn about upcoming peer-to-peer loans."
+      content="Explore simple financial tools on Solana. Try a vault with a fixed withdrawal address on devnet and learn about peer-to-peer loans."
     />
   </head>
   <body>
@@ -58,7 +58,9 @@
       >
       <div class="heading" id="page-heading" hidden>
         <h1 id="page-title" tabindex="-1"></h1>
-        <span id="loan-status" class="product-status" hidden>Coming soon</span>
+        <a class="primary" data-route id="new-loan" href="/loans/new" hidden
+          >+ Create loan</a
+        >
         <a class="primary" data-route id="new" href="/vaults/new" hidden
           ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
             <path d="M5 12h14M12 5v14" /></svg
@@ -172,15 +174,15 @@
           <img src="/src/loan.svg" alt="" width="320" height="224" />
           <div>
             <p class="eyebrow">
-              Peer-to-peer loans <span class="product-status">Coming soon</span>
+              Peer-to-peer loans <span class="product-status">Devnet only</span>
             </p>
             <h2 id="preview-title">Borrow or lend on clear terms.</h2>
             <p class="pitch">
-              Borrowers will propose the collateral, repayment amount and loan
-              term. Offers can be public or limited to one lender.
+              Borrowers propose the collateral, repayment amount and loan term.
+              Offers can be public or limited to one lender.
             </p>
             <a class="text" id="explore-loans" href="/loans" data-route>
-              How loans work
+              Explore loans
               <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
             </a>
           </div>
@@ -453,45 +455,190 @@
           </aside>
         </div>
       </section>
-      <section
-        id="loans-panel"
-        class="surface pad stack"
-        aria-labelledby="page-title"
-        hidden
-      >
-        <div>
-          <h2>Fixed-term lending between peers</h2>
-          <p>
-            Solo Loan will let you borrow or lend SOL or USDC directly. Either
-            asset can serve as collateral for a loan in either currency.
-          </p>
+      <section id="loans-panel" aria-labelledby="page-title" hidden>
+        <div class="loan-bar">
+          <nav aria-label="Loans">
+            <a data-route id="market-link" href="/loans">Public offers</a>
+            <a data-route id="mine-link" href="/loans/mine">My loans</a>
+          </nav>
+          <button type="button" class="text" id="loan-refresh">Refresh</button>
         </div>
-        <dl class="loan-terms divided">
-          <dt>Offer</dt>
-          <dd>
-            The borrower proposes the amount, collateral, fixed total repayment
-            and duration. They can make the offer public or limit it to one
-            lender.
-          </dd>
-          <dt>Funding</dt>
-          <dd>
-            Funding starts the loan term. The lender pays the principal plus a
-            <strong>1% origination fee</strong>, rounded up to the smallest unit
-            of the loan asset.
-          </dd>
-          <dt>Repayment</dt>
-          <dd>
-            One payment of the exact total before the deadline releases the
-            collateral to the borrower.
-          </dd>
-          <dt>If unpaid</dt>
-          <dd>
-            At or after the deadline, the lender can claim the collateral by
-            submitting a transaction. The transfer is never automatic.
-          </dd>
-        </dl>
-        <p class="hint divided">
-          Solo Loan is undergoing a release audit and hasn’t been deployed.
+        <div class="loan-context">
+          <p id="loan-intro"></p>
+          <p id="loan-balance" class="hint"></p>
+        </div>
+        <div id="loan-progress" role="status" hidden></div>
+        <div id="loan-list" class="surface" hidden></div>
+        <form id="loan-form" class="layout" hidden>
+          <div class="surface pad stack">
+            <div>
+              <h2>Borrower</h2>
+              <div id="borrower-wallet"></div>
+            </div>
+            <div>
+              <label for="principal">I want to borrow</label>
+              <div class="loan-input">
+                <input
+                  id="principal"
+                  required
+                  inputmode="decimal"
+                  placeholder="0.00"
+                  maxlength="30"
+                /><select id="principal-asset" aria-label="Principal asset">
+                  <option>SOL</option>
+                  <option>USDC</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="collateral">I’ll lock as collateral</label>
+              <div class="loan-input">
+                <input
+                  id="collateral"
+                  required
+                  inputmode="decimal"
+                  placeholder="0.00"
+                  maxlength="30"
+                /><select id="collateral-asset" aria-label="Collateral asset">
+                  <option>SOL</option>
+                  <option selected>USDC</option>
+                </select>
+              </div>
+              <p class="hint">
+                Locked when you create the offer. If it goes unfunded, cancel it
+                before the deadline or return the collateral afterward.
+              </p>
+            </div>
+            <div>
+              <label for="repayment">Total I’ll repay</label>
+              <div class="amount">
+                <input
+                  id="repayment"
+                  required
+                  inputmode="decimal"
+                  placeholder="0.00"
+                  maxlength="30"
+                  aria-describedby="repay-unit"
+                /><span id="repay-unit">SOL</span>
+              </div>
+              <p class="hint">
+                One exact payment before maturity releases your collateral.
+              </p>
+            </div>
+            <div>
+              <label for="fund-by">Funding deadline (UTC)</label
+              ><input
+                id="fund-by"
+                type="datetime-local"
+                required
+                aria-describedby="utc-now"
+              />
+              <p class="hint" id="utc-now"></p>
+            </div>
+            <div>
+              <label for="loan-duration">Duration from funding</label>
+              <div class="loan-input">
+                <input
+                  id="loan-duration"
+                  required
+                  inputmode="numeric"
+                  pattern="[1-9][0-9]*"
+                  maxlength="16"
+                  value="7"
+                /><select aria-label="Duration unit" id="duration-unit">
+                  <option value="86400">Days</option>
+                  <option value="3600">Hours</option>
+                  <option value="60">Minutes</option>
+                  <option value="1">Seconds</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="audience">Who can fund this offer?</label>
+              <select id="audience">
+                <option value="public">Anyone · public offer</option>
+                <option value="restricted">
+                  One lender · restricted offer
+                </option>
+              </select>
+              <div hidden id="lender-field">
+                <label for="allowed-lender">Lender wallet address</label
+                ><input
+                  id="allowed-lender"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  autocomplete="off"
+                  maxlength="44"
+                />
+                <p class="hint">
+                  Only this wallet can fund. Share the loan link directly.
+                  Details are public on-chain.
+                </p>
+              </div>
+            </div>
+          </div>
+          <aside class="surface pad stack">
+            <div>
+              <h2>Offer summary</h2>
+              <dl class="addresses" id="offer-summary"></dl>
+            </div>
+            <p class="hint">
+              The lender pays the principal plus a 1% fee rounded up to the
+              smallest token unit. We’ll estimate rent and network fees at
+              review.
+            </p>
+            <p class="loan-risk">
+              The term starts when funding succeeds. At maturity, the lender can
+              claim unpaid collateral by submitting a transaction.
+            </p>
+            <button id="review-offer" class="primary">Review offer</button>
+          </aside>
+        </form>
+        <div id="loan-details" class="layout" hidden>
+          <div class="stack">
+            <div class="surface pad stack">
+              <div>
+                <div class="line">
+                  <h2 id="loan-head"></h2>
+                  <span class="product-status" id="phase"></span>
+                </div>
+                <dl class="addresses loan-facts" id="loan-facts"></dl>
+                <p id="archive" class="hint"></p>
+              </div>
+              <div class="divided">
+                <h2>Participants</h2>
+                <dl class="addresses" id="loan-parties"></dl>
+              </div>
+              <button id="copy-loan" type="button" class="secondary">
+                Copy loan link
+              </button>
+            </div>
+            <details class="fold surface pad">
+              <summary>Recovery and maintenance</summary>
+              <p class="hint">
+                Extra deposits never change loan terms or collateral
+                obligations. Supported surplus goes only to the fixed recovery
+                treasury, never back to the sender. Unsupported tokens may be
+                unrecoverable.
+              </p>
+              <p class="hint">
+                Anyone can submit these transactions. Refunds and empty custody
+                rent go to the original rent payer, even if someone else created
+                a token account. A permanent receipt retains rent.
+              </p>
+              <dl class="addresses" id="maintenance-keys"></dl>
+              <div id="maintenance"></div>
+            </details>
+            <details class="fold surface pad">
+              <summary>Technical details</summary>
+              <dl class="addresses" id="loan-technical"></dl>
+            </details>
+          </div>
+          <aside class="surface pad stack" id="loan-actions"></aside>
+        </div>
+        <p class="hint loan-scope">
+          Solo Loan V1 · Devnet wallets only. Squads proposals and execution
+          aren’t available here. Use test SOL and devnet USDC only.
         </p>
       </section>
       <section id="missing" hidden>
@@ -500,8 +647,8 @@
     </main>
     <footer>
       <span
-        ><strong>Vault · Solana devnet</strong> · Use test SOL only. Upgrade
-        authority remains enabled.</span
+        ><strong>Solana devnet</strong> · Use test assets only. Upgrade
+        authorities remain enabled.</span
       ><a
         href="https://faucet.solana.com/"
         target="_blank"
