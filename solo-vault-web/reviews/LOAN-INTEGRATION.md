@@ -84,3 +84,21 @@ The contract's earlier live devnet tests are separate evidence and do not
 substitute for these wallet/UI journeys. Squads UI, robust long-term history
 indexing, custom RPC/hosting and final mainnet release review remain outside
 this scoped pass. Unsupported-token recovery remains a roadmap item.
+
+## Acceptance follow-up: actionable funding errors
+
+A real-wallet funding attempt exposed a missing lender USDC balance. The v1
+resource-estimation simulation failed inside `prepare()`, before the Loan-specific
+error presentation, so the page displayed raw program logs.
+
+The client now checks required USDC against the connected wallet's canonical
+account before simulation. It reports required amount, current balance and
+shortfall, includes the origination fee for funding, and confirms nothing was
+sent. Both v1 preparation failures and final simulation failures use the same
+plain-language Loan message. Transport errors are not mislabeled as balance
+failures. Creation, funding and repayment use their respective token debit.
+
+Validation: 59 client tests, 10 server tests and production build passed.
+Browser coverage includes insufficient USDC with no signing request, then the
+funded path, simulation rejection, wallet rejection and existing Loan/Vault flows.
+Contract code and account authority rules are unchanged.

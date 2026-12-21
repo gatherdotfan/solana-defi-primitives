@@ -1,6 +1,5 @@
 import { showLoans, isLoanRoute, debit, type Plan } from "./loan-screen";
-import { LOAN } from "./loan-wire";
-import { revalidatePlan } from "./loan-data";
+import { revalidatePlan, simulateLoan } from "./loan-data";
 import { WalletSession, WALLET_SESSION_KEY } from "./wallet-session";
 import { type Instruction, isAddress } from "@solana/kit";
 import {
@@ -923,20 +922,21 @@ async function transact(
       );
     checkContext(version);
     status("Checking devnet and simulating transaction…");
-    const prepared = await rpc.prepare(
-      signers[0].address,
-      instructions,
-      transactionVersion(signers),
-      loanPlan ? LOAN : PROGRAM,
-    );
-    const simulated = await rpc.simulate(prepared.transaction, false);
+    const { prepared, simulated } = loanPlan
+      ? await simulateLoan(rpc, loanPlan, transactionVersion(signers))
+      : await (async () => {
+          const prepared = await rpc.prepare(
+            signers[0].address,
+            instructions,
+            transactionVersion(signers),
+            PROGRAM,
+          );
+          return {
+            prepared,
+            simulated: await rpc.simulate(prepared.transaction, false),
+          };
+        })();
     checkContext(version);
-    if (simulated.err && loanPlan) {
-      throw new Error(
-        "Simulation failed. Nothing was sent. Refresh the loan and check the deadline, balances and USDC accounts before retrying. " +
-          JSON.stringify(simulated.err),
-      );
-    }
     if (simulated.err)
       throw new Error(
         `Simulation failed: ${JSON.stringify(simulated.err)}\n${simulated.logs?.join("\n") ?? ""}`,

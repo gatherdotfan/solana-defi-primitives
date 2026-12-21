@@ -8,6 +8,8 @@ import {
 import { SYSTEM } from "./vault";
 import { DevnetRpc, safeLamports, type Account } from "./rpc";
 import {
+  fee,
+  money,
   LOAN,
   USDC,
   TOKEN,
@@ -466,4 +468,70 @@ export async function originalTerms(rpc: DevnetRpc, l: Loan) {
       return { terms: t, signature: sig };
     }
   }
+}
+
+// v1 resource estimation can fail inside prepare(), before the final simulation.
+// Give both paths the same actionable message without exposing program logs.
+export async function simulateLoan(
+  rpc: DevnetRpc,
+  plan: Awaited<ReturnType<typeof planLoan>>,
+  version: 0 | 1,
+) {
+  const terms = plan.state.terms;
+  const required = !terms
+    ? 0n
+    : plan.op === "fund" && terms.principalAsset === 1
+      ? terms.principal + fee(terms.principal)
+      : plan.op === "repay" && terms.principalAsset === 1
+        ? terms.repayment
+        : plan.op === "create" && terms.collateralAsset === 1
+          ? terms.collateral
+          : 0n;
+  if (required) {
+    const source = await rpc.account(await ata(plan.payer));
+    const available =
+      !source || empty(source) ? 0n : tokenAccount(source, plan.payer).amount;
+    if (available < required) {
+      const action =
+        plan.op === "fund"
+          ? "Funding"
+          : plan.op === "repay"
+            ? "Repayment"
+            : "Collateral";
+      throw new Error(
+        `Not enough devnet USDC. ${action} needs ${money(required, 1)}${plan.op === "fund" ? ", including the origination fee" : ""}. This wallet has ${money(available, 1)}. Add ${money(required - available, 1)} to the connected wallet and try again. Nothing was sent.`,
+      );
+    }
+  }
+  const failure = () => {
+    const t = plan.state.terms;
+    const requirement = !t
+      ? ""
+      : plan.op === "fund"
+        ? `Funding requires ${money(t.principal + fee(t.principal), t.principalAsset)} (principal plus origination fee). `
+        : plan.op === "create"
+          ? `Creation requires ${money(t.collateral, t.collateralAsset)} collateral. `
+          : plan.op === "repay"
+            ? `Repayment requires ${money(t.repayment, t.principalAsset)}. `
+            : "";
+    return new Error(
+      "Simulation failed. Nothing was sent. " +
+        requirement +
+        "Keep enough SOL for account rent and network fees. Check this wallet’s available funds, USDC account status and the loan deadline, then retry.",
+    );
+  };
+  let prepared;
+  try {
+    prepared = await rpc.prepare(plan.payer, plan.instructions, version, LOAN);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith("Simulation failed:")
+    )
+      throw failure();
+    throw error;
+  }
+  const simulated = await rpc.simulate(prepared.transaction, false);
+  if (simulated.err) throw failure();
+  return { prepared, simulated };
 }

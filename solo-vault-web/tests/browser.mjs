@@ -904,6 +904,17 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await p.setViewportSize({ width: 320, height: 680 });
   await shot("narrow-loan-create");
   await p.setViewportSize(mobile);
+  await click("#review-offer");
+  await expectText("#status", "Not enough devnet USDC");
+  await expectText("#status", "Collateral needs 220 USDC");
+  await expectText("#status", "This wallet has 0 USDC");
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  const fundedUsdc = Buffer.alloc(165);
+  fundedUsdc.set(encode(USDC));
+  fundedUsdc.set(encode(primary), 32);
+  fundedUsdc.writeBigUInt64LE(300000000n, 64);
+  fundedUsdc[108] = 1;
+  tokens.set(await ata(primary), raw(TOKEN, fundedUsdc));
   rejectSimulation = true;
   await click("#review-offer");
   await expectText("#status", "Simulation failed");
@@ -1051,6 +1062,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     a.writeBigUInt64LE(amount, 64);
     return raw(TOKEN, a);
   };
+  tokens.set(await ata(primary), token(primary, 1000000000n));
   tokens.set(lenderAccount, token(other, 0n));
   await click("#loan-refresh");
   await expectText("#loan-actions", "Repay loan");

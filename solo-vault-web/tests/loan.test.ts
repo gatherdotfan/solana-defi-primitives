@@ -30,6 +30,7 @@ import {
   type Op,
 } from "../src/loan-wire";
 import {
+  simulateLoan,
   revalidatePlan,
   discover,
   eligible,
@@ -499,4 +500,62 @@ test("pre-sign validation rejects changed repayment fallback and newly required 
     revalidatePlan(rpc, plan, B),
     /destination or account rent changed/,
   );
+});
+
+test("Loan simulation errors explain funding cost for both v1 preparation and final simulation", async () => {
+  const { L, l, d } = await fixture(1, 0);
+  const rpc = rpcFor(
+    L,
+    d,
+    new Map([[await ata(N), raw(token(N, 103n), TOKEN)]]),
+  );
+  const plan = await planLoan(rpc, "fund", N, l);
+  const expected =
+    /Funding requires 0\.000103 USDC \(principal plus origination fee\)/;
+  const rawError =
+    'Simulation failed: {"InstructionError":[3,{"Custom":8}]} Program logs';
+  const prepare = rpc.prepare.bind(rpc);
+  rpc.prepare = async () => {
+    throw Error(rawError);
+  };
+  await assert.rejects(
+    simulateLoan(rpc, plan, 1),
+    (e) =>
+      e instanceof Error &&
+      expected.test(e.message) &&
+      !e.message.includes("Program logs"),
+  );
+  rpc.prepare = async () => ({
+    transaction: {} as never,
+    lastValidBlockHeight: 1,
+  });
+  rpc.simulate = async () => ({
+    err: { InstructionError: [3, { Custom: 8 }] },
+    logs: ["Program logs"],
+  });
+  await assert.rejects(simulateLoan(rpc, plan, 0), expected);
+  rpc.prepare = async () => {
+    throw Error("RPC unavailable");
+  };
+  await assert.rejects(simulateLoan(rpc, plan, 1), /RPC unavailable/);
+  rpc.prepare = prepare;
+});
+
+test("insufficient USDC names the exact shortage before simulation, including lender fee", async () => {
+  const { L, l, d } = await fixture(1, 0);
+  const accounts = new Map<Address, Account>();
+  const rpc = rpcFor(L, d, accounts);
+  const plan = await planLoan(rpc, "fund", N, l);
+  let prepares = 0;
+  rpc.prepare = async () => {
+    prepares++;
+    throw Error("unexpected simulation");
+  };
+  await assert.rejects(
+    simulateLoan(rpc, plan, 1),
+    /wallet has 0 USDC. Add 0\.000103 USDC/,
+  );
+  accounts.set(await ata(N), raw(token(N, 101n), TOKEN));
+  await assert.rejects(simulateLoan(rpc, plan, 0), /Add 0\.000002 USDC/);
+  assert.equal(prepares, 0);
 });
