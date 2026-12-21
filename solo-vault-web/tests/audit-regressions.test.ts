@@ -450,7 +450,7 @@ test("vault listing discards responses after the lookup wallet changes", async (
   });
   app.run(`route={page:"list",wallet:"${vault.PROGRAM}"}`);
   const pending = app.run("refreshVaultList()");
-  app.run('navigate("/")');
+  app.run('navigate("/vaults")');
   resolve([]);
   await pending;
   assert.equal(app.get("welcome").hidden, false);
@@ -470,7 +470,7 @@ test("confirmed creation opens My vaults for the creating wallet and survives di
   assert.equal(app.get("list-panel").hidden, false);
   assert.equal(app.get("create-panel").hidden, true);
   assert.equal(app.get("manage-panel").hidden, true);
-  assert.equal(app.run("location.pathname"), "/");
+  assert.equal(app.run("location.pathname"), "/vaults");
   assert.equal(
     app.get("view-wallet").children[0].children[0].textContent,
     vault.PROGRAM,
@@ -515,7 +515,7 @@ test("recovered creation returns to its vault without treating a disconnected wa
   app.run('navigate("/vaults/new")');
   app.get("check-pending").onclick!();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(app.run("location.pathname"), "/");
+  assert.equal(app.run("location.pathname"), "/vaults");
   assert.equal(app.get("created").hidden, false);
   assert.equal(app.run("account()"), "");
   assert.match(app.get("view-label").textContent, /read only/);

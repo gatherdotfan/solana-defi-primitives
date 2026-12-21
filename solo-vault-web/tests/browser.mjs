@@ -276,19 +276,63 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
     await visible("#view-context, #vault-info, #primary-address code");
   };
   const row = 'a[href="/vaults/' + first.pubkey + '"].vault-row';
-  const loanRequests = [];
+  const publicPageRequests = [];
   p.on("request", (request) => {
     if (
-      new URL(p.url()).pathname === "/loans" &&
+      ["/", "/loans"].includes(new URL(p.url()).pathname) &&
       new URL(request.url()).pathname === "/rpc"
     )
-      loanRequests.push(request.method());
+      publicPageRequests.push(request.method());
   });
+  await p.goto(base);
+  await visible("#home-panel");
+  assert.equal(
+    await p
+      .getByRole("heading", {
+        level: 1,
+        name: "DeFi made simple. For everyone.",
+      })
+      .count(),
+    1,
+  );
+  await expectText(".loan-preview", "Coming soon");
+  await expectText("#open-vaults", "devnet");
+  assert.equal(await p.locator("main :is(form,input):visible").count(), 0);
+  assert(!(await p.isVisible("#list-panel")));
+  assert(!(await p.isVisible("#new")));
+  await shot("home");
+  await p.setViewportSize(mobile);
+  await shot("mobile-home");
+  await p.setViewportSize({ width: 320, height: 680 });
+  await shot("narrow-home");
+  await p.setViewportSize({ width: 768, height: 900 });
+  await shot("tablet-home");
+  await p.setViewportSize(dimensions);
+  await click("#open-vaults");
+  await visible("#discover");
+  assert.equal(new URL(p.url()).pathname, "/vaults");
+  await p.reload();
+  await visible("#discover");
+  await click("#home-link");
+  await visible("#home-panel");
+  await p.keyboard.press("Tab");
+  assert.equal(
+    await p.evaluate(() => document.activeElement.id),
+    "open-vaults",
+  );
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Enter");
+  await visible("#loans-panel");
+  assert.equal(new URL(p.url()).pathname, "/loans");
+  await p.goBack();
+  await visible("#home-panel");
+  await p.goForward();
+  await visible("#loans-panel");
   await p.goto(base + "/loans");
   await visible("#loans-panel");
   await p.reload();
   await expectText("#loan-status", "Coming soon");
-  assert.equal(await text("h1"), "Loans");
+  assert.equal(await p.getByRole("heading", { level: 1 }).innerText(), "Loans");
   assert.equal(await text("#wallet-open"), "Connect wallet");
   assert.equal(
     await p.locator("main :is(form,button,input,a):visible").count(),
@@ -312,6 +356,9 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await p.setViewportSize(dimensions);
   await connect();
   await visible(row);
+  await click("#home-link");
+  await visible("#home-panel");
+  assert.equal(await p.inputValue("#account"), primary);
   await click("#loans-link");
   await visible("#loans-panel");
   assert.equal(await p.inputValue("#account"), primary);
@@ -322,7 +369,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   assert.equal(await p.inputValue("#account"), backup);
   assert.equal(new URL(p.url()).pathname, "/loans");
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
-  assert.deepEqual(loanRequests, []);
+  assert.deepEqual(publicPageRequests, []);
   await click("#vault-link");
   await expectText("#view-wallet", backup);
   await expectText(row + " .role", "Backup");
@@ -330,15 +377,23 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await p.selectOption("#account", primary);
   await expectText(row + " .role", "Primary");
 
+  // Old public bookmarks keep their address and never select a signer.
+  await p.goto(base + "/?wallet=" + primary);
+  await visible(row);
+  assert.equal(p.url(), base + "/vaults?wallet=" + primary);
+  await expectText("#view-label", "read only");
+  await click("#exit-view");
+  assert.equal(p.url(), base + "/vaults");
+
   // Start the single-wallet Vault journey with a fresh document.
-  await p.goto(base);
+  await p.goto(base + "/vaults");
   await visible("#discover");
   assert(!(await p.isVisible("#setup")));
-  await shot("01-landing");
+  await shot("01-vaults-disconnected");
   await p.setViewportSize(mobile);
-  await shot("mobile-landing");
+  await shot("mobile-vaults-disconnected");
   await p.setViewportSize({ width: 320, height: 680 });
-  await shot("narrow-landing", false);
+  await shot("narrow-vaults-disconnected", false);
   await p.setViewportSize(dimensions);
   await p.keyboard.press("Tab");
   assert.equal(
@@ -382,6 +437,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   await p.fill("#list-address", primary);
   await click("#find");
   await visible(row);
+  assert.equal(p.url(), base + "/vaults?wallet=" + primary);
   await expectText("#view-label", "read only");
   assert.equal(await text("#wallet-open"), "Connect wallet");
   await click("#exit-view");
@@ -563,7 +619,7 @@ test("Vault browser journey with simulated wallets and network", async (t) => {
   assert(!(await p.isVisible("#notice")));
   await visible("#created-tx");
   await expectText("#list-status", "Only the list refresh failed");
-  assert.equal(new URL(p.url()).pathname, "/");
+  assert.equal(new URL(p.url()).pathname, "/vaults");
   assert.equal(sends, 3);
   assert.deepEqual(await p.evaluate(() => window.approvals.slice(-2)), [
     "Phantom",

@@ -214,12 +214,106 @@ header {
 #loan-status {
   margin-left: 6px;
   margin-right: auto;
+}
+.product-status {
   padding: 5px 12px;
   border-radius: 20px;
   color: #2846c8;
   background: var(--soft);
   font-size: 14px;
   font-weight: 650;
+}
+.intro {
+  text-align: center;
+  padding: 28px 0 56px;
+}
+.intro .eyebrow {
+  justify-content: center;
+}
+.vault-story,
+.loan-preview {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+  padding-top: 32px;
+}
+.loan-preview {
+  margin-top: 32px;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #2846c8;
+  font-weight: 700;
+}
+#home-title {
+  margin-top: 16px;
+  font-size: clamp(39px, 5vw, 55px);
+  letter-spacing: -0.055em;
+  line-height: 1.04;
+}
+#home-title span {
+  color: var(--blue);
+}
+.pitch {
+  color: var(--muted);
+  line-height: 1.6;
+  text-wrap: balance;
+  font-size: 17px;
+  margin-top: 16px;
+  max-width: 47ch;
+}
+.intro .pitch {
+  max-width: 56ch;
+  margin-inline: auto;
+  font-size: 18px;
+  margin-top: 22px;
+}
+.vault-story .actions {
+  margin-top: 28px;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.vault-story .primary {
+  min-height: 50px;
+  padding-inline: 22px;
+  font-size: 16px;
+}
+.vault-art {
+  position: relative;
+}
+.vault-art svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+}
+#home-panel img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#home-panel h2 {
+  font-size: clamp(26px, 3vw, 34px);
+  letter-spacing: -0.04em;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+#home-panel .loan-preview img {
+  width: 90%;
+}
+.vault-story h2,
+.loan-preview h2 {
+  margin-top: 14px;
+}
+.loan-preview .text {
+  margin-top: 14px;
+  font-size: 16px;
+  width: fit-content;
 }
 #loans-panel p:not(.hint) {
   max-width: 72ch;
@@ -812,6 +906,51 @@ dialog h2 {
   }
   .products::before {
     display: none;
+  }
+  .vault-story,
+  .loan-preview {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .intro {
+    padding: 20px 0 36px;
+  }
+  #home-title {
+    font-size: clamp(32px, 10.2vw, 52px);
+  }
+  #home-title span {
+    display: block;
+  }
+  .intro .pitch,
+  .pitch {
+    margin-top: 16px;
+    font-size: 16px;
+  }
+  .vault-story .actions {
+    margin-top: 20px;
+    gap: 8px 12px;
+  }
+  .vault-story .primary {
+    padding-inline: 15px;
+    font-size: 15px;
+  }
+  .vault-art,
+  .loan-preview img {
+    width: 90%;
+    max-width: 340px;
+    margin: auto;
+  }
+  .loan-preview {
+    gap: 12px;
+    margin-top: 20px;
+  }
+  #home-panel .loan-preview img {
+    grid-row: 2;
+    max-width: 285px;
+  }
+  #home-panel .product-status {
+    font-size: 13px;
+    padding: 3px 9px;
   }
   .loan-terms {
     grid-template-columns: 1fr;
