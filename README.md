@@ -1,64 +1,41 @@
 # Solana DeFi Primitives
 
-An open-source collection of small Solana programs for financial agreements with
-explicit rules and narrowly scoped authority. Each primitive has its own
-specification, implementation, proofs and tests. The project uses Lean 4 and
-lean-svm to connect program behavior with machine-checked proofs, supported by
-runtime tests against compiled sBPF programs.
+Small Solana programs with explicit custody and settlement rules, accompanied by
+specifications, scoped Lean proofs and runtime tests. Experimental software;
+not approved for production use. Model proofs do not establish full Rust or
+compiled-program correctness.
 
-Experimental software. Not approved for production use.
+## Programs and application
 
-## Primitives
-
-| Primitive | Purpose |
+| Directory | Purpose |
 | --- | --- |
-| [Vault V1](vault-v1/README.md) | SOL custody with three fixed authorization keys and one fixed Squads recipient |
+| [solo-vault](solo-vault/README.md) | SOL custody with fixed withdrawal authorities and recipient |
+| [solo-spl-vault](solo-spl-vault/README.md) | SPL-token custody primitive |
+| [solo-loan](solo-loan/SPEC.md) | Fixed-term collateralized loans using supported SOL/USDC assets |
+| [web-app](web-app/README.md) | Vault and Loan web application, chain index and program verification page |
 
-## Vault V1 overview
+The web application is devnet-only. Its Verify page compares deployed executable
+bytes with pinned release evidence and, in an explicit evidence build, freshly
+rebuilt source. A match establishes code identity, not safety. Upgrade authority
+status is checked separately.
 
-Vault V1 separates permission to withdraw from permission to spend. All three
-original keys approve creation. Afterward, any one of them can withdraw an exact
-amount of SOL, but only to the permanently fixed Squads custody address. Squads
-then governs spending from that address under its own policy.
+## Retired research
 
-Anyone can deposit native SOL. Each deployment permits one canonical Vault per
-recipient. The original keys and recipient never rotate; the Vault has no
-administrator, fee, close instruction or recovery authority. A full withdrawal
-leaves the account's required storage reserve.
+The earlier `vault-v1` implementation is retired and removed from the active tree.
+Its complete source, proofs, tooling and third-party notices remain available at
+[the archive revision](https://github.com/gatherdotfan/solana-defi-primitives/tree/59b8eb88f36d5ae8d9fa840820942b54ca97ef48/vault-v1).
+This retirement does not modify the active Solo Vault, Solo SPL Vault or Solo Loan
+contracts, deployed programs or authorities.
 
-```text
-Any depositor → Vault → Fixed Squads custody address → Squads-governed spending
-                       ↑
-           Withdrawal authorized by any one original key
-```
+## Development
 
-Read the **[Vault V1 technical overview and setup guide](vault-v1/README.md)** for
-implementation details and commands. The [specification](vault-v1/SPEC.md) defines
-its exact behavior, and [verification guide](vault-v1/VERIFICATION.md) describes the checks and
-their scope.
+Start with each program's specification and verification guide. Keep source,
+model proofs, runtime tests and deployment evidence distinct. The web development
+and release instructions are in [web-app/README.md](web-app/README.md).
 
-## Design principles
-
-- Keep code, permissions and dependencies small; avoid discretionary overrides.
-- Enforce explicit quantities and objective conditions; participants choose terms.
-- Introduce new versions through separate deployments and voluntary adoption.
-- Isolate committed capital and settle required state changes atomically.
-- Define how each agreement treats unsolicited assets and surplus.
-- Permit participation through objective technical eligibility rules.
-- Make trust boundaries explicit and combine proofs, tests and independent review.
-- Compose functionality without granting unrestricted authority over other capital.
-- Preserve agreement guarantees when financial rights are transferable.
-
-## Roadmap
-
-See the [roadmap](ROADMAP.md) for planned improvements and known limitations.
-
-## Contributing
-
-Start with the relevant specification and verification guide. Keep behavior,
-proof claims, runtime assumptions and deployment facts distinct. Update the
-specification for behavior changes and include focused proofs and runtime
-regressions with fixes.
+See the [roadmap](ROADMAP.md) for known limitations and planned improvements.
+Design contracts for eventual permanent immutability; deployment and authority
+changes require separate authorization.
 
 ## License
 

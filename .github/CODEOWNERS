@@ -1,3 +1,3 @@
 # Solo owner: ownership routing, not independent review or deployment approval.
-/solo-vault-web/ @gatherdotfan
+/web-app/ @gatherdotfan
 /.github/ @gatherdotfan

@@ -3,7 +3,7 @@
 The repository's original project code and documentation use the MIT license.
 Dependencies and derived third-party material retain their respective licenses.
 
-## lean-svm compiler patch
+## Archived lean-svm compiler patch
 
 `vault-v1/toolchain/lean-svm-cursor.patch` modifies material from
 [aeyakovenko/lean-svm](https://github.com/aeyakovenko/lean-svm), revision
@@ -20,3 +20,7 @@ certificate-construction traversal fuel. The changes and hashes are documented i
 
 The full SDK, Rust dependencies and Squads implementation are obtained separately;
 they are not vendored into this repository.
+
+The retired `vault-v1` tree is no longer distributed in the active checkout.
+Its patch, full Apache-2.0 license and notices remain together in the
+[archive revision](https://github.com/gatherdotfan/solana-defi-primitives/tree/59b8eb88f36d5ae8d9fa840820942b54ca97ef48/vault-v1/toolchain).
