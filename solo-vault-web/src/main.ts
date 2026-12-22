@@ -543,7 +543,9 @@ function walletsChanged() {
     : addingBackup
       ? "Connect another wallet, then choose it as your backup. Your primary wallet stays active."
       : wallets.length
-        ? "Choose a provider to make its wallet active."
+        ? account()
+          ? ""
+          : "Choose a provider to connect."
         : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet and reload. Embedded browsers may not support wallet extensions.";
   select("wallet").replaceChildren(
     ...others.map((w, index) => new Option(w.name, String(index))),
@@ -630,7 +632,13 @@ function renderAccounts(
   const backup = desiredBackup;
   select("account").replaceChildren(
     ...connections.map(
-      (c) => new Option(`${c.wallet.name} · ${short(c.address)}`, c.address),
+      (c) =>
+        new Option(
+          c.address === active
+            ? c.wallet.name
+            : `${c.wallet.name} · ${short(c.address)}`,
+          c.address,
+        ),
     ),
   );
   if (!connections.length || selected === "")
@@ -648,6 +656,7 @@ function renderAccounts(
   }
   select("backup").value = backup;
   el("account-box").hidden = !connections.length;
+  el("disconnect").hidden = !connections.length;
   updateBackup();
   if (!refresh) return;
   const keepVault =
