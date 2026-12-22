@@ -11,6 +11,61 @@ export const WALLET_SESSION_KEY = "solo-wallet-session-v1";
 type Selection = { version: 1; wallet: string; address: string };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
+// A provider may expose several accounts, including an address also held
+// by another provider. Only an explicit switch or an update from the active
+// provider may select a signer. Never fall through to a backup on disconnect.
+export class WalletAccounts {
+  private readonly providers = new Map<Wallet, Connection[]>();
+  private preferred?: Wallet;
+  active?: Connection;
+
+  select(connection: Connection) {
+    this.preferred = connection.wallet;
+    this.active = connection;
+  }
+
+  update(wallet: Wallet, accounts: Connection[], select?: string) {
+    const previous = this.providers.get(wallet) ?? [];
+    const next = accounts.map((connection) => {
+      const existing = previous.find((c) => c.address === connection.address);
+      if (!existing) return connection;
+      // Extensions can emit a fresh account object when signing closes.
+      existing.account = connection.account;
+      return existing;
+    });
+    this.providers.set(wallet, next);
+    const requested = next.find((c) => c.address === select);
+    if (requested) this.select(requested);
+    else if (wallet === this.preferred) {
+      // Keep manual selections on repeated notifications. If the provider
+      // changes its leading account, follow it even if the old one remains.
+      if (
+        next[0] !== previous[0] ||
+        !this.active ||
+        !next.includes(this.active)
+      )
+        this.active = next[0];
+    }
+  }
+
+  remove(wallet: Wallet) {
+    this.providers.delete(wallet);
+    if (this.preferred === wallet) {
+      this.preferred = undefined;
+      this.active = undefined;
+    }
+  }
+
+  choices() {
+    const choices = new Map<string, Connection>();
+    for (const accounts of this.providers.values())
+      for (const c of accounts)
+        if (!choices.has(c.address)) choices.set(c.address, c);
+    if (this.active) choices.set(this.active.address, this.active);
+    return [...choices.values()];
+  }
+}
+
 // Public selection metadata is a hint, never proof of wallet authorization.
 export class WalletSession {
   private epoch = 0;

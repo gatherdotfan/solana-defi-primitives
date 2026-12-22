@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { address } from "@solana/kit";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
-import { WalletSession, WALLET_SESSION_KEY } from "../src/wallet-session";
+import {
+  WalletAccounts,
+  WalletSession,
+  WALLET_SESSION_KEY,
+} from "../src/wallet-session";
 const key = "9MeEoMizQJytAftynTfpQCg3vueBagN3PPHaVapoS6Kf";
 const other = "11111111111111111111111111111111";
 function fixture(exposed = true) {
@@ -72,6 +77,50 @@ function fixture(exposed = true) {
     account,
   };
 }
+test("account re-announcements preserve identity, provider changes follow the leading account", () => {
+  const { wallet, account } = fixture();
+  const accounts = new WalletAccounts();
+  const a = { wallet, account, address: address(key) };
+  const b = {
+    wallet,
+    account: { ...account, address: other },
+    address: address(other),
+  };
+  accounts.update(wallet, [a, b], key);
+  accounts.select(b);
+  const fresh = { ...b.account };
+  accounts.update(wallet, [{ ...a }, { ...b, account: fresh }]);
+  assert.equal(accounts.active, b);
+  assert.equal(accounts.active?.account, fresh);
+  accounts.select(a);
+  accounts.update(wallet, [b, a]);
+  assert.equal(accounts.active, b);
+  accounts.update(wallet, [a]);
+  assert.equal(accounts.active, a);
+});
+
+test("adding a backup or receiving inactive events never changes the active provider", () => {
+  const { wallet, account } = fixture();
+  const accounts = new WalletAccounts();
+  const a = { wallet, account, address: address(key) };
+  const b = { ...a, wallet: fixture().wallet };
+  accounts.update(wallet, [a], key);
+  accounts.update(b.wallet, [b]);
+  assert.deepEqual(accounts.choices(), [a]);
+  accounts.update(b.wallet, [b], key);
+  assert.equal(accounts.active, b);
+  accounts.update(wallet, [{ ...a }]);
+  assert.equal(accounts.choices()[0], b);
+  accounts.update(b.wallet, []);
+  assert.equal(accounts.active, undefined);
+  assert.deepEqual(accounts.choices(), [a]);
+  accounts.update(b.wallet, [b]);
+  assert.equal(accounts.active, b);
+  accounts.remove(b.wallet);
+  accounts.update(wallet, [a]);
+  assert.equal(accounts.active, undefined);
+});
+
 test("refresh restores only the saved live account without prompting or signing", async () => {
   const f = fixture();
   let restored = "";
@@ -177,7 +226,7 @@ test("remember stores only public metadata; disconnect preserves pending transac
   f.session.remember({
     wallet: f.wallet,
     account: f.account,
-    address: key as never,
+    address: address(key),
   });
   assert.deepEqual(JSON.parse(f.storage.getItem(WALLET_SESSION_KEY)!), {
     version: 1,

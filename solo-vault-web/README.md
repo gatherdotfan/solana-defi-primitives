@@ -40,6 +40,15 @@ open tabs. No keys, signatures or transaction approvals are saved in this
 selection record. Transaction approval is still required. Additional wallets and
 an unfinished creation form's backup selection are not restored automatically.
 Public lookup URLs remain read-only during restoration.
+
+Choosing a provider switches the active wallet. In vault setup, **Connect another wallet**
+adds a backup candidate and keeps the primary active. Account changes from the active
+provider update the current page and cancel stale reviews. If a provider exposes
+multiple accounts, the app follows a changed first account and keeps a manual
+selection when the same list is announced again. Returning to the tab rechecks
+exposed Wallet Standard accounts without asking for a connection or a signature.
+If the extension withholds the new account, reconnect or choose it in the wallet selector.
+An unavailable active account never falls back to another connected provider.
 Public wallet and vault lookups are available under **Look up a public address**.
 Discovery validates the owner, layout, canonical address and wallet role of each
 result from the filtered devnet queries. An unavailable RPC presents a retry.
@@ -138,8 +147,8 @@ check it before retrying to avoid duplicate operations.
 
 After `npm run build`, run `npm run test:browser` with Google Chrome installed.
 The test opens the production server on loopback with an in-process RPC fixture.
-It uses Wallet Standard doubles and dummy signature bytes. It does not use keys
-or contact a blockchain. Set `VAULT_SCREENSHOTS=artifacts/screenshots` to record
+It uses Wallet Standard doubles and ephemeral test signers. It does not use
+real wallets or contact a blockchain. Set `VAULT_SCREENSHOTS=artifacts/screenshots` to record
 desktop, tablet and phone views. Screenshots contain simulated data.
 
 The journey exercises wallet discovery and switching, public lookup, direct

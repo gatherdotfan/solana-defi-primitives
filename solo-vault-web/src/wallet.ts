@@ -67,6 +67,7 @@ export function devnetConnections(
   wallet: Wallet,
   accounts: readonly WalletAccount[],
 ): Connection[] {
+  if (wallet.chains && !wallet.chains.includes("solana:devnet")) return [];
   return accounts
     .filter(
       (a) =>
@@ -94,8 +95,10 @@ export function watchAccounts(
     events?.on("change", (properties) => {
       if (properties.chains && !properties.chains.includes("solana:devnet"))
         changed([]);
-      else if (properties.accounts)
-        changed(devnetConnections(wallet, properties.accounts));
+      else if (properties.accounts || properties.chains)
+        changed(
+          devnetConnections(wallet, properties.accounts ?? wallet.accounts),
+        );
     }) ?? (() => {})
   );
 }
