@@ -1,3 +1,4 @@
+import * as evidence from "../src/loan-evidence-panel";
 import * as chainIndex from "../src/chain-index";
 /** Regression tests for the three findings from audit round 1.
  * No network calls, real wallet extensions, or transactions are sent.
@@ -139,6 +140,7 @@ function ui(
       if (name === "@solana/kit") return kit;
       if (name === "./wallet-session") return walletSessionModule;
       if (name === "./loan-clock") return loanClock;
+      if (name === "./loan-evidence-panel") return evidence;
       if (name === "./chain-index") return chainIndex;
       if (name === "./loan-screen") return loanScreen;
       if (name === "./loan-wire") return loanWire;

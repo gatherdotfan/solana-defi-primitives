@@ -1,3 +1,4 @@
+import { evidencePanel } from "./loan-evidence-panel";
 import { activity, vaultPages } from "./chain-index";
 import { loanSummary, solCosts, type ReviewSummary } from "./review";
 import { LoanClock } from "./loan-clock";
@@ -77,6 +78,7 @@ const input = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
 const rpc = new DevnetRpc("/rpc");
+const showEvidence = evidencePanel(rpc);
 type Vault = Awaited<ReturnType<DevnetRpc["vault"]>>;
 const walletAccounts = new WalletAccounts();
 let connections: Connection[] = [];
@@ -327,6 +329,7 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
   );
   el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
   el("loans-panel").hidden = !loans;
+  showEvidence(loans && route.page !== "newLoan");
   el("new-loan").hidden =
     route.page !== "loans" &&
     route.page !== "myLoans" &&

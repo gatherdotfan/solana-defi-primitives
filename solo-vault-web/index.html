@@ -543,6 +543,56 @@
           </nav>
           <button type="button" class="text" id="loan-refresh">Refresh</button>
         </div>
+        <details id="evidence" hidden>
+          <summary>
+            Verify before you deposit<svg class="icon down" aria-hidden="true">
+              <use href="#chevron" />
+            </svg>
+          </summary>
+          <div class="evidence-body">
+            <p id="evidence-status" role="status" aria-atomic="true"></p>
+            <p id="evidence-time" class="hint"></p>
+            <p id="evidence-authority"></p>
+            <p class="hint">
+              Matching code doesn’t guarantee safety. For an independent check,
+              use a separate source and RPC provider.
+            </p>
+            <div class="evidence-tools">
+              <button type="button" class="secondary compact" id="audit-copy">
+                Copy audit request
+              </button>
+              <button type="button" class="text" id="evidence-check">
+                Check again
+              </button>
+            </div>
+            <p id="audit-feedback" role="status" aria-atomic="true"></p>
+            <textarea
+              id="audit-manual"
+              aria-label="Independent Solo Loan audit request"
+              rows="6"
+              readonly
+              hidden
+            ></textarea>
+            <details id="evidence-technical">
+              <summary>
+                Hashes and build details<svg
+                  class="icon down"
+                  aria-hidden="true"
+                >
+                  <use href="#chevron" />
+                </svg>
+              </summary>
+              <dl id="evidence-facts"></dl>
+              <p class="hint">
+                We compare all 47,072 executable bytes after the 45-byte loader
+                header using SHA-256. No padding is removed. Cargo registry
+                paths can affect builds. The comparison covers the pinned
+                release only.
+              </p>
+            </details>
+            <div id="evidence-links"></div>
+          </div>
+        </details>
         <div class="loan-context">
           <p id="loan-intro"></p>
           <div id="sort-control" hidden>
