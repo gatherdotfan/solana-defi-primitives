@@ -8,7 +8,24 @@ import { scope } from "./evidence";
 export function indexHandler(reader: Sql, hook?: { secret: string; db: Sql }) {
   if (hook && hook.secret.length < 32)
     throw new Error("Webhook secret too short");
-  return async (req: IncomingMessage, url: URL): Promise<[number, unknown]> => {
+  const authorizeHook = (req: IncomingMessage, url: URL) => {
+    if (
+      !hook ||
+      req.method !== "POST" ||
+      url.search ||
+      req.headers.origin !== undefined
+    )
+      return false;
+    const values = req.headersDistinct.authorization;
+    if (values?.length !== 1) return false;
+    const token = Buffer.from(values[0]),
+      secret = Buffer.from(hook.secret);
+    return token.length === secret.length && timingSafeEqual(token, secret);
+  };
+  const handle = async (
+    req: IncomingMessage,
+    url: URL,
+  ): Promise<[number, unknown]> => {
     if (url.pathname !== "/hooks/helius") {
       if (req.method !== "GET") return [405, {}];
       try {
@@ -21,12 +38,7 @@ export function indexHandler(reader: Sql, hook?: { secret: string; db: Sql }) {
       }
     }
     if (!hook) return [404, {}];
-    if (req.method !== "POST" || url.search || req.headers.origin)
-      return [403, {}];
-    const token = Buffer.from(req.headers.authorization ?? ""),
-      secret = Buffer.from(hook.secret);
-    if (secret.length !== token.length || !timingSafeEqual(token, secret))
-      return [403, {}];
+    if (!authorizeHook(req, url)) return [403, {}];
     if (req.headers["content-type"]?.split(";")[0] !== "application/json")
       return [415, {}];
     const limit = 512 * 1024,
@@ -58,4 +70,7 @@ export function indexHandler(reader: Sql, hook?: { secret: string; db: Sql }) {
     await hook.db`select chain.accept(${scope},${signatures}::text[])`;
     return [200, { accepted: true }];
   };
+  return Object.assign(handle, {
+    authorizeHook: hook ? authorizeHook : undefined,
+  });
 }

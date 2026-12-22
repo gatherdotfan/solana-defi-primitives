@@ -1,8 +1,38 @@
+import { isIP } from "node:net";
 import { createServer } from "node:http";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+
+// Direct mode never interprets forwarding headers. In ingress mode the edge
+// must strip incoming copies and set exactly one bare IP (no client port).
+function canonical(value) {
+  if (typeof value !== "string" || value.includes("%")) return;
+  if (isIP(value) === 4) return value;
+  if (isIP(value) !== 6) return;
+  const ip = new URL("http://[" + value + "]/").hostname.slice(1, -1);
+  const mapped = /^::ffff:([a-f0-9]+):([a-f0-9]+)$/.exec(ip);
+  if (!mapped) return ip;
+  const high = parseInt(mapped[1], 16),
+    low = parseInt(mapped[2], 16);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+
+function clientIdentity(peers) {
+  if (peers === undefined) return (req) => canonical(req.socket.remoteAddress);
+  const allowed = new Set(
+    peers.split(",").map((entry) => canonical(entry.trim())),
+  );
+  if (allowed.has(undefined) || allowed.has("0.0.0.0") || allowed.has("::"))
+    throw new Error("Trusted ingress requires explicit peer IPs");
+  return (req) => {
+    if (!allowed.has(canonical(req.socket.remoteAddress))) return;
+    const values = req.headersDistinct["x-solo-viewer-ip"];
+    if (values?.length !== 1) return;
+    return canonical(values[0]);
+  };
+}
 
 const GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const METHODS = new Set([
@@ -15,6 +45,9 @@ const METHODS = new Set([
   "getProgramAccounts",
   "getMinimumBalanceForRentExemption",
   "getLatestBlockhash",
+  "isBlockhashValid",
+  "getFirstAvailableBlock",
+  "getEpochInfo",
   "getBlockHeight",
   "getSignatureStatuses",
   "simulateTransaction",
@@ -22,6 +55,48 @@ const METHODS = new Set([
 ]);
 const key = (v) =>
   typeof v === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
+// The witness has no broadcast, simulation, discovery or arbitrary URL API.
+function witnessRead(method, params) {
+  const [first, options] = params;
+  if (method === "getGenesisHash" || method === "getFirstAvailableBlock")
+    return params.length === 0;
+  if (
+    method === "getLatestBlockhash" ||
+    method === "getEpochInfo" ||
+    method === "getBlockHeight"
+  )
+    return (
+      params.length === 1 &&
+      ["confirmed", "finalized"].includes(first?.commitment) &&
+      Object.keys(first).length === 1
+    );
+  if (params.length !== 2) return false;
+  if (method === "getSignatureStatuses")
+    return (
+      Array.isArray(first) &&
+      first.length === 1 &&
+      typeof first[0] === "string" &&
+      /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(first[0]) &&
+      options?.searchTransactionHistory === true &&
+      Object.keys(options).length === 1
+    );
+  if (method === "getAccountInfo")
+    return (
+      key(first) &&
+      options?.encoding === "base64" &&
+      options.commitment === "confirmed" &&
+      Object.keys(options).length === 2
+    );
+  if (method === "isBlockhashValid")
+    return (
+      key(first) &&
+      ["confirmed", "finalized"].includes(options?.commitment) &&
+      Number.isSafeInteger(options.minContextSlot) &&
+      options.minContextSlot >= 0 &&
+      Object.keys(options).length === 2
+    );
+  return false;
+}
 function permitted(method, params) {
   const [id, opts] = params;
   if (method === "getSignaturesForAddress")
@@ -141,6 +216,9 @@ export function createAppServer({
   rpcUrl = "https://api.devnet.solana.com",
   fetchImpl = fetch,
   log = console.log,
+  trustedIngress,
+  hookLimit = 180,
+  maxConcurrentHooks = 3,
   rateLimit = 180,
   maxResponseBytes = 2_000_000,
   maxConcurrentRpc = 32,
@@ -148,6 +226,8 @@ export function createAppServer({
 } = {}) {
   for (const value of [
     rateLimit,
+    hookLimit,
+    maxConcurrentHooks,
     maxResponseBytes,
     maxConcurrentRpc,
     globalRateLimit,
@@ -175,6 +255,17 @@ export function createAppServer({
     throw new Error(
       "RPC_URL must be an HTTPS URL without userinfo or fragment.",
     );
+  if (origin.protocol === "https:" && !trustedIngress)
+    throw new Error(
+      "Hosted mode requires trusted ingress and an isolated origin",
+    );
+  const identify = clientIdentity(trustedIngress);
+  const witness =
+    upstream.origin === "https://devnet.helius-rpc.com"
+      ? new URL("https://api.devnet.solana.com")
+      : undefined;
+  const hookAllowed = createRateLimiter({ limit: hookLimit });
+  let hooks = 0;
   const root = resolve(dist);
   let readiness;
   let readyUntil = 0;
@@ -256,6 +347,8 @@ export function createAppServer({
       const url = new URL(req.url, appOrigin);
       if (url.pathname === "/healthz" && req.method === "GET")
         return reply(200, { status: "ok" });
+      const client = identify(req);
+      if (!client) return reply(403, { error: "Unverified request origin" });
       if (url.pathname === "/readyz" && req.method === "GET") {
         category = "readiness";
         await ready();
@@ -274,11 +367,23 @@ export function createAppServer({
             !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
         )
           return reply(403, { error: "Same-origin requests required" });
-        if (
-          !indexAllowed(req.socket.remoteAddress ?? "unknown") ||
-          !indexGlobal("all") ||
-          indexing >= 12
-        )
+        if (url.pathname === "/hooks/helius") {
+          category = "hook";
+          if (!index.authorizeHook) return reply(404, {});
+          if (!index.authorizeHook(req, url)) return reply(403, {});
+          if (hooks >= maxConcurrentHooks || !hookAllowed("all"))
+            return reply(429, { error: "Hook busy" });
+          hooks++;
+          try {
+            const [code, data] = await index(req, url);
+            return reply(code, data);
+          } catch {
+            return reply(503, { error: "Hook unavailable" });
+          } finally {
+            hooks--;
+          }
+        }
+        if (!indexAllowed(client) || !indexGlobal("all") || indexing >= 12)
           return reply(429, { error: "Index busy" });
         indexing++;
         try {
@@ -290,7 +395,12 @@ export function createAppServer({
           indexing--;
         }
       }
-      if (url.pathname === "/rpc") {
+      const verify = url.pathname === "/witness";
+      if (url.pathname === "/rpc" || verify) {
+        if (verify && !witness)
+          return reply(503, {
+            error: "Independent devnet verification unavailable",
+          });
         category = "rpc";
         if (req.method !== "POST")
           return reply(405, { error: "POST required" });
@@ -301,7 +411,7 @@ export function createAppServer({
           "application/json"
         )
           return reply(415, { error: "JSON required" });
-        if (!rateAllowed(req.socket.remoteAddress ?? "unknown")) {
+        if (!rateAllowed(client)) {
           res.setHeader("Retry-After", "60");
           return reply(429, { error: "Rate limit exceeded" });
         }
@@ -344,16 +454,31 @@ export function createAppServer({
           (!Array.isArray(body.params[0]) || body.params[0].length > 20)
         )
           return reply(400, { error: "At most 20 accounts permitted" });
+        if (
+          (verify ||
+            [
+              "isBlockhashValid",
+              "getFirstAvailableBlock",
+              "getEpochInfo",
+            ].includes(body.method)) &&
+          !witnessRead(body.method, body.params)
+        )
+          return reply(400, { error: "Unsupported verification request" });
         if (!permitted(body.method, body.params))
           return reply(400, {
             error: "Unsupported discovery or transaction query",
           });
         await ready();
         if (disconnected.signal.aborted) return;
-        const response = await fetchImpl(upstream, {
+        const response = await fetchImpl(verify ? witness : upstream, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id,
+            method: body.method,
+            params: body.params,
+          }),
           signal: AbortSignal.any([
             AbortSignal.timeout(20_000),
             disconnected.signal,
@@ -377,7 +502,11 @@ export function createAppServer({
               message: "Devnet RPC rejected the request",
             },
           });
-        if (!Object.hasOwn(data, "result"))
+        if (
+          data?.jsonrpc !== "2.0" ||
+          data.id !== body.id ||
+          !Object.hasOwn(data, "result")
+        )
           throw new Error("Invalid RPC response");
         return reply(200, { jsonrpc: "2.0", id: body.id, result: data.result });
       }
@@ -435,8 +564,15 @@ export function start(index) {
   const port = Number(process.env.PORT ?? 4175);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid PORT");
+  const host = process.env.HOST ?? "127.0.0.1";
+  const trustedIngress = process.env.TRUSTED_INGRESS_IPS;
+  if (!["127.0.0.1", "::1", "localhost"].includes(host) && !trustedIngress)
+    throw new Error(
+      "Hosted mode requires trusted ingress and an isolated origin",
+    );
   const server = createAppServer({
     index,
+    trustedIngress,
     appOrigin: process.env.APP_ORIGIN ?? `http://127.0.0.1:${port}`,
     rpcUrl: process.env.RPC_URL ?? "https://api.devnet.solana.com",
     rateLimit: Number(process.env.RPC_RATE_LIMIT ?? 180),
@@ -454,7 +590,7 @@ export function start(index) {
         clearTimeout(deadline);
       });
     });
-  server.listen(port, process.env.HOST ?? "127.0.0.1", () =>
+  server.listen(port, host, () =>
     console.log(JSON.stringify({ event: "server_started", port })),
   );
 }

@@ -7,6 +7,7 @@ import {
   createTransactionMessage,
   getBase64EncodedWireTransaction,
   getSignatureFromTransaction,
+  getCompiledTransactionMessageDecoder,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   setTransactionMessageConfig,
@@ -41,6 +42,19 @@ export class UnsuccessfulTransaction extends Error {
   }
 }
 
+export type VerifiedLifetime = { slot: number; hash: string };
+type PreparedLifetime = {
+  transaction: Transaction;
+  lastValidBlockHeight: number;
+  lifetime: VerifiedLifetime;
+};
+const natural = (n: unknown): n is number =>
+  Number.isSafeInteger(n) && Number(n) >= 0;
+const unavailable = () =>
+  new Error(
+    "Independent devnet verification is unavailable. Use the app server with two configured providers. Do not retry a pending payment.",
+  );
+
 export class DevnetRpc {
   // A lagging RPC replica must not replace a confirmed result with older data.
   private confirmedSlot = 0;
@@ -51,7 +65,59 @@ export class DevnetRpc {
       ...(this.confirmedSlot ? { minContextSlot: this.confirmedSlot } : {}),
     };
   }
-  constructor(readonly url = "https://api.devnet.solana.com") {}
+  constructor(
+    readonly url = "https://api.devnet.solana.com",
+    readonly witness?: DevnetRpc,
+  ) {}
+  private pair(): [DevnetRpc, DevnetRpc] {
+    if (!this.witness || this.witness.url === this.url) throw unavailable();
+    return [this, this.witness];
+  }
+  async verifyLifetime(prepared: PreparedLifetime) {
+    // Read the token from the actual message, including after wallet return.
+    const hash = blockhash(
+      getCompiledTransactionMessageDecoder().decode(
+        prepared.transaction.messageBytes,
+      ).lifetimeToken,
+    );
+    const { slot } = prepared.lifetime;
+    if (hash !== prepared.lifetime.hash)
+      throw new Error("Transaction lifetime changed. Review again.");
+    if (!natural(slot) || !natural(prepared.lastValidBlockHeight))
+      throw unavailable();
+    const results = await Promise.all(
+      this.pair().map(async (provider) => {
+        await provider.assertNetwork();
+        const answer = await provider.call<{
+          context: { slot: number };
+          value: boolean;
+        }>("isBlockhashValid", [
+          hash,
+          { commitment: "confirmed", minContextSlot: slot },
+        ]);
+        return (
+          answer?.value === true &&
+          natural(answer.context?.slot) &&
+          answer.context.slot >= slot
+        );
+      }),
+    );
+    if (!results.every(Boolean))
+      throw new Error(
+        "The reviewed blockhash could not be verified on devnet. Review again.",
+      );
+  }
+  async verifyVault(vault: Awaited<ReturnType<DevnetRpc["vault"]>>) {
+    const [, witness] = this.pair();
+    const other = await witness.vault(vault.address);
+    if (
+      other.bytes.length !== vault.bytes.length ||
+      other.bytes.some((b, i) => b !== vault.bytes[i])
+    )
+      throw new Error(
+        "Devnet providers disagree about this vault. Refresh and check its settings again.",
+      );
+  }
   async call<T>(method: string, params: unknown[] = []): Promise<T> {
     for (let attempt = 0; attempt < 4; attempt++) {
       const response = await fetch(this.url, {
@@ -59,6 +125,7 @@ export class DevnetRpc {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         signal: AbortSignal.timeout(30_000),
+        redirect: "error",
       }).catch(() => {
         throw new Error(
           "Devnet connection failed or reached its timeout. Check your connection and try again.",
@@ -186,11 +253,22 @@ export class DevnetRpc {
     program: Address = PROGRAM,
   ) {
     await this.assertDevnet(program);
-    const { value } = await this.call<{
+    // A standalone client may prepare unsigned simulations. The browser always
+    // uses the fixed public witness for the lifetime, never a fallback provider.
+    const source = this.witness ?? this;
+    if (this.witness) {
+      this.pair();
+      await source.assertNetwork().catch(() => {
+        throw unavailable();
+      });
+    }
+    const { context, value } = await source.call<{
+      context: { slot: number };
       value: { blockhash: string; lastValidBlockHeight: number };
     }>("getLatestBlockhash", [{ commitment: "confirmed" }]);
     if (
-      !Number.isSafeInteger(value.lastValidBlockHeight) ||
+      !natural(context?.slot) ||
+      !Number.isSafeInteger(value?.lastValidBlockHeight) ||
       value.lastValidBlockHeight < 0
     )
       throw new Error(
@@ -247,7 +325,11 @@ export class DevnetRpc {
         ),
       );
     } else transaction = compileTransaction(message);
-    return { transaction, lastValidBlockHeight: value.lastValidBlockHeight };
+    return {
+      transaction,
+      lastValidBlockHeight: value.lastValidBlockHeight,
+      lifetime: { slot: context.slot, hash: value.blockhash },
+    };
   }
   async simulate(transaction: Transaction, sigVerify = true) {
     return (
@@ -260,76 +342,125 @@ export class DevnetRpc {
   async transactionStatus(
     signature: string,
     lastValidBlockHeight: number,
+    lifetime?: VerifiedLifetime,
   ): Promise<"confirmed" | "failed" | "pending" | "expired"> {
+    const providers = this.pair();
     const invalid = () =>
       new Error(
         "Devnet could not verify the transaction status. Check again before retrying.",
       );
-    const lookup = async () => {
-      const result = await this.call<{
+    const lookup = async (provider: DevnetRpc, floor = 0) => {
+      const result = await provider.call<{
+        context: { slot: number };
         value: ({
           err: unknown;
           confirmationStatus: string;
-          slot?: number;
+          slot: number;
         } | null)[];
       }>("getSignatureStatuses", [
         [signature],
         { searchTransactionHistory: true },
       ]);
-      if (!Array.isArray(result?.value) || result.value.length !== 1)
+      if (
+        !natural(result?.context?.slot) ||
+        result.context.slot < floor ||
+        !Array.isArray(result.value) ||
+        result.value.length !== 1
+      )
         throw invalid();
       const status = result.value[0];
-      // Only an explicit null means history has no entry. Malformed replies
-      // must never clear a pending record or authorize another submission.
-      if (status === null) return "absent";
+      if (status === null) return null;
       if (
         !status ||
         !["processed", "confirmed", "finalized"].includes(
           status.confirmationStatus,
         ) ||
-        (status.slot !== undefined &&
-          (!Number.isSafeInteger(status.slot) || status.slot < 0)) ||
-        (status.err !== null &&
-          typeof status.err !== "string" &&
-          typeof status.err !== "object")
+        !natural(status.slot) ||
+        status.slot > result.context.slot ||
+        !(
+          status.err === null ||
+          (typeof status.err === "string" && status.err.length > 0) ||
+          (typeof status.err === "object" &&
+            !Array.isArray(status.err) &&
+            Object.keys(status.err).length === 1)
+        )
       )
         throw invalid();
-      if (status.confirmationStatus === "processed") return "pending";
-      if (status.err !== null) {
-        if (Array.isArray(status.err) || !Object.keys(status.err).length)
-          throw invalid();
-        return "failed";
-      }
-      if (status.slot !== undefined)
-        this.confirmedSlot = Math.max(this.confirmedSlot, status.slot);
-      return "confirmed";
+      return status;
     };
-    const first = await lookup();
-    if (first !== "absent") return first;
-    const height = await this.call<number>("getBlockHeight", [
-      { commitment: "finalized" },
-    ]);
-    if (!Number.isSafeInteger(height) || height < 0) throw invalid();
-    if (height <= lastValidBlockHeight) return "pending";
-    // Recheck history after finalized height passes expiry.
-    const final = await lookup();
-    return final === "absent" ? "expired" : final;
+    await Promise.all(providers.map((p) => p.assertNetwork()));
+    const statuses = await Promise.all(providers.map((p) => lookup(p)));
+    const [a, b] = statuses;
+    if (a || b) {
+      if (
+        !a ||
+        !b ||
+        a.confirmationStatus !== "finalized" ||
+        b.confirmationStatus !== "finalized" ||
+        a.slot !== b.slot ||
+        (lifetime !== undefined && a.slot < lifetime.slot) ||
+        JSON.stringify(a.err) !== JSON.stringify(b.err)
+      )
+        return "pending";
+      if (a.err !== null) return "failed";
+      this.confirmedSlot = Math.max(this.confirmedSlot, a.slot);
+      return "confirmed";
+    }
+    // Old records have a single-provider expiry. Absence cannot clear them.
+    if (!lifetime || !natural(lifetime.slot) || !natural(lastValidBlockHeight))
+      return "pending";
+    const { slot: blockhashSlot, hash } = lifetime;
+    const expired = await Promise.all(
+      providers.map(async (p) => {
+        const bank = await p.call<{
+          absoluteSlot: number;
+          blockHeight: number;
+        }>("getEpochInfo", [{ commitment: "finalized" }]);
+        if (!natural(bank?.absoluteSlot) || !natural(bank.blockHeight))
+          throw invalid();
+        if (
+          bank.blockHeight <= lastValidBlockHeight ||
+          bank.absoluteSlot <= blockhashSlot
+        )
+          return false;
+        const first = await p.call<number>("getFirstAvailableBlock");
+        if (!natural(first) || first > blockhashSlot) return false;
+        // A height alone is not evidence that the actual signed hash has expired.
+        const validity = await p.call<{
+          context: { slot: number };
+          value: boolean;
+        }>("isBlockhashValid", [
+          blockhash(hash),
+          { commitment: "finalized", minContextSlot: bank.absoluteSlot },
+        ]);
+        if (
+          validity?.value !== false ||
+          !natural(validity.context?.slot) ||
+          validity.context.slot < bank.absoluteSlot
+        )
+          return false;
+        return (await lookup(p, validity.context.slot)) === null;
+      }),
+    );
+    return expired.every(Boolean) ? "expired" : "pending";
   }
   async send(
     transaction: Transaction,
     lastValidBlockHeight: number,
     beforeBroadcast?: (signature: string) => void,
     onSubmitted?: () => void,
+    lifetime?: VerifiedLifetime,
+    beforeSubmit?: () => void,
   ) {
     assertIsFullySignedTransaction(transaction);
     const signature = getSignatureFromTransaction(transaction);
-    const sim = await this.simulate(transaction);
-    if (sim.err !== null)
-      throw new Error(
-        "Simulation rejected the signed transaction. Nothing was sent. Check the latest details and review again.",
-      );
+    this.pair();
+    // Even signed simulation discloses broadcastable bytes. Persist first.
     beforeBroadcast?.(signature);
     try {
+      const sim = await this.simulate(transaction);
+      if (sim.err !== null) throw new Error("Signed simulation failed.");
+      beforeSubmit?.();
       const returned = await this.call<string>("sendTransaction", [
         getBase64EncodedWireTransaction(transaction),
         {
@@ -349,10 +480,11 @@ export class DevnetRpc {
     onSubmitted?.();
     try {
       for (let n = 0; n < 60; n++) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         const outcome = await this.transactionStatus(
           signature,
           lastValidBlockHeight,
+          lifetime,
         );
         if (outcome === "confirmed") return signature;
         if (outcome !== "pending")

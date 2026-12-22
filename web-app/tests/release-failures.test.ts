@@ -224,7 +224,9 @@ test("RPC errors, invalid JSON and provider text stay out of user messages", asy
 });
 
 test("incomplete or inconsistent signature history never resolves a pending transaction", async () => {
-  const rpc = new DevnetRpc();
+  const witness = new DevnetRpc("witness");
+  const rpc = new DevnetRpc("primary", witness);
+  rpc.assertNetwork = witness.assertNetwork = async () => {};
   for (const replies of [
     [{ value: [] }],
     [{ value: [null, null] }],
@@ -232,11 +234,27 @@ test("incomplete or inconsistent signature history never resolves a pending tran
     [{ value: [{ confirmationStatus: "confirmed", err: false }] }],
     [{ value: [{ confirmationStatus: "finalized", slot: -1, err: null }] }],
     [{ value: [null] }, "101"],
-    [{ value: [null] }, 101, { value: [] }],
+    [
+      { value: [null] },
+      { absoluteSlot: 118, blockHeight: 101 },
+      0,
+      { context: { slot: 119 }, value: false },
+      { value: [] },
+    ],
   ]) {
-    rpc.call = async <T>() => replies.shift() as T;
+    for (const provider of [rpc, witness]) {
+      const queue = [...replies];
+      provider.call = async <T>(method: string) => {
+        const value = queue.shift();
+        return (
+          method === "getSignatureStatuses"
+            ? { context: { slot: 120 }, ...Object(value) }
+            : value
+        ) as T;
+      };
+    }
     await assert.rejects(
-      rpc.transactionStatus("fixture", 100),
+      rpc.transactionStatus("fixture", 100, { slot: 90, hash: "1".repeat(32) }),
       /could not verify/,
     );
   }

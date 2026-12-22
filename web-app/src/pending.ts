@@ -1,10 +1,12 @@
-import { signature as validateSignature } from "@solana/kit";
+import type { VerifiedLifetime } from "./rpc";
+import { blockhash, signature as validateSignature } from "@solana/kit";
 import { PROGRAM } from "./vault";
 
 export const PENDING_KEY = `solo-vault:devnet:${PROGRAM}:pending`;
 export type PendingTransaction = {
   signature: string;
   lastValidBlockHeight: number;
+  lifetime?: VerifiedLifetime;
   summary: string;
 };
 export function storageError() {
@@ -42,9 +44,13 @@ export function readPending(
     if (raw.length > 65536) throw new Error();
     const data = JSON.parse(raw);
     validateSignature(data.signature);
+    if (data.lifetime !== undefined) blockhash(data.lifetime.hash);
     if (
       !Number.isSafeInteger(data.lastValidBlockHeight) ||
       data.lastValidBlockHeight < 0 ||
+      (data.lifetime !== undefined &&
+        (!Number.isSafeInteger(data.lifetime.slot) ||
+          data.lifetime.slot < 0)) ||
       typeof data.summary !== "string"
     )
       throw new Error();

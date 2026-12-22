@@ -44,6 +44,7 @@ async function fixture(t, options = {}) {
         base + path,
         {
           method: init.method ?? "GET",
+          signal: init.signal,
           headers: { Host: "localhost", ...init.headers },
         },
         (response) => {
@@ -438,4 +439,219 @@ test("invalid runtime budgets fail at startup", () => {
       () => createAppServer({ maxConcurrentRpc: value }),
       /Invalid server limit/,
     );
+});
+
+test("direct clients cannot choose their rate key with forwarding headers", async (t) => {
+  const { rpc } = await fixture(t, { rateLimit: 1 });
+  assert.equal(
+    (await rpc("getBlockHeight", { "X-Solo-Viewer-IP": "192.0.2.1" })).status,
+    200,
+  );
+  assert.equal(
+    (
+      await rpc("getBlockHeight", {
+        "X-Solo-Viewer-IP": "192.0.2.2",
+        "X-Forwarded-For": "192.0.2.3",
+      })
+    ).status,
+    429,
+  );
+});
+
+test("only pinned ingress peers supply one viewer IP and equivalent addresses share a bucket", async (t) => {
+  const { rpc, requests } = await fixture(t, {
+    trustedIngress: "127.0.0.1",
+    rateLimit: 1,
+  });
+  const viewer = (address) =>
+    rpc("getBlockHeight", { "X-Solo-Viewer-IP": address });
+  assert.equal(
+    (await rpc("getBlockHeight", { "X-Forwarded-For": "192.0.2.1" })).status,
+    403,
+  );
+  for (const value of [
+    "",
+    "192.0.2.1:8080",
+    "not-an-ip",
+    "fe80::1%1",
+    "192.0.2.1,192.0.2.2",
+    ["192.0.2.1", "192.0.2.2"],
+  ]) {
+    assert.equal((await viewer(value)).status, 403);
+  }
+  assert.equal(requests.length, 0);
+  assert.equal((await viewer("192.0.2.1")).status, 200);
+  assert.equal((await viewer("::ffff:192.0.2.1")).status, 429);
+  assert.equal((await viewer("192.0.2.2")).status, 200);
+  assert.equal((await viewer("2001:0db8::1")).status, 200);
+  assert.equal((await viewer("2001:db8:0::1")).status, 429);
+  const other = await fixture(t, { trustedIngress: "192.0.2.42" });
+  assert.equal(
+    (await other.rpc("getBlockHeight", { "X-Solo-Viewer-IP": "192.0.2.2" }))
+      .status,
+    403,
+  );
+  for (const value of ["", "*", "127.0.0.1,", "0.0.0.0", "::", "127.0.0.1/8"])
+    assert.throws(
+      () => createAppServer({ trustedIngress: value }),
+      /explicit peer/,
+    );
+});
+
+test("authenticated hook admission is isolated from public reads and released on failure", async (t) => {
+  let count = 0;
+  let entered, release;
+  const started = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const index = Object.assign(
+    async (_req, url) => {
+      if (url.pathname === "/hooks/helius" && ++count === 1) {
+        entered();
+        await new Promise((resolve) => {
+          release = resolve;
+        });
+        throw Error("temporary fixture error");
+      }
+      return [200, {}];
+    },
+    { authorizeHook: (req) => req.headers.authorization === "fixture" },
+  );
+  const { request, rpc } = await fixture(t, {
+    rateLimit: 1,
+    globalRateLimit: 1,
+    hookLimit: 2,
+    maxConcurrentHooks: 1,
+    index,
+  });
+  const hook = (authorization = "fixture") =>
+    request("/hooks/helius", { method: "POST", headers: { authorization } });
+  assert.equal((await hook("missing")).status, 403);
+  assert.equal(count, 0);
+  assert.equal((await request("/api/index/one")).status, 200);
+  assert.equal((await request("/api/index/two")).status, 429);
+  const first = hook();
+  await started;
+  try {
+    assert.equal((await hook()).status, 429);
+    assert.equal((await rpc()).status, 200);
+  } finally {
+    release();
+  }
+  assert.equal((await first).status, 503);
+  assert.equal((await hook()).status, 200);
+  assert.equal((await hook()).status, 429);
+  assert.equal(count, 2);
+});
+
+test("witness uses the pinned second operator, accepts narrowly scoped reads only and shares RPC caps", async (t) => {
+  const post = (f, method, params = []) =>
+    f.request("/witness", {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method, params }),
+    });
+  for (const rpcUrl of [
+    undefined,
+    "https://api.devnet.solana.com/?a=1",
+    "https://example.invalid",
+    "https://devnet.helius-rpc.com:444/",
+  ]) {
+    const f = await fixture(t, { rpcUrl });
+    assert.equal((await post(f, "getGenesisHash")).status, 503);
+    assert.equal(f.requests.length, 0);
+  }
+  let reads = 0;
+  const f = await fixture(t, {
+    rpcUrl: "https://devnet.helius-rpc.com/",
+    globalRateLimit: 5,
+    fetchImpl: async (url, init) => {
+      assert.equal(init.redirect, "error");
+      const body = JSON.parse(init.body);
+      if (body.id === 9) {
+        assert.equal(url.href, "https://api.devnet.solana.com/");
+        reads++;
+      }
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: genesis });
+    },
+  });
+  assert.equal((await post(f, "sendTransaction")).status, 400);
+  assert.equal((await post(f, "getProgramAccounts")).status, 400);
+  assert.equal(
+    (
+      await post(f, "isBlockhashValid", [
+        "1".repeat(32),
+        { commitment: "confirmed" },
+      ])
+    ).status,
+    400,
+  );
+  assert.equal((await post(f, "getGenesisHash")).status, 200);
+  assert.equal(
+    (
+      await post(f, "isBlockhashValid", [
+        "1".repeat(32),
+        { commitment: "confirmed", minContextSlot: 3 },
+      ])
+    ).status,
+    200,
+  );
+  assert.equal(reads, 2);
+  assert.equal((await f.rpc()).status, 503);
+});
+
+test("disconnect cancels an RPC read and releases its admission slot", async (t) => {
+  let started, cancelled;
+  const start = new Promise((resolve) => {
+    started = resolve;
+  });
+  const end = new Promise((resolve) => {
+    cancelled = resolve;
+  });
+  let first = true;
+  const { request, rpc } = await fixture(t, {
+    maxConcurrentRpc: 1,
+    fetchImpl: async (_url, init) => {
+      const { id, method } = JSON.parse(init.body);
+      if (method === "getGenesisHash")
+        return Response.json({ jsonrpc: "2.0", id, result: genesis });
+      if (first) {
+        first = false;
+        started();
+        await new Promise((resolve) =>
+          init.signal.addEventListener("abort", resolve, { once: true }),
+        );
+        cancelled();
+        throw Error("cancelled");
+      }
+      return Response.json({ jsonrpc: "2.0", id, result: 123 });
+    },
+  });
+  const abort = new AbortController();
+  const reading = request("/rpc", {
+    signal: abort.signal,
+    method: "POST",
+    headers: { Origin: "http://localhost", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "getBlockHeight",
+      params: [],
+    }),
+  });
+  await start;
+  abort.abort();
+  await assert.rejects(reading, { name: "AbortError" });
+  await end;
+  assert.equal((await rpc()).status, 200);
+});
+
+test("hosted origins require explicit ingress even when embedded", () => {
+  assert.throws(
+    () => createAppServer({ appOrigin: "https://example.invalid" }),
+    /requires trusted ingress/,
+  );
 });

@@ -77,7 +77,7 @@ const el = <T extends HTMLElement = HTMLElement>(id: string) =>
 const input = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
-const rpc = new DevnetRpc("/rpc");
+const rpc = new DevnetRpc("/rpc", new DevnetRpc("/witness"));
 const showEvidence = evidencePanel(rpc);
 type Vault = Awaited<ReturnType<DevnetRpc["vault"]>>;
 const walletAccounts = new WalletAccounts();
@@ -1459,6 +1459,7 @@ async function transact(
   version: number,
   summary: ReviewSummary,
   loanPlan?: Plan,
+  depositVault?: Vault,
 ) {
   return withTransactionLock(navigator.locks, async () => {
     const storage = recoveryStorage();
@@ -1564,7 +1565,7 @@ async function transact(
       async () => {
         await waitForWallet();
         assertReview();
-        await rpc.assertNetwork();
+        if (depositVault) await rpc.verifyVault(depositVault);
         if (loanPlan) await revalidatePlan(rpc, loanPlan, signers[0].address);
         const height = await rpc.call<number>("getBlockHeight", [
           { commitment: "confirmed" },
@@ -1577,13 +1578,14 @@ async function transact(
           throw new Error(
             "The transaction review expired. Nothing was sent. Review a new transaction.",
           );
+        await rpc.verifyLifetime(prepared);
         await waitForWallet();
         assertReview();
       },
     );
     await waitForWallet();
     assertReview(signed.messageBytes);
-    await rpc.assertNetwork();
+    await rpc.verifyLifetime({ ...prepared, transaction: signed });
     await waitForWallet();
     assertReview(signed.messageBytes);
     status("Sending the signed transaction to devnet…", "submitting");
@@ -1598,6 +1600,7 @@ async function transact(
           savePending(storage, {
             signature,
             lastValidBlockHeight: prepared.lastValidBlockHeight,
+            lifetime: prepared.lifetime,
             summary: [
               title,
               ...details
@@ -1616,6 +1619,8 @@ async function transact(
           if (version === contextVersion)
             status("Waiting for devnet confirmation…", "submitted");
         },
+        prepared.lifetime,
+        () => assertReview(signed.messageBytes),
       )
       .catch((error) => {
         if (error instanceof UnsuccessfulTransaction) {
@@ -1845,6 +1850,8 @@ async function operate() {
           ? "The vault sends SOL directly to the fixed recipient. Your wallet pays only the network fee."
           : "Only the fixed recipient can receive withdrawals from this vault.",
       },
+      undefined,
+      withdraw ? undefined : vault,
     )
   ) {
     if (version === contextVersion) {
@@ -2011,10 +2018,10 @@ el("check-pending").onclick = () =>
       const version = contextVersion;
       let outcome;
       try {
-        await rpc.assertNetwork();
         outcome = await rpc.transactionStatus(
           pending.signature,
           pending.lastValidBlockHeight,
+          pending.lifetime,
         );
       } catch {
         if (version === contextVersion)

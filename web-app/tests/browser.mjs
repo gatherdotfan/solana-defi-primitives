@@ -135,13 +135,18 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     loanReads = 0;
   const tokens = new Map();
   const errors = [];
+  let wrongVault = false,
+    rejectHash = false,
+    conflictingStatus = false;
   const server = createAppServer({
+    rpcUrl: "https://devnet.helius-rpc.com/",
     appOrigin: "http://localhost",
     log: () => {},
     // This single simulated journey spans many wallets, pages and deadlines.
     rateLimit: 2000,
     globalRateLimit: 2000,
-    fetchImpl: async (_, init) => {
+    fetchImpl: async (target, init) => {
+      const independent = target.hostname === "api.devnet.solana.com";
       const { method, params, id } = JSON.parse(init.body);
       let result;
       switch (method) {
@@ -149,7 +154,18 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
           result = wrongNetwork ? SYSTEM : GENESIS;
           break;
         case "getAccountInfo":
-          if (failDetail && params[0] === first.pubkey)
+          if (wrongVault && independent && params[0] === first.pubkey) {
+            const bytes = Buffer.from(first.account.data[0], "base64");
+            bytes.set(getAddressEncoder().encode(other), 42);
+            result = {
+              value: {
+                ...first.account,
+                data: [bytes.toString("base64"), "base64"],
+              },
+            };
+            break;
+          }
+          if (!independent && failDetail && params[0] === first.pubkey)
             return new Response("", { status: 503 });
           result = {
             value: params[0].startsWith("SysvarC1ock")
@@ -224,7 +240,19 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
           result = [];
           break;
         case "getLatestBlockhash":
-          result = { value: { blockhash: SYSTEM, lastValidBlockHeight: 200 } };
+          assert(independent);
+          result = {
+            context: { slot: 80 },
+            value: { blockhash: SYSTEM, lastValidBlockHeight: 200 },
+          };
+          break;
+        case "isBlockhashValid":
+          assert.equal(params[0], SYSTEM);
+          assert.equal(params[1].minContextSlot, 80);
+          result = {
+            context: { slot: 90 },
+            value: !(rejectHash && !independent),
+          };
           break;
         case "getBlockHeight":
           result = 100;
@@ -361,12 +389,13 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
         case "getSignatureStatuses":
           if (failPoll) return new Response("", { status: 503 });
           result = {
+            context: { slot: 2000 },
             value: [
               {
                 confirmationStatus: holdConfirmation
                   ? "processed"
-                  : "confirmed",
-                slot: 900 + sends,
+                  : "finalized",
+                slot: 900 + sends + Number(independent && conflictingStatus),
                 err: failSubmission
                   ? { InstructionError: [0, "Custom"] }
                   : null,
@@ -1371,6 +1400,23 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     "0.100005 SOL",
   );
   await fullDetails(primary);
+  rejectHash = true;
+  const beforeDenied = await p.evaluate(() => window.approvals.length);
+  await click("#review button[value=confirm]");
+  await expectText("#status", "blockhash could not be verified");
+  assert.equal(await p.evaluate(() => window.approvals.length), beforeDenied);
+  assert.equal(sends, 1);
+  rejectHash = false;
+  wrongVault = true;
+  await click("#review-action");
+  await visible("#review");
+  await click("#review button[value=confirm]");
+  await expectText("#status", "disagree about this vault");
+  assert.equal(await p.evaluate(() => window.approvals.length), beforeDenied);
+  assert.equal(sends, 1);
+  wrongVault = false;
+  await click("#review-action");
+  await visible("#review");
   failDetail = true;
   await click("#review button[value=confirm]");
   await expectText("#status", "Transaction confirmed; updating details.");
@@ -1545,6 +1591,12 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert(!(await p.isVisible("#review")));
   assert.equal(sends, 4);
   failPoll = false;
+  conflictingStatus = true;
+  await click("#check-pending");
+  await expectText("#status", "still unresolved");
+  assert.equal(await pendingRaw(), saved);
+  assert.equal(sends, 4);
+  conflictingStatus = false;
   await click("#check-pending");
   await expectText("#status", "Transaction confirmed");
   await expectText("#metric-spendable", "0.51");
