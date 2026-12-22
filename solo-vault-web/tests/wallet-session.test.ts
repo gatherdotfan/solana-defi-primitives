@@ -77,7 +77,7 @@ function fixture(exposed = true) {
     account,
   };
 }
-test("account re-announcements preserve identity, provider changes follow the leading account", () => {
+test("authorization order never overrides a manual selection", () => {
   const { wallet, account } = fixture();
   const accounts = new WalletAccounts();
   const a = { wallet, account, address: address(key) };
@@ -94,9 +94,11 @@ test("account re-announcements preserve identity, provider changes follow the le
   assert.equal(accounts.active?.account, fresh);
   accounts.select(a);
   accounts.update(wallet, [b, a]);
-  assert.equal(accounts.active, b);
-  accounts.update(wallet, [a]);
   assert.equal(accounts.active, a);
+  accounts.update(wallet, [b]);
+  assert.equal(accounts.active, undefined);
+  accounts.update(wallet, [b]);
+  assert.equal(accounts.active, undefined);
 });
 
 test("adding a backup or receiving inactive events never changes the active provider", () => {

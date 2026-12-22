@@ -44,6 +44,7 @@ import {
   transactionVersion,
   walletChoices,
   watchAccounts,
+  observePhantom,
   type Connection,
 } from "./wallet";
 import {
@@ -218,14 +219,17 @@ function recheckLoans() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) loanClock?.stop();
-  else if (!syncWallets()) recheckLoans();
+  else if (!resumeWallets()) recheckLoans();
 });
-window.addEventListener("focus", syncWallets);
+window.addEventListener("focus", resumeWallets);
 window.addEventListener("online", recheckLoans);
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted && !syncWallets()) recheckLoans();
+  if (event.persisted && !resumeWallets()) recheckLoans();
 });
-window.addEventListener("pagehide", () => loanClock?.stop());
+window.addEventListener("pagehide", () => {
+  window.clearTimeout(walletCheck);
+  loanClock?.stop();
+});
 
 let retryTimer: number | undefined;
 function stopUpdating() {
@@ -459,6 +463,8 @@ dialog("wallet-dialog").onclose = () => {
 };
 el("wallet-close").onclick = () => dialog("wallet-dialog").close();
 function disconnectWallets() {
+  walletGeneration++;
+  pendingTrust = undefined;
   walletSession.cancel();
   endConnectionRequest();
   for (const wallet of [...accountSubscriptions.keys()])
@@ -567,13 +573,20 @@ registry.on("unregister", (...removed) => {
   changeAccounts(() => removed.forEach(unsubscribeWallet));
   walletsChanged();
 });
-const accountSubscriptions = new Map<Connection["wallet"], () => void>();
+type Subscription = {
+  phantom: ReturnType<typeof observePhantom>;
+  blocked?: boolean;
+  read(event: string, accounts?: Connection[]): Connection[];
+  stop(): void;
+};
+const accountSubscriptions = new Map<Connection["wallet"], Subscription>();
 const walletSession = new WalletSession(() => localStorage);
 function unsubscribeWallet(wallet: Connection["wallet"]) {
-  const stop = accountSubscriptions.get(wallet);
+  const subscription = accountSubscriptions.get(wallet);
   accountSubscriptions.delete(wallet);
   walletAccounts.remove(wallet);
-  stop?.();
+  subscription?.stop();
+  if (!accountSubscriptions.size) window.clearTimeout(walletCheck);
 }
 
 function changeAccounts(change: () => void, preserveRoute = false) {
@@ -583,6 +596,10 @@ function changeAccounts(change: () => void, preserveRoute = false) {
   const next = walletAccounts.choices();
   const active = walletAccounts.active;
   const switched = previous !== active;
+  if (switched) {
+    walletGeneration++;
+    pendingTrust = undefined;
+  }
   if (
     !switched &&
     next.length === connections.length &&
@@ -611,16 +628,16 @@ function changeAccounts(change: () => void, preserveRoute = false) {
 async function restoreWallet() {
   await walletSession.restore((connection) => {
     const { wallet, address } = connection;
+    const accounts = subscribeWallet(wallet).read("restore");
+    if (!accounts.some((c) => c.address === address)) {
+      unsubscribeWallet(wallet);
+      el("wallet-reconnect").hidden = false;
+      return;
+    }
     changeAccounts(
-      () =>
-        walletAccounts.update(
-          wallet,
-          devnetConnections(wallet, wallet.accounts),
-          address,
-        ),
+      () => walletAccounts.update(wallet, accounts, address),
       true,
     );
-    subscribeWallet(wallet);
   });
 }
 function renderAccounts(
@@ -655,8 +672,9 @@ function renderAccounts(
     select("backup").add(new Option(`Disconnected backup · ${backup}`, backup));
   }
   select("backup").value = backup;
+  el("wallet-reconnect").hidden = !walletAccounts.awaitingPhantom;
   el("account-box").hidden = !connections.length;
-  el("disconnect").hidden = !connections.length;
+  el("disconnect").hidden = !accountSubscriptions.size;
   updateBackup();
   if (!refresh) return;
   const keepVault =
@@ -747,6 +765,8 @@ async function connectWallet(wallet: Connection["wallet"]) {
   const modal = dialog("wallet-dialog");
   if (busy || connecting || !modal.open) return;
   const request = Symbol();
+  const reconnect =
+    walletAccounts.awaitingPhantom && wallet.name.toLowerCase() === "phantom";
   const version = contextVersion;
   connecting = request;
   const current = () =>
@@ -756,7 +776,20 @@ async function connectWallet(wallet: Connection["wallet"]) {
   el("wallet-close").focus({ preventScroll: true });
   try {
     const added = await connect(wallet);
-    if (!current()) return;
+    if (!current()) {
+      // An authorized native event can finish the same reconnect before
+      // connect() resolves. Never apply the stale result a second time.
+      const currentAccount = walletAccounts.active;
+      if (
+        reconnect &&
+        request === connecting &&
+        modal.open &&
+        currentAccount?.wallet === wallet &&
+        added.some((c) => c.address === currentAccount.address)
+      )
+        modal.close();
+      return;
+    }
     if (!availableWallets().includes(wallet))
       throw new Error("Wallet is no longer available.");
     if (
@@ -766,14 +799,29 @@ async function connectWallet(wallet: Connection["wallet"]) {
       throw new Error(
         "This wallet did not expose a devnet signing account. Enable devnet in the wallet.",
       );
+    const source = subscribeWallet(wallet);
+    const ready = source.read("connect result", added);
+    if (ready.length) source.blocked = false;
+    const choose = !addingBackup && ready.length > 1;
     changeAccounts(() =>
       walletAccounts.update(
         wallet,
-        added,
-        addingBackup ? undefined : added[0].address,
+        ready,
+        addingBackup || choose ? undefined : ready[0]?.address,
       ),
     );
-    subscribeWallet(wallet);
+    if (!ready.length) {
+      el("wallet-error").textContent =
+        "Check this site’s connection to the selected account in Phantom, then reconnect.";
+      return;
+    }
+    if (choose) {
+      endConnectionRequest();
+      el("wallet-help").textContent =
+        "Choose the account to use from Active wallet.";
+      select("account").focus();
+      return;
+    }
     modal.close();
   } catch (error) {
     if (current()) el("wallet-error").textContent = message(error);
@@ -782,27 +830,140 @@ async function connectWallet(wallet: Connection["wallet"]) {
   }
 }
 function subscribeWallet(wallet: Connection["wallet"]) {
-  if (accountSubscriptions.has(wallet)) return;
+  const existing = accountSubscriptions.get(wallet);
+  if (existing) return existing;
   let subscribed = true;
-  const stop = watchAccounts(wallet, (updated) => {
-    if (subscribed)
-      changeAccounts(() => walletAccounts.update(wallet, updated));
-  });
-  accountSubscriptions.set(wallet, () => {
-    subscribed = false;
-    stop();
-  });
+  const update = (event: string, accounts?: Connection[]) => {
+    if (!subscribed) return;
+    changeAccounts(() => walletAccounts.update(wallet, read(event, accounts)));
+    if (phantom) scheduleWalletCheck();
+  };
+  const phantom = observePhantom(wallet, update);
+  const read = (
+    event: string,
+    accounts = devnetConnections(wallet, wallet.accounts),
+  ) => {
+    if (accountSubscriptions.get(wallet)?.blocked && event !== "connect result")
+      return [];
+    const selected = phantom?.current();
+    if (phantom && !availableWallets().includes(wallet)) return [];
+    if (selected === undefined) return accounts;
+    // Both the registered provider and its live devnet authorization
+    // must agree. The event payload alone is never a signing account.
+    if (!selected || !accounts.some((c) => c.address === selected)) return [];
+    return devnetConnections(wallet, wallet.accounts).filter(
+      (c) => c.address === selected,
+    );
+  };
+  const stop = watchAccounts(wallet, (updated) =>
+    update("standard:change", updated),
+  );
+  const subscription: Subscription = {
+    phantom,
+    read,
+    stop() {
+      subscribed = false;
+      phantom?.stop();
+      stop();
+    },
+  };
+  accountSubscriptions.set(wallet, subscription);
+  return subscription;
 }
 
-// Some wallet popups change the exposed accounts without a change event.
-// Read only authorized providers and never request an interactive connection.
-function syncWallets() {
-  if (document.hidden) return false;
+// The extension popup can return focus before either wallet API updates.
+// Re-read live subscriptions only, without invoking any connect method.
+let walletCheck: number | undefined;
+function scheduleWalletCheck() {
+  window.clearTimeout(walletCheck);
+  if (document.hidden || !accountSubscriptions.size) return;
+  walletCheck = window.setTimeout(() => {
+    syncWallets("settled");
+  }, 600);
+}
+// Only a focus/visibility transition can start this check. Provider events
+// and the delayed passive read must never call connect recursively.
+let walletGeneration = 0;
+let pendingTrust: Promise<void> | undefined;
+function refreshTrustedPhantom() {
+  const active = walletAccounts.active;
+  if (!active || document.hidden || connecting || pendingTrust) return;
+  const { wallet } = active;
+  const subscription = accountSubscriptions.get(wallet);
+  if (!subscription?.phantom?.paired()) return;
+  const source = subscription;
+  const phantom = subscription.phantom;
+
+  const generation = walletGeneration;
+  const current = () =>
+    generation === walletGeneration &&
+    walletAccounts.active === active &&
+    accountSubscriptions.get(wallet) === source;
+  const block = () => {
+    if (!current()) return;
+    source.blocked = true;
+    changeAccounts(() => walletAccounts.update(wallet, []));
+  };
+  async function run() {
+    // Coalesce the focus, pageshow and visibility signals from one return.
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
+    if (!current() || document.hidden) return;
+    if (!availableWallets().includes(wallet)) return block();
+    let timeout: number | undefined;
+    try {
+      const result = await Promise.race([
+        phantom.trustedCheck(),
+        new Promise<string>((resolve) => {
+          timeout = window.setTimeout(() => resolve("Timed out"), 4000);
+        }),
+      ]);
+      // A newer account event may already have updated the UI. Never
+      // choose an account from the response or restore a previous signer.
+      if (!current()) return;
+      const authorized = source.read("resume result");
+      if (
+        !isAddress(result) ||
+        result !== phantom.raw() ||
+        authorized.length !== 1 ||
+        authorized[0].address !== result
+      )
+        return block();
+      changeAccounts(() => walletAccounts.update(wallet, authorized));
+    } catch {
+      block();
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+  const check = run().finally(() => {
+    if (pendingTrust === check) pendingTrust = undefined;
+  });
+  pendingTrust = check;
+}
+async function waitForWallet() {
+  while (pendingTrust) await pendingTrust;
+}
+function resumeWallets() {
+  scheduleWalletCheck();
+  const changed = syncWallets("focus");
+  refreshTrustedPhantom();
+  return changed;
+}
+function syncWallets(reason: string) {
+  if (document.hidden && reason !== "review") return false;
   return changeAccounts(() => {
-    for (const wallet of accountSubscriptions.keys())
-      walletAccounts.update(wallet, devnetConnections(wallet, wallet.accounts));
+    for (const [wallet, subscription] of accountSubscriptions)
+      walletAccounts.update(wallet, subscription.read(reason));
   });
 }
+el("reconnect-phantom").onclick = () => {
+  if (busy) return;
+  openWallet();
+  const phantom = availableWallets().find(
+    (w) => w.name.toLowerCase() === "phantom",
+  );
+  if (phantom) void connectWallet(phantom);
+};
 el("connect").onclick = () => {
   const wallet = otherWallets()[Number(select("wallet").value)];
   if (wallet) void connectWallet(wallet);
@@ -813,7 +974,7 @@ function setBusy(value: boolean) {
   document
     .querySelectorAll<
       HTMLButtonElement | HTMLInputElement | HTMLSelectElement
-    >("#loans-panel input,#loans-panel button,#loans-panel select,#setup input,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#action-connect,#discover,#reload,#check-pending,.switch button")
+    >("#loans-panel input,#loans-panel button,#loans-panel select,#setup input,#setup select,#setup button,#operation input,#operation button,#wallet-open,#account,#disconnect,#reconnect-phantom,#action-connect,#discover,#reload,#check-pending,.switch button")
     .forEach((b) => (b.disabled = value));
   walletsChanged();
 }
@@ -1322,6 +1483,11 @@ async function transact(
     // transaction after approval, even to replace an expired blockhash.
     const reviewed = new Uint8Array(prepared.transaction.messageBytes);
     const assertReview = (bytes = prepared.transaction.messageBytes) => {
+      if (pendingTrust)
+        throw new Error(
+          "Checking the active wallet. Nothing was sent. Review again.",
+        );
+      syncWallets("review");
       checkContext(version);
       if (
         submittedAction !== actionSnapshot() ||
@@ -1341,6 +1507,7 @@ async function transact(
         assertSigner(signer);
       }
     };
+    await waitForWallet();
     assertReview();
     const allRows: Rows = [
       ...details,
@@ -1365,6 +1532,7 @@ async function transact(
         status("Cancelled. Nothing was signed or sent.");
       return false;
     }
+    await waitForWallet();
     assertReview();
     status(
       "Awaiting wallet approval in " + signers[0].wallet.name + "…",
@@ -1374,6 +1542,7 @@ async function transact(
       prepared.transaction,
       signers,
       async () => {
+        await waitForWallet();
         assertReview();
         await rpc.assertNetwork();
         if (loanPlan) await revalidatePlan(rpc, loanPlan, signers[0].address);
@@ -1388,11 +1557,14 @@ async function transact(
           throw new Error(
             "The transaction review expired. Nothing was sent. Review a new transaction.",
           );
+        await waitForWallet();
         assertReview();
       },
     );
+    await waitForWallet();
     assertReview(signed.messageBytes);
     await rpc.assertNetwork();
+    await waitForWallet();
     assertReview(signed.messageBytes);
     status("Sending the signed transaction to devnet…", "submitting");
     const signature = await rpc
