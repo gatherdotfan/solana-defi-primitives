@@ -76,6 +76,102 @@ export function devnetConnections(
     )
     .map((account) => ({ wallet, account, address: address(account.address) }));
 }
+// Phantom can change its selected account without changing the set of
+// Wallet Standard authorizations. The injected API is only a selection
+// signal. Only trusted, prompt-free refreshes use this API. All signers
+// and signatures must still come from Wallet Standard.
+type PublicKey = { toBase58(): string };
+type Listener = (key?: PublicKey | null) => void;
+type Phantom = {
+  isPhantom?: boolean;
+  publicKey?: PublicKey | null;
+  connect?(options: { onlyIfTrusted: true }): Promise<{ publicKey: PublicKey }>;
+  on(event: string, listener: Listener): void;
+  off?(event: string, listener: Listener): void;
+  removeListener?(event: string, listener: Listener): void;
+};
+function publicAddress(key?: PublicKey | null) {
+  try {
+    return key ? address(key.toBase58()) : null;
+  } catch {
+    return null;
+  }
+}
+export function observePhantom(
+  wallet: Wallet,
+  changed: (event: string) => void,
+) {
+  if (wallet.name.toLowerCase() !== "phantom" || typeof window === "undefined")
+    return;
+  const injected = () =>
+    (window as Window & { phantom?: { solana?: Phantom } }).phantom?.solana;
+  const provider = injected();
+  if (!provider?.isPhantom || typeof provider.on !== "function") return;
+  // A change event may precede the publicKey getter. Don't roll back a
+  // newer event when focus returns with the previous getter value.
+  const read = () => publicAddress(provider.publicKey);
+  let last = read();
+  let selected: Address | null | undefined = last ?? undefined;
+  // Do not follow a same-named injected object without first observing
+  // a common authorized address on this exact registered wallet.
+  let paired = false;
+  let listening = true;
+  const listeners = new Map<string, Listener>();
+  for (const event of ["accountChanged", "connect", "disconnect"]) {
+    const listener: Listener = (key) => {
+      if (!listening) return;
+      last = read();
+      selected =
+        event === "disconnect"
+          ? null
+          : event === "connect"
+            ? (publicAddress(key) ?? last)
+            : publicAddress(key);
+      changed(event);
+    };
+    listeners.set(event, listener);
+    provider.on(event, listener);
+  }
+  return {
+    raw: read,
+    paired: () => paired && listening && !!provider.connect,
+    async trustedCheck() {
+      if (
+        !paired ||
+        !listening ||
+        injected() !== provider ||
+        !provider.isPhantom ||
+        !provider.connect
+      )
+        return "Unavailable";
+      try {
+        const response = await provider.connect({ onlyIfTrusted: true });
+        return publicAddress(response.publicKey) ?? "No key returned";
+      } catch {
+        return "Declined or unavailable";
+      }
+    },
+    current() {
+      if (injected() !== provider || !provider.isPhantom) return null;
+      const current = read();
+      if (current !== last) selected = last = current;
+      if (!paired && current && current === selected)
+        paired = devnetConnections(wallet, wallet.accounts).some(
+          (c) => c.address === current,
+        );
+      if (selected && !paired) return null;
+      return selected;
+    },
+    stop() {
+      listening = false;
+      for (const [event, listener] of listeners) {
+        if (provider.off) provider.off(event, listener);
+        else provider.removeListener?.(event, listener);
+      }
+    },
+  };
+}
+
 export function watchAccounts(
   wallet: Wallet,
   changed: (connections: Connection[]) => void,

@@ -17,6 +17,9 @@ type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 export class WalletAccounts {
   private readonly providers = new Map<Wallet, Connection[]>();
   private preferred?: Wallet;
+  get awaitingPhantom() {
+    return !this.active && this.preferred?.name.toLowerCase() === "phantom";
+  }
   active?: Connection;
 
   select(connection: Connection) {
@@ -37,14 +40,14 @@ export class WalletAccounts {
     const requested = next.find((c) => c.address === select);
     if (requested) this.select(requested);
     else if (wallet === this.preferred) {
-      // Keep manual selections on repeated notifications. If the provider
-      // changes its leading account, follow it even if the old one remains.
-      if (
-        next[0] !== previous[0] ||
-        !this.active ||
-        !next.includes(this.active)
-      )
-        this.active = next[0];
+      // Wallet Standard exposes authorizations, not an ordered selection.
+      // Keep an explicit choice while authorized. A new sole account can
+      // follow a single-account switch, but never guess between accounts.
+      if (!this.active || !next.includes(this.active)) {
+        this.active =
+          next.length === 1 && previous.length <= 1 ? next[0] : undefined;
+        if (previous.length > 1) this.preferred = undefined;
+      }
     }
   }
 

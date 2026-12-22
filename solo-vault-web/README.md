@@ -43,11 +43,20 @@ Public lookup URLs remain read-only during restoration.
 
 Choosing a provider switches the active wallet. In vault setup, **Connect another wallet**
 adds a backup candidate and keeps the primary active. Account changes from the active
-provider update the current page and cancel stale reviews. If a provider exposes
-multiple accounts, the app follows a changed first account and keeps a manual
-selection when the same list is announced again. Returning to the tab rechecks
-exposed Wallet Standard accounts without asking for a connection or a signature.
-If the extension withholds the new account, reconnect or choose it in the wallet selector.
+provider update the current page and cancel stale reviews. When several accounts
+are authorized, choose one in **Manage wallets**. Reordering those accounts does
+not change your selection.
+
+Returning to the tab rechecks the accounts exposed by Wallet Standard. For
+an active Phantom connection, the app also checks the existing site authorization
+with [Phantom’s trusted connection option](https://docs.phantom.com/solana/establishing-a-connection)
+once the extension and Wallet Standard have shared a matching public address.
+The app groups repeated focus events, waits for the check before signing and
+never retries interactively. A rejected or timed-out check clears the stale
+signer. Use **Reconnect Phantom** to authorize the selected account if needed.
+The extension must expose the account for devnet signing through Wallet Standard.
+Other providers rely on Wallet Standard notifications and the accounts they
+expose when the page regains focus.
 An unavailable active account never falls back to another connected provider.
 Public wallet and vault lookups are available under **Look up a public address**.
 Discovery validates the owner, layout, canonical address and wallet role of each
@@ -158,6 +167,14 @@ of refresh, and pending recovery. Loan coverage includes public discovery, restr
 widths and automated accessibility rules with axe. Actual extension signing,
 hardware wallets, physical phone behavior and manual screen-reader testing
 remain separate acceptance steps.
+
+In a separate Chrome test on the local diagnostic build, the owner switched
+between two authorized accounts inside Phantom in both directions. The open
+vault updated its address and role without reload or manual reconnection.
+The recipient could view the Withdraw tab but could not enter an amount or
+request review. No transaction or signature was requested. This live check
+covered Phantom in Chrome only. The release build removes the diagnostic
+controls and is covered by the simulated journeys above.
 
 ## Explicit live lifecycle test
 

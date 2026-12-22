@@ -131,6 +131,8 @@ function providers(keys) {
               if (sessionStorage.getItem("mock-connect") === "locked")
                 throw new Error("Wallet locked");
               wallet.accounts = [account];
+              if (window.reconnectPhantom && name === "Phantom")
+                window.choosePhantom(address);
               return { accounts: wallet.accounts };
             },
           },
@@ -1013,6 +1015,240 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   }, primary);
   assert.equal(await p.inputValue("#account"), "");
   await visible("#discover");
+  // Phantom's selected publicKey can change independently of the accounts
+  // authorized through Wallet Standard. Exercise the two APIs separately.
+  await visit(base + "/vaults/" + first.pubkey);
+  await p.evaluate((key) => {
+    const listeners = new Map();
+    const publicKey = (value) => (value ? { toBase58: () => value } : null);
+    const provider = {
+      isPhantom: true,
+      publicKey: publicKey(key),
+      async connect(options) {
+        window.trustedChecks.push(options);
+        const value = window.trustedKey;
+        if (window.trustMode === "hold")
+          await new Promise((resolve) => {
+            window.releaseTrust = resolve;
+          });
+        if (value === null) throw new Error("DO_NOT_LOG_PROVIDER_DETAILS");
+        if (value === undefined) return { publicKey: this.publicKey };
+        if (window.trustMode === "events") {
+          this.publicKey = publicKey(value);
+          listeners.get("connect")?.(this.publicKey);
+          // Standard can publish after the trusted response, as in Chrome.
+          setTimeout(() => {
+            window.setProviderAccounts.Phantom([value]);
+            window.publishedChanges++;
+          }, 20);
+        }
+        return { publicKey: publicKey(value) };
+      },
+      on(event, fn) {
+        listeners.set(event, fn);
+      },
+      off(event, fn) {
+        if (fn === listeners.get(event)) listeners.delete(event);
+      },
+    };
+    window.trustedChecks = [];
+    window.publishedChanges = 0;
+    window.phantom = { solana: provider };
+    window.phantomListeners = listeners;
+    window.choosePhantom = (value, emit = true, publish = true) => {
+      if (publish) provider.publicKey = publicKey(value);
+      if (emit) listeners.get("accountChanged")?.(publicKey(value));
+    };
+  }, primary);
+  const phantomChange = (key, emit = true, publish = true) =>
+    p.evaluate(
+      ([key, emit, publish]) => window.choosePhantom(key, emit, publish),
+      [key, emit, publish],
+    );
+  await click("#wallet-open");
+  await click(".wallet-phantom");
+  await expectText("#role", "Primary");
+  assert.deepEqual(await p.evaluate(() => window.trustedChecks), []);
+  // Real Phantom sequence: the getters stay stale until a trusted
+  // connect refreshes the native key, followed by Wallet Standard.
+  const resumePhantom = (key, mode = "events") =>
+    p.evaluate(
+      ([key, mode]) => {
+        window.trustedKey = key;
+        window.trustMode = mode;
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      },
+      [key, mode],
+    );
+  const waitOnTrust = async (key) => {
+    await resumePhantom(key, "hold");
+    await p.waitForFunction(() => !!window.releaseTrust);
+  };
+  const finishTrust = () =>
+    p.evaluate(() => {
+      window.releaseTrust();
+      delete window.releaseTrust;
+    });
+  await click("#withdraw-choice");
+  await resumePhantom(recipient);
+  await expectText("#role", "Recipient");
+  assert(!(await p.isVisible("#operation")));
+  await p.waitForTimeout(720);
+  assert.equal(
+    await p.evaluate(() => window.trustedChecks.length),
+    1,
+    "One refresh, no loop from connect or settled events",
+  );
+  await resumePhantom(primary);
+  await expectText("#role", "Primary");
+  await click("#withdraw-choice");
+  await p.fill("#amount", "0.1");
+  await click("#review-action");
+  await visible("#review");
+  await resumePhantom(primary);
+  await p.waitForFunction(() => window.publishedChanges === 3);
+  assert.equal(await p.evaluate(() => window.trustedChecks.length), 3);
+  assert(await p.isVisible("#review"));
+  assert.equal(await p.inputValue("#amount"), "0.1");
+  // A delayed refresh blocks approval and cannot restore a previous
+  // account after Phantom supplies a newer explicit selection.
+  await waitOnTrust(primary);
+  await click("#review button[value=confirm]");
+  await p.waitForTimeout(160);
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  await phantomChange(recipient);
+  await changeProvider("Phantom", [recipient]);
+  await finishTrust();
+  await expectText("#role", "Recipient");
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  await resumePhantom(primary);
+  await expectText("#role", "Primary");
+  await p.evaluate(() => {
+    window.trustedKey = undefined;
+    window.trustMode = undefined;
+  });
+
+  await changeProvider("Phantom", [primary, recipient]);
+  await click("#withdraw-choice");
+  await p.fill("#amount", "0.1");
+  await click("#review-action");
+  await visible("#review");
+  await phantomChange(primary);
+  assert(await p.isVisible("#review"));
+  await phantomChange(recipient, true, false);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expectText("#role", "Recipient");
+  assert(!(await p.isVisible("#review")));
+  assert(!(await p.isVisible("#operation")));
+  await phantomChange(recipient, false);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await phantomChange(primary, false);
+  await expectText("#role", "Primary");
+  // Native notification first, with stale authorizations. Clear the old
+  // signer immediately. Only activate the new key once it is authorized.
+  await changeProvider("Phantom", [primary]);
+  await phantomChange(recipient);
+  await visible("#wallet-reconnect");
+  assert.equal(await p.inputValue("#account"), "");
+  await changeProvider("Phantom", [recipient]);
+  await expectText("#role", "Recipient");
+  assert(!(await p.isVisible("#wallet-reconnect")));
+  await click("#back");
+  await expectText("#view-wallet", recipient);
+  await click("#loans-link");
+  await expectText("#offers-link", "Offers for you (0)");
+  await changeProvider("Phantom", [primary, recipient]);
+  await phantomChange(primary);
+  await expectText("#offers-link", "Offers for you (1)");
+  await click("#mine-link");
+  await expectText("#loan-list", "Borrower");
+  await phantomChange(null, true, false);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await visible("#wallet-reconnect");
+  await p.setViewportSize(mobile);
+  await shot("mobile-phantom-reconnect");
+  await p.setViewportSize(dimensions);
+  assert.equal(await p.inputValue("#account"), "");
+  assert.deepEqual(await p.evaluate(() => window.connectionRequests), [
+    { name: "Phantom", silent: false },
+  ]);
+  await p.evaluate(() => {
+    window.reconnectPhantom = true;
+  });
+  await click("#reconnect-phantom");
+  await p.waitForSelector("#wallet-dialog", { state: "hidden" });
+  await expectText("#loan-list", "Borrower");
+  assert.equal(await p.inputValue("#account"), primary);
+  assert.equal(await p.evaluate(() => window.connectionRequests.length), 2);
+  // Rejection cannot be undone by stale getters, focus or delayed notifications.
+  await resumePhantom(null, "reject");
+  await visible("#wallet-reconnect");
+  assert(!(await text("body")).includes("DO_NOT_LOG_PROVIDER_DETAILS"));
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await p.waitForTimeout(700);
+  assert.equal(await p.inputValue("#account"), "");
+  assert.equal(await p.evaluate(() => window.connectionRequests.length), 2);
+  await click("#reconnect-phantom");
+  await expectText("#loan-list", "Borrower");
+  // A return value alone cannot override two unchanged signer sources.
+  await resumePhantom(recipient, "return-only");
+  await visible("#wallet-reconnect");
+  assert.equal(await p.inputValue("#account"), "");
+  await click("#reconnect-phantom");
+  await expectText("#loan-list", "Borrower");
+  // Even a late success after the bounded timeout needs explicit recovery.
+  await waitOnTrust(primary);
+  await p
+    .locator("#wallet-reconnect")
+    .waitFor({ state: "visible", timeout: 7000 });
+  await finishTrust();
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await p.inputValue("#account"), "");
+  await click("#reconnect-phantom");
+  await expectText("#loan-list", "Borrower");
+  await p.evaluate(() => {
+    window.trustedKey = undefined;
+    window.trustMode = undefined;
+  });
+  // A new injected object cannot inherit the original provider's pairing.
+  await p.evaluate(() => {
+    window.originalPhantom = window.phantom.solana;
+    window.phantom.solana = { ...window.originalPhantom };
+    window.dispatchEvent(new Event("focus"));
+  });
+  assert.equal(await p.inputValue("#account"), "");
+  await p.evaluate(() => {
+    window.phantom.solana = window.originalPhantom;
+    window.dispatchEvent(new Event("focus"));
+  });
+  assert.equal(await p.inputValue("#account"), primary);
+  await waitOnTrust(null);
+  await click("#wallet-open");
+  await click(".wallet-solflare");
+  await finishTrust();
+  await phantomChange(recipient);
+  assert.equal(await p.inputValue("#account"), backup);
+  await click("#wallet-open");
+  await click(".wallet-phantom");
+  await expectText("#loan-list", "Borrower");
+  await waitOnTrust(recipient);
+  await click("#wallet-open");
+  await click("#disconnect");
+  await finishTrust();
+  assert.equal(await p.inputValue("#account"), "");
+  assert(
+    await p.evaluate(() =>
+      window.trustedChecks.every(
+        (opts) => opts.onlyIfTrusted === true && Object.keys(opts).length === 1,
+      ),
+    ),
+  );
+  assert.equal(await p.evaluate(() => window.phantomListeners.size), 0);
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  assert.equal(sends, 0);
+  await sameDocument();
   // Start the single-wallet Vault journey with a fresh document.
   await visit(base + "/vaults");
   await visible("#discover");
