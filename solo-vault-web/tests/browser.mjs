@@ -105,6 +105,7 @@ function providers(keys) {
   window.addEventListener("wallet-standard:app-ready", ({ detail }) => {
     window.approvals = [];
     window.connectionRequests = [];
+    window.setProviderAccounts = {};
     keys.forEach(([name, address], i) => {
       const account = {
         address,
@@ -135,12 +136,20 @@ function providers(keys) {
           },
           "standard:events": {
             on: (_, notify) => {
+              const update = (addresses, notifyChange = true) => {
+                wallet.accounts = addresses.map((address) => ({
+                  ...account,
+                  address,
+                }));
+                if (notifyChange) notify({ accounts: wallet.accounts });
+              };
+              window.setProviderAccounts[name] = update;
               if (i === 0)
-                window.switchWallet = (address) => {
-                  wallet.accounts = address ? [{ ...account, address }] : [];
-                  notify({ accounts: wallet.accounts });
-                };
-              return () => {};
+                window.switchWallet = (address) =>
+                  update(address ? [address] : []);
+              return () => {
+                delete window.setProviderAccounts[name];
+              };
             },
           },
           "solana:signTransaction": {
@@ -198,6 +207,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     rejectSimulation = false,
     failDetail = false,
     slow = false,
+    delayInvites = false,
+    delayedInvitations = 0,
     sends = 0,
     failPoll = false,
     failSubmission = false,
@@ -242,6 +253,10 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
           discoveryCalls++;
           const { offset, bytes } = params[1].filters[1].memcmp;
           if (params[0] === LOAN) {
+            if (offset === 160 && delayInvites && bytes === primary) {
+              delayedInvitations++;
+              await new Promise((resolve) => setTimeout(resolve, 600));
+            }
             if (offset === 160 && failInvitation) {
               failInvitation = false;
               return new Response("", { status: 503 });
@@ -819,10 +834,41 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   assert.equal(await sortBy.inputValue(), "latest");
   await click("#wallet-open");
   await click(".wallet-solflare");
-  await click("#wallet-open");
-  await p.selectOption("#account", backup);
-  assert.equal(await p.inputValue("#account"), backup);
+  await p.waitForSelector("#wallet-dialog", { state: "hidden" });
+  assert.equal(
+    await p.inputValue("#account"),
+    backup,
+    "Selecting Solflare should switch the active wallet immediately",
+  );
   assert.equal(new URL(p.url()).pathname, "/loans");
+  await expectText("#offers-link", "Offers for you (0)");
+  await click("#mine-link");
+  await expectText("#loan-list", "No loans for this wallet");
+  const changeProvider = (name, keys, emit = true) =>
+    p.evaluate(
+      ([name, keys, emit]) => window.setProviderAccounts[name](keys, emit),
+      [name, keys, emit],
+    );
+  await changeProvider("Solflare", [primary]);
+  await expectText("#loan-list", "Borrower");
+  await expectText("#offers-link", "Offers for you (1)");
+  await changeProvider("Phantom", [recipient]); // inactive provider
+  assert.equal(await p.inputValue("#account"), primary);
+  await click("#offers-link");
+  await visible(".loan-row");
+  delayInvites = true;
+  await click("#loan-refresh");
+  const start = Date.now();
+  while (!delayedInvitations && Date.now() - start < 3000)
+    await p.waitForTimeout(20);
+  assert(delayedInvitations);
+  await changeProvider("Solflare", [backup]);
+  await expectText("#loan-list", "No offers for you right now");
+  await p.waitForTimeout(650);
+  await expectText("#offers-link", "Offers for you (0)");
+  assert.deepEqual(await rowKeys(), []);
+  delayInvites = false;
+  await click("#market-link");
   assert.deepEqual(await p.evaluate(() => window.approvals), []);
   // Public browsing never opens a signing request.
   await visit();
@@ -836,11 +882,80 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#wallet-open");
   await click(".wallet-phantom");
   await click("#vault-link");
+  await expectText("#view-wallet", primary);
+  await expectText(row + " .role", "Primary");
+  await click("#wallet-open");
+  await p.selectOption("#account", backup);
   await expectText("#view-wallet", backup);
   await expectText(row + " .role", "Backup");
+  await click(row);
+  await expectText("#role", "Backup");
+  await click("#withdraw-choice");
+  await p.fill("#amount", "0.1");
+  await click("#review-action");
+  await visible("#review");
+  await changeProvider("Solflare", [backup]);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert(await p.isVisible("#review"));
+  assert.equal(await p.inputValue("#amount"), "0.1");
+  // A missed account event is reconciled on focus, invalidating the old review.
+  await changeProvider("Solflare", [recipient], false);
+  await p.evaluate(() => {
+    const panel = document.querySelector("#vault-info");
+    window.walletPanelObserver = new MutationObserver((records) => {
+      if (records.length) window.vaultHidden = true;
+    });
+    window.walletPanelObserver.observe(panel, {
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+    window.dispatchEvent(new Event("focus"));
+  });
+  assert(!(await p.isVisible("#review")));
+  await expectText("#role", "Recipient");
+  assert(!(await p.isVisible("#operation")));
+  await expectText("#permissions", "You receive withdrawals");
+  assert.equal(await p.inputValue("#account"), recipient);
+  await p.setViewportSize(mobile);
   await click("#wallet-open");
-  await p.selectOption("#account", primary);
-  await expectText(row + " .role", "Primary");
+  await click(".wallet-backpack");
+  await expectText("#role", "Recipient");
+  assert.match(await p.getAttribute("#wallet-open", "title"), /Backpack/);
+  await changeProvider("Backpack", [primary]);
+  await expectText("#role", "Primary");
+  await visible("#operation");
+  assert.equal(await p.inputValue("#amount"), "");
+  await p.locator("#access").evaluate((el) => {
+    el.open = false;
+  });
+  await changeProvider("Backpack", []);
+  await expectText("#role", "Viewing without a wallet");
+  assert.equal(await p.inputValue("#account"), "");
+  assert(!(await p.isVisible("#operation")));
+  await changeProvider("Backpack", [recipient]);
+  await expectText("#role", "Recipient");
+  assert(!(await p.isVisible("#access[open]")));
+  await expectText("#reload", "Refresh");
+  assert(
+    await p.evaluate(() => {
+      window.walletPanelObserver.disconnect();
+      return !window.vaultHidden;
+    }),
+    "Changing accounts must not hide the vault panel",
+  );
+  await shot("mobile-wallet-switch");
+  await p.setViewportSize(dimensions);
+  await click("#wallet-open");
+  await expectText("#active-address", recipient);
+  await expectText(".wallet-backpack", "Active");
+  await expectText(".wallet-phantom", "Switch wallet");
+  await shot("manage-wallets");
+  await click(".wallet-phantom");
+  await expectText("#role", "Primary");
+  assert.equal(await p.inputValue("#account"), primary);
+  assert.equal(sends, 0);
+  assert.deepEqual(await p.evaluate(() => window.approvals), []);
+  await sameDocument();
 
   // Old public bookmarks keep their address and never select a signer.
   await visit(base + "/?wallet=" + primary);
@@ -853,6 +968,12 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   // Disconnect is persistent, even while the provider still exposes accounts.
   await click("#wallet-open");
   await click("#disconnect");
+  await p.evaluate((key) => {
+    window.switchWallet(key); // stale callback after unsubscribe
+    window.dispatchEvent(new Event("focus"));
+  }, primary);
+  assert.equal(await p.inputValue("#account"), "");
+  await visible("#discover");
   // Start the single-wallet Vault journey with a fresh document.
   await visit(base + "/vaults");
   await visible("#discover");
@@ -1131,6 +1252,8 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await click("#backup-panel summary");
   await click("#wallet-add");
   await click(".wallet-solflare");
+  await expectText("#primary-address", primary);
+  assert.equal(await p.inputValue("#account"), primary);
   await p.selectOption("#backup", backup);
   await click("#confirm-recipient");
   await click("#create");

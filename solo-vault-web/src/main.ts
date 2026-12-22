@@ -11,7 +11,11 @@ import {
   type Screen,
 } from "./loan-screen";
 import { revalidatePlan, simulateLoan } from "./loan-data";
-import { WalletSession, WALLET_SESSION_KEY } from "./wallet-session";
+import {
+  WalletAccounts,
+  WalletSession,
+  WALLET_SESSION_KEY,
+} from "./wallet-session";
 import { type Instruction, isAddress } from "@solana/kit";
 import {
   PROGRAM,
@@ -34,6 +38,7 @@ import {
   ambiguousWalletNames,
   assertSigner,
   connect,
+  devnetConnections,
   registry,
   signWithWallets,
   transactionVersion,
@@ -71,6 +76,7 @@ const select = (id: string) => el<HTMLSelectElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
 const rpc = new DevnetRpc("/rpc");
 type Vault = Awaited<ReturnType<DevnetRpc["vault"]>>;
+const walletAccounts = new WalletAccounts();
 let connections: Connection[] = [];
 let desiredBackup = "";
 let loaded: Vault | undefined;
@@ -212,11 +218,12 @@ function recheckLoans() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) loanClock?.stop();
-  else recheckLoans();
+  else if (!syncWallets()) recheckLoans();
 });
+window.addEventListener("focus", syncWallets);
 window.addEventListener("online", recheckLoans);
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) recheckLoans();
+  if (event.persisted && !syncWallets()) recheckLoans();
 });
 window.addEventListener("pagehide", () => loanClock?.stop());
 
@@ -231,7 +238,7 @@ function stopUpdating() {
   for (const id of ["loan-actions", "maintenance", "operation"])
     el(id).inert = false;
 }
-function invalidate() {
+function invalidate(keepVault = false) {
   loanClock?.stop();
   recheckWhenIdle = false;
   stopUpdating();
@@ -244,8 +251,10 @@ function invalidate() {
   ++contextVersion;
   ++listVersion;
   ++loadVersion;
-  loaded = undefined;
-  el("vault-info").hidden = true;
+  if (!keepVault) {
+    loaded = undefined;
+    el("vault-info").hidden = true;
+  }
   input("confirm-recipient").checked = false;
   input("recipient").setCustomValidity("");
   input("confirm-config").checked = false;
@@ -367,7 +376,7 @@ function loanScreen(): Screen {
     rpc,
     wallet: account(),
     fresh,
-    connect: openWallet,
+    connect: () => openWallet(),
     rows,
     addressLine,
     refresh: () => {
@@ -422,11 +431,14 @@ async function showConfirmedLoan(
     renderLoans(undefined, true);
 }
 let connecting: symbol | undefined;
-function openWallet() {
+let addingBackup = false;
+function openWallet(backup = false) {
   if (busy) return;
+  addingBackup = backup && !!account();
   walletSession.cancel();
   endConnectionRequest();
   el("wallet-error").textContent = "";
+  walletsChanged();
   dialog("wallet-dialog").showModal();
 }
 for (const id of [
@@ -436,7 +448,7 @@ for (const id of [
   "primary-select",
   "action-connect",
 ])
-  el(id).onclick = openWallet;
+  el(id).onclick = () => openWallet(id === "wallet-add");
 function endConnectionRequest() {
   if (!connecting) return;
   connecting = undefined;
@@ -446,18 +458,23 @@ dialog("wallet-dialog").onclose = () => {
   if (!dialog("wallet-dialog").open) endConnectionRequest();
 };
 el("wallet-close").onclick = () => dialog("wallet-dialog").close();
+function disconnectWallets() {
+  walletSession.cancel();
+  endConnectionRequest();
+  for (const wallet of [...accountSubscriptions.keys()])
+    unsubscribeWallet(wallet);
+  connections = [];
+  renderAccounts("");
+}
 el("disconnect").onclick = () => {
   walletSession.remember();
-  for (const stop of accountSubscriptions.values()) stop();
-  accountSubscriptions.clear();
-  connections = [];
-  renderAccounts();
+  disconnectWallets();
   dialog("wallet-dialog").close();
 };
 select("account").onchange = () => {
-  walletSession.cancel();
-  renderAccounts();
-  rememberWallet();
+  const selected = connections.find((c) => c.address === account());
+  if (!selected) return;
+  changeAccounts(() => walletAccounts.select(selected));
   dialog("wallet-dialog").close();
 };
 const otherWallets = () =>
@@ -492,11 +509,18 @@ function walletsChanged() {
       const name = document.createElement("strong");
       name.textContent = choice.name;
       const state = document.createElement("span");
+      const active = installed && installed === walletAccounts.active?.wallet;
       state.textContent = conflict
         ? "Conflicting providers"
-        : installed
-          ? "Connect wallet"
-          : "Not detected";
+        : !installed
+          ? "Not detected"
+          : active
+            ? "Active"
+            : addingBackup
+              ? "Connect for backup"
+              : account()
+                ? "Switch wallet"
+                : "Connect wallet";
       button.append(icon, name, state);
       button.disabled = !installed || waiting;
       button.onclick = () => {
@@ -516,9 +540,11 @@ function walletsChanged() {
   );
   el("wallet-help").textContent = connecting
     ? "Waiting for wallet approval. Close this window to cancel the connection."
-    : wallets.length
-      ? "Choose a wallet and approve the connection. You can connect another wallet for backup."
-      : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet and reload. Embedded browsers may not support wallet extensions.";
+    : addingBackup
+      ? "Connect another wallet, then choose it as your backup. Your primary wallet stays active."
+      : wallets.length
+        ? "Choose a provider to make its wallet active."
+        : "No compatible wallet was detected. Use a browser with your wallet extension installed, or install a wallet and reload. Embedded browsers may not support wallet extensions.";
   select("wallet").replaceChildren(
     ...others.map((w, index) => new Option(w.name, String(index))),
   );
@@ -536,40 +562,80 @@ registry.on("register", () => {
   void restoreWallet();
 });
 registry.on("unregister", (...removed) => {
-  if (!connections.some((c) => removed.includes(c.wallet)))
-    return walletsChanged();
-  for (const wallet of removed) {
-    accountSubscriptions.get(wallet)?.();
-    accountSubscriptions.delete(wallet);
-  }
-  connections = connections.filter((c) => !removed.includes(c.wallet));
-  renderAccounts();
-  rememberWallet();
+  changeAccounts(() => removed.forEach(unsubscribeWallet));
   walletsChanged();
 });
 const accountSubscriptions = new Map<Connection["wallet"], () => void>();
 const walletSession = new WalletSession(() => localStorage);
-function rememberWallet() {
-  walletSession.remember(connections.find((c) => c.address === account()));
+function unsubscribeWallet(wallet: Connection["wallet"]) {
+  const stop = accountSubscriptions.get(wallet);
+  accountSubscriptions.delete(wallet);
+  walletAccounts.remove(wallet);
+  stop?.();
 }
+
+function changeAccounts(change: () => void, preserveRoute = false) {
+  const previous = walletAccounts.active;
+  const backup = connections.find((c) => c.address === desiredBackup);
+  change();
+  const next = walletAccounts.choices();
+  const active = walletAccounts.active;
+  const switched = previous !== active;
+  if (
+    !switched &&
+    next.length === connections.length &&
+    next.every((c, i) => c === connections[i])
+  )
+    return false;
+  connections = next;
+  const backupChanged =
+    route.page === "create" &&
+    backup !== next.find((c) => c.address === desiredBackup);
+  renderAccounts(
+    active?.address ?? "",
+    preserveRoute,
+    switched || backupChanged,
+  );
+  if (switched && dialog("wallet-dialog").open) walletsChanged();
+  if (switched && !preserveRoute) {
+    walletSession.remember(active);
+    el("announcement").textContent = active
+      ? "Active wallet changed to " + short(active.address)
+      : "Wallet disconnected.";
+  }
+  return switched;
+}
+
 async function restoreWallet() {
   await walletSession.restore((connection) => {
-    connections = [connection];
-    subscribeWallet(connection.wallet);
-    renderAccounts(connection.address, true);
+    const { wallet, address } = connection;
+    changeAccounts(
+      () =>
+        walletAccounts.update(
+          wallet,
+          devnetConnections(wallet, wallet.accounts),
+          address,
+        ),
+      true,
+    );
+    subscribeWallet(wallet);
   });
 }
-function renderAccounts(selected?: string, preserveRoute = false) {
+function renderAccounts(
+  selected?: string,
+  preserveRoute = false,
+  refresh = true,
+) {
   const active = selected ?? select("account").value;
   const backup = desiredBackup;
   select("account").replaceChildren(
     ...connections.map(
-      (c) => new Option(`${c.wallet.name} · ${c.address}`, c.address),
+      (c) => new Option(`${c.wallet.name} · ${short(c.address)}`, c.address),
     ),
   );
-  if (!connections.length)
-    select("account").add(new Option("Connect a devnet wallet", ""));
-  if (connections.some((c) => c.address === active))
+  if (!connections.length || selected === "")
+    select("account").add(new Option("Select a devnet wallet", ""));
+  if (selected === "" || connections.some((c) => c.address === active))
     select("account").value = active;
   select("backup").replaceChildren(
     new Option("No backup", ""),
@@ -581,7 +647,12 @@ function renderAccounts(selected?: string, preserveRoute = false) {
     select("backup").add(new Option(`Disconnected backup · ${backup}`, backup));
   }
   select("backup").value = backup;
-  invalidate();
+  el("account-box").hidden = !connections.length;
+  updateBackup();
+  if (!refresh) return;
+  const keepVault =
+    route.page === "details" && loaded?.address === route.address;
+  invalidate(keepVault);
   resetStatus();
   const key = account();
   el("wallet-open").textContent = key ? short(key) : "Connect wallet";
@@ -590,12 +661,13 @@ function renderAccounts(selected?: string, preserveRoute = false) {
     key ? short(key) + ". Manage connected wallet " + key : "Connect wallet",
   );
   el("wallet-title").textContent = key ? "Manage wallets" : "Connect wallet";
-  el("account-box").hidden = !key;
+  el("wallet-open").title = key
+    ? walletAccounts.active?.wallet.name + " · " + key
+    : "Connect wallet";
   el("active-address").replaceChildren(
     ...(key ? [addressLine(key, "active wallet")] : []),
   );
   updatePrimary();
-  updateBackup();
   if (route.page === "loan" && !el("loan-details").hidden) {
     el("offers-link").textContent = key
       ? "Offers for you (…)"
@@ -610,7 +682,10 @@ function renderAccounts(selected?: string, preserveRoute = false) {
     else void refreshVaultList();
   }
   if (route.page === "create") void estimate();
-  if (route.page === "details") void openVault();
+  if (keepVault) {
+    showAction(withdrawing);
+    void refreshDetails("wallet");
+  } else if (route.page === "details") void openVault();
 }
 function updatePrimary() {
   const key = account();
@@ -682,16 +757,14 @@ async function connectWallet(wallet: Connection["wallet"]) {
       throw new Error(
         "This wallet did not expose a devnet signing account. Enable devnet in the wallet.",
       );
-    connections = [
-      ...connections.filter(
-        (c) =>
-          c.wallet !== wallet && !added.some((a) => a.address === c.address),
+    changeAccounts(() =>
+      walletAccounts.update(
+        wallet,
+        added,
+        addingBackup ? undefined : added[0].address,
       ),
-      ...added,
-    ];
+    );
     subscribeWallet(wallet);
-    renderAccounts();
-    rememberWallet();
     modal.close();
   } catch (error) {
     if (current()) el("wallet-error").textContent = message(error);
@@ -700,39 +773,26 @@ async function connectWallet(wallet: Connection["wallet"]) {
   }
 }
 function subscribeWallet(wallet: Connection["wallet"]) {
-  accountSubscriptions.get(wallet)?.();
-  accountSubscriptions.set(
-    wallet,
-    watchAccounts(wallet, (updated) => {
-      // Providers can re-announce the same accounts when their popup closes.
-      // Keep fresh account objects without invalidating the current approval.
-      const prior = connections.filter((c) => c.wallet === wallet);
-      if (
-        prior.length === updated.length &&
-        prior.every((c, i) => c.address === updated[i].address)
-      ) {
-        prior.forEach((c, i) => {
-          c.account = updated[i].account;
-        });
-        return;
-      }
-      connections = [
-        ...connections.filter(
-          (c) =>
-            c.wallet !== wallet &&
-            !updated.some((a) => a.address === c.address),
-        ),
-        ...updated,
-      ];
-      renderAccounts();
-      rememberWallet();
-      status(
-        isLoanRoute(route) || route.page === "home"
-          ? `${wallet.name} accounts changed.`
-          : `${wallet.name} accounts changed. Check the active authority and optional backup before signing.`,
-      );
-    }),
-  );
+  if (accountSubscriptions.has(wallet)) return;
+  let subscribed = true;
+  const stop = watchAccounts(wallet, (updated) => {
+    if (subscribed)
+      changeAccounts(() => walletAccounts.update(wallet, updated));
+  });
+  accountSubscriptions.set(wallet, () => {
+    subscribed = false;
+    stop();
+  });
+}
+
+// Some wallet popups change the exposed accounts without a change event.
+// Read only authorized providers and never request an interactive connection.
+function syncWallets() {
+  if (document.hidden) return false;
+  return changeAccounts(() => {
+    for (const wallet of accountSubscriptions.keys())
+      walletAccounts.update(wallet, devnetConnections(wallet, wallet.accounts));
+  });
 }
 el("connect").onclick = () => {
   const wallet = otherWallets()[Number(select("wallet").value)];
@@ -1615,7 +1675,7 @@ async function refreshDetails(
     reason = "confirmed";
   }
   const confirmed = reason === "confirmed";
-  const checking = reason === "clock" || reason === "wallet";
+  const checking = loan && (reason === "clock" || reason === "wallet");
   stopUpdating();
   if (!confirmed && (!checking || retrying || !el("retry-action").hidden))
     resetStatus();
@@ -1813,11 +1873,7 @@ window.addEventListener("storage", (event) => {
     (event.key === WALLET_SESSION_KEY && event.newValue === null) ||
     event.key === null
   ) {
-    walletSession.cancel();
-    for (const stop of accountSubscriptions.values()) stop();
-    accountSubscriptions.clear();
-    connections = [];
-    renderAccounts();
+    disconnectWallets();
   }
   if (!busy && (event.key === PENDING_KEY || event.key === null)) resetStatus();
 });
