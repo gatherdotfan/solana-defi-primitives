@@ -46,7 +46,6 @@ not available in the web app.
 
 - [Specification and instruction format](SPEC.md)
 - [Verification scope and commands](VERIFICATION.md)
-- [Model correspondence and limits](CORRESPONDENCE.md)
 - [Rust source](program/src/lib.rs)
 - [Network configuration](profiles/devnet.json)
 

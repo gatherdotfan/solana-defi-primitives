@@ -819,6 +819,7 @@ test("Loan simulation errors explain funding cost for both v1 preparation and fi
   rpc.prepare = async () => ({
     transaction: {} as never,
     lastValidBlockHeight: 1,
+    lifetime: { slot: 1, hash: "1".repeat(32) },
   });
   rpc.simulate = async () => ({
     err: { InstructionError: [3, { Custom: 8 }] },

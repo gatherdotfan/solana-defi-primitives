@@ -211,10 +211,16 @@ test("SVW-01: an accepted send followed by an RPC polling error preserves the si
     ),
   );
   const signature = getSignatureFromTransaction(tx);
-  const rpc = new rpcModule.DevnetRpc();
+  const rpc = new rpcModule.DevnetRpc(
+    "primary",
+    new rpcModule.DevnetRpc("witness"),
+  );
   let submitted = false;
   let persisted = false;
-  rpc.simulate = async () => ({ err: null, logs: [] });
+  rpc.simulate = async () => {
+    assert(persisted);
+    return { err: null, logs: [] };
+  };
   rpc.call = async <T>(method: string): Promise<T> => {
     if (method === "sendTransaction") {
       assert(persisted, "Pending signature must be saved before submission");
@@ -366,62 +372,130 @@ test("SVW-01: pending record survives reload, blocks new sends, and clears only 
 });
 
 test("SVW-01: confirmation, failure and expiry are distinguished, including a history recheck", async () => {
-  const rpc = new rpcModule.DevnetRpc();
-  let statuses: unknown[] = [];
-  let heightCalls = 0;
-  rpc.call = async <T>(method: string, params: unknown[] = []): Promise<T> => {
-    if (method === "getSignatureStatuses")
-      return { value: [statuses.shift()] } as T;
-    if (method === "getBlockHeight") {
-      assert.deepEqual(params, [{ commitment: "finalized" }]);
-      heightCalls++;
-      return 101 as T;
-    }
-    throw new Error(method);
+  const witness = new rpcModule.DevnetRpc("witness");
+  const rpc = new rpcModule.DevnetRpc("primary", witness);
+  const ok = { confirmationStatus: "finalized", slot: 100, err: null };
+  const failure = { ...ok, err: { InstructionError: [0, "error"] } };
+  const set = (p: rpcModule.DevnetRpc, ...statuses: unknown[]) => {
+    p.call = async <T>(method: string, params: unknown[] = []) => {
+      if (method === "getGenesisHash") return vault.GENESIS as T;
+      if (method === "getSignatureStatuses") {
+        assert.deepEqual(params, [
+          ["signature"],
+          { searchTransactionHistory: true },
+        ]);
+        return { context: { slot: 150 }, value: [statuses.shift()] } as T;
+      }
+      if (method === "getEpochInfo") {
+        assert.deepEqual(params, [{ commitment: "finalized" }]);
+        return { absoluteSlot: 145, blockHeight: 101 } as T;
+      }
+      if (method === "getFirstAvailableBlock") return 10 as T;
+      if (method === "isBlockhashValid")
+        return { context: { slot: 145 }, value: false } as T;
+      throw new Error(method);
+    };
   };
-  statuses = [{ confirmationStatus: "confirmed", err: null }];
-  assert.equal(await rpc.transactionStatus("signature", 100), "confirmed");
-  statuses = [
-    {
-      confirmationStatus: "finalized",
-      err: { InstructionError: [0, "error"] },
-    },
-  ];
-  assert.equal(await rpc.transactionStatus("signature", 100), "failed");
-  statuses = [{ confirmationStatus: "processed", err: null }];
-  assert.equal(await rpc.transactionStatus("signature", 100), "pending");
-  assert.equal(heightCalls, 0);
-  statuses = [null, { confirmationStatus: "confirmed", err: null }];
-  assert.equal(await rpc.transactionStatus("signature", 100), "confirmed");
-  statuses = [null, null];
-  assert.equal(await rpc.transactionStatus("signature", 100), "expired");
-  assert.equal(heightCalls, 2);
-});
-
-test("confirmed slots set a monotonic lower bound on account and balance reads", async () => {
-  const rpc = new rpcModule.DevnetRpc();
-  const results = [
-    { confirmationStatus: "processed", slot: 100, err: null },
-    { confirmationStatus: "confirmed", slot: 95, err: null },
-    { confirmationStatus: "finalized", slot: 90, err: null },
-  ];
-  let expected: number | undefined;
-  rpc.call = async <T>(method: string, params: unknown[] = []) => {
-    if (method === "getSignatureStatuses")
-      return { value: [results.shift()] } as T;
+  for (const [a, b, expected] of [
+    [ok, ok, "confirmed"],
+    [{ ...ok, slot: 79 }, { ...ok, slot: 79 }, "pending"],
+    [failure, failure, "failed"],
+    [ok, failure, "pending"],
+    [ok, null, "pending"],
+    [null, failure, "pending"],
+    [ok, { ...ok, slot: 99 }, "pending"],
+    [failure, { ...failure, err: "Other" }, "pending"],
+    ...["processed", "confirmed"].map((confirmationStatus) => [
+      { ...ok, confirmationStatus },
+      { ...ok, confirmationStatus },
+      "pending",
+    ]),
+  ]) {
+    set(rpc, a);
+    set(witness, b);
     assert.equal(
-      (params[1] as { minContextSlot?: number }).minContextSlot,
+      await rpc.transactionStatus("signature", 100, {
+        slot: 80,
+        hash: vault.SYSTEM,
+      }),
       expected,
     );
-    return { value: null } as T;
-  };
-  await rpc.transactionStatus("a", 10);
-  await rpc.account(vault.PROGRAM);
-  await rpc.transactionStatus("b", 10);
-  expected = 95;
-  await rpc.account(vault.PROGRAM);
-  await rpc.transactionStatus("c", 10);
-  await rpc.accounts([vault.PROGRAM]);
+  }
+  for (const [second, expected] of [
+    [null, "expired"],
+    [ok, "pending"],
+    [failure, "pending"],
+  ]) {
+    set(rpc, null, null);
+    set(witness, null, second);
+    assert.equal(
+      await rpc.transactionStatus("signature", 100, {
+        slot: 80,
+        hash: vault.SYSTEM,
+      }),
+      expected,
+    );
+  }
+  set(rpc, null);
+  set(witness, null);
+  assert.equal(
+    await rpc.transactionStatus("signature", 100),
+    "pending",
+    "legacy expiry",
+  );
+  set(rpc, null);
+  set(witness, null);
+  assert.equal(
+    await rpc.transactionStatus("signature", 101, {
+      slot: 80,
+      hash: vault.SYSTEM,
+    }),
+    "pending",
+    "expiry equality",
+  );
+  set(rpc, null);
+  set(witness, null);
+  assert.equal(
+    await rpc.transactionStatus("signature", 100, {
+      slot: 9,
+      hash: vault.SYSTEM,
+    }),
+    "pending",
+    "history truncated",
+  );
+});
+
+test("agreed finalized slots set a monotonic lower bound on account and balance reads", async () => {
+  const witness = new rpcModule.DevnetRpc("witness");
+  const rpc = new rpcModule.DevnetRpc("primary", witness);
+  let expected: number | undefined;
+  for (const [confirmationStatus, slot] of [
+    ["processed", 100],
+    ["confirmed", 98],
+    ["finalized", 95],
+    ["finalized", 90],
+  ] as const) {
+    rpc.call = witness.call = async <T>(
+      method: string,
+      params: unknown[] = [],
+    ) => {
+      if (method === "getGenesisHash") return vault.GENESIS as T;
+      if (method === "getSignatureStatuses")
+        return {
+          context: { slot: 110 },
+          value: [{ confirmationStatus, slot, err: null }],
+        } as T;
+      assert.equal(
+        (params[1] as { minContextSlot?: number }).minContextSlot,
+        expected,
+      );
+      return { value: null } as T;
+    };
+    await rpc.transactionStatus("a", 10);
+    if (confirmationStatus === "finalized") expected = 95;
+    await rpc.account(vault.PROGRAM);
+    await rpc.accounts([vault.PROGRAM]);
+  }
 });
 
 test("SVW-02: newer load wins even when the older request completes last", async () => {

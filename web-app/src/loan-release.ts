@@ -28,7 +28,6 @@ export const vaultRelease = {
   repository: release.repository,
   source: "9299cc95cd223e704ccef2ae659a026c1c435930",
   compared: "81ec058bde7046fc8849b1b8180632435484998b",
-  record: "43dc9101143b60760176cff0d5c29bd8eae01a1d",
   programTree: "5b8ffa43488229950e8988a77c35fcad782469db",
   program: "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw",
   data: "FzNTFj9YyFDbJd9NGBCbrcTJi77sx5wFV83kacFqPytx",
