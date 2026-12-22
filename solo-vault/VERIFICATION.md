@@ -188,7 +188,7 @@ No UI or new contract restriction was introduced.
 Sequence fuzzing now checks exact vault/recipient/depositor balances for every
 successful action, alongside conservation and rollback. The audit-only half-
 transfer mutant is expected to **fail** the strengthened sequence tests.
-See [audit remediation evidence](audit/REMEDIATION-1.md) for the recorded rerun.
+Internal review reports are maintained separately from this public guide.
 
 ## Nested-CPI verification and LTO limitation
 
@@ -221,7 +221,7 @@ This closes external finding SV-E01 and documents SV-E04. SV-E02 (failure
 specifically between Allocate and Assign) remains a documented runtime-atomicity
 boundary; nested happy-path execution does not constitute that injection test.
 SV-E03 remains the documented Lean model abstraction, with no refinement claim.
-See [external audit follow-up](audit/EXTERNAL-FOLLOWUP-1.md).
+The checks above describe verification scope; they are not a security certification.
 
 ## Real-validator lifecycle
 

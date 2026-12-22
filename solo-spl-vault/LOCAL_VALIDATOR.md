@@ -31,7 +31,7 @@ vault, custody, recipient and donor account data, lamports and metadata. Frozen
 custody must return error 10. The launcher requires 21 distinct confirmed/finalized
 transaction signatures.
 
-See [current verification evidence](audit-notes/recipient-owner-followup.md). The latest
+See current verification evidence (internal report maintained separately). The latest
 run's disposable keys and ledger were removed after stopping its validator;
 compact evidence is retained. The launcher itself retains failed-run files for
 manual diagnosis and cleanup.
@@ -76,7 +76,7 @@ retained in the run directory printed in the log.
 35 tests each, formatting/Clippy for all targets (including the local-validator
 example), sBPF builds and all 19 Lean theorem audits. Version-1 historical evidence is
 [strengthened-verification.log](audit-evidence/strengthened-verification.log);
-current results are in [recipient-owner-v2.md](audit-notes/recipient-owner-followup.md).
+current results are in recipient-owner-v2.md (internal report maintained separately).
 The local-validator gate is separate because it requires binding local ports and
 starting a validator. Run both for this verification scope.
 

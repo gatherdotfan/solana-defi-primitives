@@ -36,7 +36,7 @@ snapshot (including absent accounts). Fee payer lamports are excluded because fe
 are charged on failure. Loan, Token and ATA executable bytes are read through RPC
 and compared to the local binaries, following loader-v3 ProgramData where needed.
 
-See `AUDIT-FOLLOWUP.md` for historical follow-up results, and `DEVNET-RELEASE.md` for the current network configuration and real Squads integration. Model-to-Rust refinement remains a documented assurance limitation, not a newly added deployment requirement.
+See `DEVNET-RELEASE.md` for the current network configuration and real Squads integration. Model-to-Rust refinement remains a documented assurance limitation, not a newly added deployment requirement.
 
 ## Differential gate after 9d5810d
 

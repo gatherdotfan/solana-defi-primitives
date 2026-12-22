@@ -125,7 +125,7 @@ npm run build
 
 The deployed Solo Vault program is
 [`GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw`](https://explorer.solana.com/address/GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw?cluster=devnet).
-See [Vault artifact review](audit/ARTIFACT-REVIEW.md).
+See [program verification](LOAN-EVIDENCE.md) for reproduction instructions and limitations.
 
 ## Vault test flow
 
@@ -213,7 +213,7 @@ If storage is unavailable, submission stops before broadcasting.
 
 A disconnected backup remains selected and blocks creation until reconnected or
 explicitly removed. Stale vault loads are discarded; fields are locked while an
-operation is in progress. See [audit remediation](audit/REMEDIATION-1.md) and the
+operation is in progress. See the
 [production readiness plan](PRODUCTION-READINESS.md).
 
 ## Release checks and production server

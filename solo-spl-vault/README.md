@@ -1,15 +1,30 @@
 # Solo SPL Vault
 
-Minimal immutable classic SPL Token custody with a fixed recipient token account,
-a fixed recipient token owner, a primary withdrawal authority and optional backup. Pinocchio `no_std`, no allocator,
-two instructions. Token-2022 and wrapped SOL are excluded.
+A token vault with fixed withdrawal authorities and a fixed recipient.
 
-- [Specification and client setup](SPEC.md)
-- [Verification and proof boundaries](VERIFICATION.md)
-- Run `scripts/verify.sh` to build both ELFs, run all tests/Clippy, and audit Lean.
+Choose a primary wallet, an optional backup, a recipient token account and its
+owner. Either authorized wallet can withdraw supported tokens only to that
+recipient account. State version 2 also checks that the recipient owner has not
+changed.
 
-Source is self-contained; no dependency on `solo-vault/` or `vault-v1/`.
-Deployment and upgrade-authority revocation are separate operational steps.
+## Supported assets and limits
 
-State version 2 rejects withdrawals if the recipient token owner changes.
-See [version compatibility](SPEC.md#version-compatibility) before any deployment.
+This program supports classic SPL Token accounts. Token-2022 and wrapped SOL are
+not supported. Authorities and recipient settings cannot be rotated through the
+program. Token issuer freezes and unusable destination accounts can prevent
+transfers.
+
+This is experimental software, not approved for production use. Solo SPL Vault is
+not currently exposed as a flow in the web app. Deployment and permanent upgrade
+authority revocation are separate operational decisions.
+
+## Technical documentation
+
+- [Specification and version compatibility](SPEC.md)
+- [Verification scope and commands](VERIFICATION.md)
+- [Rust source](program/src/lib.rs)
+- [Tests](tests/)
+- [Lean model](spec-lean/)
+
+Review toolchain requirements before running `scripts/verify.sh`. Tests and model
+proofs do not establish full deployed-program correctness.

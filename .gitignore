@@ -7,3 +7,14 @@ __pycache__/
 .env.*
 !.env.example
 *-keypair.json
+
+# Internal audit/review reports and evidence stay outside version control.
+**/audit/
+**/audits/
+**/audit-notes/
+**/review/
+**/reviews/
+**/*[Aa][Uu][Dd][Ii][Tt]*.md
+**/*[Rr][Ee][Vv][Ii][Ee][Ww]*.md
+**/*[Rr][Ee][Mm][Ee][Dd][Ii][Aa][Tt][Ii][Oo][Nn]*.md
+/vault-v1/

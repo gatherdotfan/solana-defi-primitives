@@ -1,23 +1,34 @@
 # Solo Vault
 
-Minimal native-SOL custody using Pinocchio Rust, with one fixed withdrawal key,
-an optional fixed backup, and one fixed destination. Experimental; not deployed to a public network.
+A simple SOL vault with a fixed destination.
 
-- [Specification and ABI](SPEC.md)
-- [Verification scope and reproduction](VERIFICATION.md)
-- [Program](program/src/lib.rs)
-- [Runtime and fuzz tests](tests/tests/)
-- [Lean model and proofs](spec-lean/SoloVault.lean)
+Choose a primary withdrawal wallet, an optional backup wallet and a recipient.
+Anyone can deposit SOL. Either authorized wallet can withdraw, but funds can only
+go to the recipient selected at creation. These roles cannot be changed.
 
-Both authorities sign creation when backup is enabled. Either can subsequently
-withdraw, only to the same fixed recipient. No rotation, recovery or close.
-Each recipient can have multiple vaults identified by a u64 ID.
+## Using a vault
 
-Build and verify from this directory using `scripts/verify.sh`. See the
-verification guide for toolchain setup. No files or dependencies from Vault V1
-are used. No deployment, network transactions, or production keys are required.
+1. Open Vaults in the [web app](../web-app/README.md) and connect a devnet wallet.
+2. Create a vault with the recipient and optional backup you want to use.
+3. Deposit test SOL, or withdraw from an authorized wallet to the fixed recipient.
 
-To run the signed lifecycle against a disposable local Agave validator, use
-`scripts/local-validator.sh`. It only connects to loopback, stops its validator
-on exit, and keeps ledgers, disposable keys and logs in ignored `artifacts/`.
-See [local-validator verification](VERIFICATION.md#real-validator-lifecycle).
+Both authorities sign creation when a backup is configured. The recipient does
+not need to sign. A withdrawal leaves the required account rent reserve. There is
+no close, recipient rotation or administrator recovery instruction.
+
+## Status and limits
+
+Deployed for devnet testing with upgrade authority retained. Use test assets only.
+This program is experimental and not approved for production. The Verify page
+shows the current deployment comparison and authority status.
+
+## Technical documentation
+
+- [Specification and instruction format](SPEC.md)
+- [Verification scope and commands](VERIFICATION.md)
+- [Rust source](program/src/lib.rs)
+- [Runtime tests](tests/tests/)
+- [Lean model](spec-lean/SoloVault.lean)
+
+Review toolchain requirements before running `scripts/verify.sh`. Model proofs,
+compiled runtime tests and deployed-code identity are separate kinds of evidence.
