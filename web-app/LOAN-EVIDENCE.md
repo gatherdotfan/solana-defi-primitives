@@ -54,7 +54,7 @@ shasum -a 256 program/target/deploy/solo_loan.so
 
 Dispose of the isolated build directory after comparison. Only the executable is needed. The build tool may create temporary deploy output alongside it. Do not open or publish key files.
 
-## Solo Loan live comparison and review transcript
+## Solo Loan live comparison
 
 Check the [Solana loader-v3 layout](https://docs.rs/solana-loader-v3-interface/latest/src/solana_loader_v3_interface/state.rs.html), [upgrade behavior](https://solana.com/docs/core/programs/program-deployment) and [batch account method](https://solana.com/docs/rpc/http/getmultipleaccounts) separately. A reviewer can repeat the following through an independent endpoint.
 
@@ -63,17 +63,7 @@ Check the [Solana loader-v3 layout](https://docs.rs/solana-loader-v3-interface/l
 3. For this exact deployment the 45-byte header is followed by 47,072 bytes with no extra allocation. SHA-256 covers bytes [45, 47117) including any trailing zero bytes. Compare the entire slice to the independently built ELF. Reject other allocation lengths. Do not hash the metadata, infer an ELF length or normalize the tail. Compare the actual authority and upgrade slot separately. A change invalidates a current match even if executable bytes are unchanged.
 4. The web check expires within two minutes of both the finalized clock and the check, rejects future skew beyond 15 seconds and clears old success on retries and read failures. Recheck after upgrades. A malicious site, compiler, local clock or RPC can misrepresent evidence. This local comparison does not register a [Solana verified build](https://solana.com/docs/programs/verified-builds), sign a PDA, confer audit certification or prove safety.
 
-Local read-only measurements on 2026-12-22 UTC:
-
-| Evidence                                                             | Observation                                                        |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Direct archived source rebuild and independent finalized loader read | Byte-for-byte equality at slot 535921649, 47,072 bytes             |
-| SHA-256, compiled and live                                           | `43ec6d0bc0f48b374eee2ed85937463cbe8f06a173507edc57e00d08809195f5` |
-| Last deployment and retained authority                               | 535490310 · `7WUn1YVXkBmsG1wBg2zpbVRCEqKfLVQXqvKRgtNA7oqq`         |
-| Evidence bundle, desktop and mobile                                  | Rebuilt source matched at slots 535923567 and 535923573            |
-| Ordinary bundle built immediately afterward                          | Release hash only at slots 535923585 and 535923591                 |
-
-The copyable request asks for a fresh independent review of the SPEC, economics, custody, access checks, rent, fees, recovery, liveness, finite tests and scoped Lean claims. The Lean transition and evaluator proofs rely on environment assumptions. No proof connects all Rust, compiled instructions or runtime effects to that model. See [CORRESPONDENCE.md](https://github.com/gatherdotfan/solana-defi-primitives/blob/21f7678f0e615e741f19f689af288bbef5ce11ac/solo-loan/CORRESPONDENCE.md).
+The copyable request asks for a fresh independent review of the SPEC, economics, custody, access checks, rent, fees, recovery, liveness, finite tests and scoped Lean claims. The Lean transition and evaluator proofs rely on environment assumptions. No proof connects all Rust, compiled instructions or runtime effects to that model.
 
 ## Solo Vault identity and reproduction inputs
 
@@ -99,16 +89,14 @@ shasum -a 256 program/target/deploy/solo_vault.so
 
 Dispose of this temporary directory as for Loan. For the finalized read, repeat the same devnet genesis, loader ownership, PDA derivation, header, authority and Clock checks with [Vault](https://explorer.solana.com/address/GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw?cluster=devnet) `GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw` and [ProgramData](https://explorer.solana.com/address/FzNTFj9YyFDbJd9NGBCbrcTJi77sx5wFV83kacFqPytx?cluster=devnet) `FzNTFj9YyFDbJd9NGBCbrcTJi77sx5wFV83kacFqPytx`. Require deployment slot 535218251 and retained authority `7WUn1YVXkBmsG1wBg2zpbVRCEqKfLVQXqvKRgtNA7oqq` for this match.
 
-## Solo Vault live comparison and review transcript
+## Solo Vault live comparison
 
-Direct archived source rebuild and independent finalized loader read at devnet slot 535924685 on 2026-12-22 UTC agreed byte for byte. The expected ProgramData size is exactly 20,029 bytes including the 45-byte header. All offsets are zero-based and end-exclusive. Both hashes and the padding condition must match.
+The expected ProgramData size is exactly 20,029 bytes including the 45-byte header. All offsets are zero-based and end-exclusive. Both hashes and the padding condition must match.
 
-| Checked bytes                                       | Observation                                                                       |
+| Checked bytes                                       | Required value                                                                    |
 | --------------------------------------------------- | --------------------------------------------------------------------------------- |
 | [45, 16605) · 16,560-byte ELF and compiled file     | SHA-256 `ee60d39017b8d6b0b5a163a01a587a0524a4e5948806e63b05925db8fd20963d`        |
 | [16605, 20029) · 3,424 bytes                        | Every byte was zero. Reject a single nonzero byte, missing or additional padding. |
 | [45, 20029) · 19,984-byte payload including padding | SHA-256 `799dffc964071ab1290f48f0bf26392fe06ec7f4c46ece1ef75c74787578e5bc`        |
 
 This comparison uses the reviewed artifact length even if the ELF itself ends in zeroes. It never searches for the last nonzero byte. The separate Vault audit request covers signature requirements, destination confinement, reserve preservation, recovery and the [formal model's assumptions](https://github.com/gatherdotfan/solana-defi-primitives/blob/9299cc95cd223e704ccef2ae659a026c1c435930/solo-vault/VERIFICATION.md).
-
-Dual-build Chrome checks on 2026-12-22 UTC matched both rebuilt programs. At 1280px the finalized slots were 535926479 for Loan and 535926484 for Vault. At 375px they were 535926488 and 535926492 respectively. These observations are historical. The app always needs a new finalized read to display a current result.

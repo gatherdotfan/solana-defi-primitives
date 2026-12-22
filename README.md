@@ -8,11 +8,11 @@ for production use. Deployed upgrade authorities remain enabled.**
 
 ## Programs
 
-| Program | What it does |
-| --- | --- |
-| [Solo Vault](solo-vault/README.md) | Hold SOL in a vault. A primary wallet or an optional backup can withdraw only to the recipient chosen when the vault was created. |
-| [Solo SPL Vault](solo-spl-vault/README.md) | Hold supported classic SPL tokens with fixed withdrawal authorities and a fixed recipient token account and owner. |
-| [Solo Loan](solo-loan/README.md) | Create or fund a collateral-backed loan using SOL and devnet USDC. The borrower repays the agreed amount to recover collateral; after the deadline, unpaid collateral can be claimed for the lender. |
+| Program                                    | What it does                                                                                                                                                                                         |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Solo Vault](solo-vault/README.md)         | Hold SOL in a vault. A primary wallet or an optional backup can withdraw only to the recipient chosen when the vault was created.                                                                    |
+| [Solo SPL Vault](solo-spl-vault/README.md) | Hold supported classic SPL tokens with fixed withdrawal authorities and a fixed recipient token account and owner.                                                                                   |
+| [Solo Loan](solo-loan/README.md)           | Create or fund a collateral-backed loan using SOL and devnet USDC. The borrower repays the agreed amount to recover collateral; after the deadline, unpaid collateral can be claimed for the lender. |
 
 ## Web app
 
@@ -34,8 +34,8 @@ program correct.
 ## Development
 
 Each program directory contains its specification, Rust implementation, tests and
-verification guide. See [the roadmap](ROADMAP.md) for known limitations. Internal
-audit and review reports are not maintained in this public repository.
+verification guide. These guides describe supported behavior, test commands and
+known limitations.
 
 ## License
 
