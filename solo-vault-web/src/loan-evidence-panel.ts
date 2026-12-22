@@ -1,6 +1,7 @@
 import type { DevnetRpc } from "./rpc";
 import {
-  build,
+  build as loanBuild,
+  vaultBuild,
   observe,
   compare,
   utc,
@@ -9,14 +10,43 @@ import {
   ttl,
   type Observation,
 } from "./loan-evidence";
-import { release, sourceURL, recordURL } from "./loan-release";
+import {
+  release as loanRelease,
+  vaultRelease,
+  sourceURL,
+  recordURL,
+  vaultSourceURL,
+  vaultRecordURL,
+  type Release,
+} from "./loan-release";
 import { GENESIS, explorer } from "./vault";
-
-const element = <T extends HTMLElement = HTMLElement>(id: string) =>
-  document.getElementById(id) as T;
 
 export function evidencePanel(rpc: DevnetRpc) {
   if (typeof document === "undefined") return () => {};
+  const loan = programPanel(rpc, loanRelease);
+  const vault = programPanel(rpc, vaultRelease);
+  return (visible: boolean) => {
+    loan(visible);
+    vault(visible);
+  };
+}
+function programPanel(rpc: DevnetRpc, release: Release) {
+  const vault = release.directory === "solo-vault";
+  const prefix = vault ? "vault-" : "";
+  const build = vault ? vaultBuild : loanBuild;
+  const source = vault ? vaultSourceURL : sourceURL;
+  const template = document.getElementById(
+    "evidence-template",
+  ) as HTMLTemplateElement;
+  const fragment = template.content.cloneNode(true) as DocumentFragment;
+  fragment
+    .querySelectorAll("[id]")
+    .forEach((node) => (node.id = prefix + node.id));
+  document
+    .getElementById(vault ? "verify-vault" : "verify-loan")!
+    .append(fragment);
+  const element = <T extends HTMLElement = HTMLElement>(id: string) =>
+    document.getElementById(prefix + id) as T;
   const box = element<HTMLDetailsElement>("evidence"),
     facts = element("evidence-facts"),
     status = element("evidence-status");
@@ -24,15 +54,32 @@ export function evidencePanel(rpc: DevnetRpc) {
     copy = element<HTMLButtonElement>("audit-copy"),
     feedback = element("audit-feedback"),
     manual = element<HTMLTextAreaElement>("audit-manual");
+  manual.setAttribute(
+    "aria-label",
+    "Independent " + release.name + " audit request",
+  );
+  box
+    .querySelector("summary")!
+    .setAttribute("aria-label", "Check deployment of " + release.name);
+  copy.setAttribute("aria-label", "Copy audit request for " + release.name);
+  check.setAttribute("aria-label", "Check again for " + release.name);
+  element("evidence-method").textContent =
+    (vault
+      ? "After the 45-byte loader header we compare the first 16,560 bytes with the ELF, require all 3,424 remaining bytes to be zero and hash the full 19,984-byte payload separately."
+      : "We compare all 47,072 bytes after the 45-byte loader header. No padding is removed.") +
+    " We use SHA-256. Cargo registry paths can affect builds.";
   const links = element("evidence-links");
   for (const [name, url] of [
     ["Program on Explorer ↗", explorer(release.program)],
     ["ProgramData ↗", explorer(release.data)],
-    ["Source · " + release.source.slice(0, 8) + " ↗", sourceURL],
-    ["Deployment record ↗", recordURL],
+    ["Pinned source · " + release.source.slice(0, 8) + " ↗", source],
+    [
+      vault ? "Artifact review ↗" : "Deployment record ↗",
+      vault ? vaultRecordURL : recordURL,
+    ],
     [
       "Verification limits ↗",
-      sourceURL.replace("/tree/", "/blob/") + "/VERIFICATION.md",
+      source.replace("/tree/", "/blob/") + "/VERIFICATION.md",
     ],
   ]) {
     const a = document.createElement("a");
@@ -62,7 +109,7 @@ export function evidencePanel(rpc: DevnetRpc) {
     copy.disabled = false;
   }
   function render() {
-    const state = compare(current, build),
+    const state = compare(current, build, Date.now(), release),
       o = current;
     status.textContent = messages[state];
     status.dataset.state = state;
@@ -87,6 +134,30 @@ export function evidencePanel(rpc: DevnetRpc) {
       ["Live ELF · SHA-256", o?.hash ?? "Unavailable"],
       ["Rebuilt ELF · SHA-256", build?.sha256 ?? "No rebuild in this app"],
       ["Recorded ELF · SHA-256", release.sha256],
+      [
+        "Rebuilt ELF length",
+        build
+          ? build.bytes.toLocaleString("en-US") + " bytes"
+          : "No rebuild in this app",
+      ],
+      [
+        "Payload allocation",
+        release.allocation.toLocaleString("en-US") + " bytes",
+      ],
+      ...("payloadHash" in release
+        ? [
+            [
+              "Padding · 3,424 bytes",
+              !o
+                ? "Unknown"
+                : o.paddingValid
+                  ? "All zero"
+                  : "Nonzero bytes detected",
+            ],
+            ["Live payload · SHA-256", o?.payloadHash ?? "Unavailable"],
+            ["Recorded payload · SHA-256", release.payloadHash],
+          ]
+        : []),
       ["Pinned source commit", release.source],
       ["Program Git tree", release.programTree],
       ...(build
@@ -94,12 +165,19 @@ export function evidencePanel(rpc: DevnetRpc) {
             [
               "Main snapshot",
               release.compared +
-                " · Same program tree, devnet profile and build scripts at this revision only.",
+                (vault
+                  ? " · Same program tree at this revision only."
+                  : " · Same program tree, devnet profile and build scripts at this revision only."),
             ],
           ]
         : []),
       ["Rebuilt at", build ? utc(Date.parse(build.builtAt)) : "Unavailable"],
-      ["Build profile", "devnet · sBPF v3 · locked dependencies"],
+      [
+        "Build profile",
+        vault
+          ? "sBPF v3 · locked dependencies"
+          : "devnet · sBPF v3 · locked dependencies",
+      ],
       ["Pinned toolchain", release.tools],
       ["Build command", release.command],
       ["Cargo.lock · SHA-256", release.lock],
@@ -130,7 +208,7 @@ export function evidencePanel(rpc: DevnetRpc) {
     status.dataset.state = "checking";
     status.textContent = "Checking the finalized devnet program…";
     try {
-      const snapshot = await observe(rpc, floor);
+      const snapshot = await observe(rpc, floor, release);
       if (version !== request || !box.open) return;
       current = snapshot;
       floor = snapshot.slot;
@@ -157,7 +235,7 @@ export function evidencePanel(rpc: DevnetRpc) {
       box.open &&
       current &&
       status.dataset.state !== "expired" &&
-      compare(current, build) === "expired"
+      compare(current, build, Date.now(), release) === "expired"
     )
       expire();
   }
@@ -166,7 +244,7 @@ export function evidencePanel(rpc: DevnetRpc) {
   copy.onclick = async () => {
     resume();
     const request = version;
-    const prompt = auditRequest(current);
+    const prompt = auditRequest(current, build, release);
     feedback.textContent = "";
     manual.hidden = true;
     try {

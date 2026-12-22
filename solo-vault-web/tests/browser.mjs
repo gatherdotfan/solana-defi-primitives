@@ -1192,6 +1192,11 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     "wallet-open",
   );
   await p.keyboard.press("Shift+Tab");
+  assert.equal(
+    await p.evaluate(() => document.activeElement.id),
+    "verify-link",
+  );
+  await p.keyboard.press("Shift+Tab");
   await p.keyboard.press("Shift+Tab");
   await p.keyboard.press("Enter");
   await visible("#discover");

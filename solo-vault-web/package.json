@@ -21,6 +21,7 @@
     "index:serve": "tsx scripts/chain/serve.ts",
     "test:index": "tsx --test scripts/chain/integration.ts",
     "index:compare": "tsx scripts/chain/compare.ts",
+    "build:verify": "tsc --noEmit && vite build --mode program-evidence",
     "build:loan-evidence": "tsc --noEmit && vite build --mode loan-evidence",
     "test:loan-evidence": "node --import tsx --test tests/loan-evidence-browser.mjs"
   },

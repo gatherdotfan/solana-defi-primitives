@@ -19,6 +19,7 @@ lost the selected screen on reload. Each task now has a URL.
 | `/`                        | Introduces devnet vaults and peer-to-peer lending. No wallet connection is required.                                                               |
 | `/vaults`                  | My vaults finds the connected wallet’s primary, backup and recipient roles automatically. Each row opens the vault.                                |
 | `/vaults?wallet=<address>` | Public lookup is read-only. The address appears in history and never selects a signer.                                                             |
+| `/verify`                  | Check each devnet program against [release evidence](LOAN-EVIDENCE.md) and copy a request for independent review.                                  |
 | `/loans`                   | Browse open, public offers without connecting.                                                                                                     |
 | `/loans/mine`              | Find live loans and receipts as borrower or lender.                                                                                                |
 | `/loans/new`               | Create a public or restricted offer.                                                                                                               |
@@ -124,7 +125,7 @@ npm run build
 
 The deployed Solo Vault program is
 [`GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw`](https://explorer.solana.com/address/GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw?cluster=devnet).
-See [deployment evidence](../solo-vault/deployments/2026-12-20-devnet.md).
+See [Vault artifact review](audit/ARTIFACT-REVIEW.md).
 
 ## Vault test flow
 

@@ -3,6 +3,7 @@ import { publicAddress } from "./rpc";
 export type Route =
   | { page: "home" }
   | { page: "list"; wallet?: string }
+  | { page: "verify" }
   | { page: "loans" }
   | { page: "myLoans" }
   | { page: "loanOffers" }
@@ -22,6 +23,7 @@ export function parseRoute(url: URL): Route {
         ? { page: "list" }
         : { page: "list", wallet: publicAddress(wallet) };
     }
+    if (path === "/verify") return { page: "verify" };
     if (path === "/loans") return { page: "loans" };
     if (path === "/loans/offers") return { page: "loanOffers" };
     if (path === "/loans/mine") return { page: "myLoans" };

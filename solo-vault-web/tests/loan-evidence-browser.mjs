@@ -5,9 +5,19 @@ import { chromium } from "playwright-core";
 import { address, getAddressEncoder } from "@solana/kit";
 import { createAppServer } from "../server/index.mjs";
 import { GENESIS, PROGRAM } from "../src/vault.ts";
-import { release, recordURL, sourceURL } from "../src/loan-release.ts";
+import {
+  release,
+  recordURL,
+  sourceURL,
+  vaultRelease,
+  vaultSourceURL,
+  vaultRecordURL,
+} from "../src/loan-release.ts";
 import { clock } from "../src/loan-evidence.ts";
 
+const loanPin = release,
+  loanSource = sourceURL,
+  loanRecord = recordURL;
 const mode = process.env.LOAN_EVIDENCE_CHECK;
 const encode = (k) => getAddressEncoder().encode(address(k));
 const account = (data, executable = false, owner = release.loader) => ({
@@ -16,9 +26,9 @@ const account = (data, executable = false, owner = release.loader) => ({
   executable,
   lamports: 1,
 });
-function fixture(minSlot) {
+function fixture(minSlot, release) {
   const p = Buffer.alloc(36),
-    d = Buffer.alloc(45 + release.bytes),
+    d = Buffer.alloc(45 + release.allocation),
     c = Buffer.alloc(40);
   const slot = Math.max(minSlot, release.deployed + 500);
   p.writeUInt32LE(2);
@@ -38,11 +48,11 @@ function fixture(minSlot) {
     ],
   };
 }
-test("Loans evidence, expiry, failure, independent copy and keyboard/touch", async (t) => {
-  assert.ok(!mode || ["plain", "rebuilt"].includes(mode));
+test("Verify both programs, navigation, evidence, expiry, failure, independent copy and keyboard/touch", async (t) => {
+  assert.ok(!mode || ["plain", "rebuilt", "both"].includes(mode));
   let state = "initial",
     requests = 0,
-    live;
+    live = new Map();
   const server = createAppServer({
     appOrigin: "http://localhost",
     log: () => {},
@@ -68,13 +78,17 @@ test("Loans evidence, expiry, failure, independent copy and keyboard/touch", asy
         return Response.json({ jsonrpc: "2.0", id, result: GENESIS });
       if (method !== "getGenesisHash") {
         assert.equal(method, "getMultipleAccounts");
-        assert.deepEqual(params[0], [release.program, release.data, clock]);
+        const pin = params[0][0] === PROGRAM ? vaultRelease : release;
+        assert.deepEqual(params[0], [pin.program, pin.data, clock]);
         assert.equal(params[1].commitment, "finalized");
         if (state === "failure") return new Response("", { status: 503 });
         if (!mode || state !== "initial") {
-          const result = fixture(params[1].minContextSlot);
+          const result = fixture(params[1].minContextSlot, pin);
           if (state === "changed") {
-            const data = Buffer.from(live.value[1].data[0], "base64");
+            const data = Buffer.from(
+              live.get(pin.program).value[1].data[0],
+              "base64",
+            );
             data[13] ^= 1;
             result.value[1].data[0] = data.toString("base64");
           }
@@ -93,7 +107,7 @@ test("Loans evidence, expiry, failure, independent copy and keyboard/touch", asy
       );
       const response = await fetch(url, opts);
       if (method === "getMultipleAccounts" && response.ok)
-        live = (await response.clone().json()).result;
+        live.set(params[0][0], (await response.clone().json()).result);
       return response;
     },
   });
@@ -136,118 +150,198 @@ test("Loans evidence, expiry, failure, independent copy and keyboard/touch", asy
     await page.goto(base + "/loans");
     await page.locator("#loan-list").waitFor();
     assert.equal(requests, 0);
-    const open = page.locator("#evidence > summary"),
-      copy = page.locator("#audit-copy"),
-      status = page.locator("#evidence-status");
-    if (mobile) await open.tap();
-    else await open.press("Enter");
-    const expect = async (kind) =>
-      page
-        .locator("#evidence-status[data-state=" + kind + "]")
-        .waitFor({ timeout: 15000 });
-    await expect(
-      mode === "rebuilt"
-        ? "matched"
-        : mode === "plain"
-          ? "recorded"
-          : "executable",
-    );
-    await page.locator("#evidence-technical summary").press("Space");
-    const facts = await page.locator("#evidence-facts").textContent();
-    for (const value of [
-      release.source,
-      release.sha256,
-      release.deployed,
-      release.authority,
-      release.program,
-      release.data,
-      release.tools,
-      release.lock,
-    ])
-      assert.ok(facts.includes(String(value)));
-    if (mode === "rebuilt") assert.equal(facts.split(release.sha256).length, 4);
-    else if (mode === "plain") assert.ok(facts.includes("No rebuild"));
+    assert.equal(await page.locator("#evidence").isVisible(), false);
+    assert.deepEqual(await page.locator(".products a").allTextContents(), [
+      "Vaults",
+      "Loans",
+      "Verify",
+    ]);
+    const verify = page.locator("#verify-link");
+    if (mobile) await verify.tap();
+    else await verify.press("Enter");
+    await page.locator('#verify-link[aria-current="page"]').waitFor();
+    assert.equal(page.url(), base + "/verify");
     assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > innerWidth,
-      ),
-      false,
+      await page.evaluate(() => document.activeElement.id),
+      "page-title",
     );
-    assert.ok(
-      (await page.locator("#evidence-authority").textContent()).includes(
-        "enabled",
-      ),
-    );
-    for (const url of [sourceURL, recordURL])
-      await page.locator("#evidence-links a[href='" + url + "']").waitFor();
-    await page.locator("#evidence-technical summary").click();
-    await copy.press("Enter");
-    await page.getByText("Audit request copied.").waitFor();
-    const text = await page.evaluate(() => window.copied);
-    for (const value of [
-      release.authority,
-      release.sha256,
-      release.source,
-      release.command,
-      release.lock,
-      GENESIS,
-      release.program,
-      release.data,
-      "Never ask",
-      "Do not execute",
-      "Rust-to-Lean",
-      await status.textContent(),
-    ])
-      assert.ok(text.includes(value));
-    if (mode)
-      console.log(
-        width,
-        await status.textContent(),
-        await page.locator("#evidence-time").textContent(),
-      );
-    if (process.env.EVIDENCE_SHOTS) {
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.screenshot({
-        path: process.env.EVIDENCE_SHOTS + "/loans-" + width + ".png",
-      });
-    }
-    await page.evaluate(() => (window.blocked = true));
-    await copy.click();
-    await page.locator("#audit-manual").waitFor();
-    assert.equal(await page.locator("#audit-manual").inputValue(), text);
-    assert.ok(
-      await page
-        .locator("#audit-manual")
-        .evaluate(
-          (t) =>
-            document.activeElement === t && t.selectionEnd === t.value.length,
-        ),
-    );
-    for (const [next, expected] of [
-      ["failure", "unavailable"],
-      ...(mode ? [["changed", "deployment"]] : []),
-      ["expired", "expired"],
-      ["wrong", "unavailable"],
-      ["cluster", "unavailable"],
-      ["different", "executable"],
-    ]) {
-      state = next;
-      await page.locator("#evidence-check").click();
-      await page.waitForFunction(
-        () => !document.getElementById("evidence-check").disabled,
-      );
-      await expect(expected);
-      assert.equal(await page.locator("#audit-manual").isVisible(), false);
-      if (next === "failure")
-        assert.ok(
-          !(await page.locator("#evidence-facts").textContent()).includes(
-            release.authority,
-          ),
-        );
-    }
-    await page.clock.fastForward(121000);
-    await expect("expired");
+    await page.goBack();
+    await page.locator("#loan-list").waitFor();
+    await page.goForward();
+    await page.locator("#verify-panel").waitFor();
     assert.equal(loads, 1);
+    await page.goto(base + "/verify");
+    await page.locator("#verify-panel").waitFor();
+    assert.equal(requests, 0);
+    for (const vault of [false, true]) {
+      state = "initial";
+      const release = vault ? vaultRelease : loanPin;
+      const sourceURL = vault ? vaultSourceURL : loanSource;
+      const recordURL = vault ? vaultRecordURL : loanRecord;
+      const name = vault ? "vault" : "loan";
+      const repo = page.locator("#verify-" + name + " .verify-title a");
+      await repo.waitFor();
+      assert.equal(
+        await repo.getAttribute("href"),
+        "https://github.com/gatherdotfan/solana-defi-primitives/tree/main/solo-" +
+          name +
+          "/program",
+      );
+      const rebound = vault ? "vault-" : "";
+      const rebuilt = mode === "both" || (!vault && mode === "rebuilt");
+      const open = page.locator("#" + rebound + "evidence > summary"),
+        copy = page.locator("#" + rebound + "audit-copy"),
+        status = page.locator("#" + rebound + "evidence-status");
+      if (mobile) await open.tap();
+      else await open.press("Enter");
+      const expect = async (kind) =>
+        page
+          .locator("#" + rebound + "evidence-status[data-state=" + kind + "]")
+          .waitFor({ timeout: 15000 });
+      await expect(rebuilt ? "matched" : !!mode ? "recorded" : "executable");
+      await page
+        .locator("#" + rebound + "evidence-technical summary")
+        .press("Space");
+      const facts = await page
+        .locator("#" + rebound + "evidence-facts")
+        .textContent();
+      for (const value of [
+        release.source,
+        release.sha256,
+        release.deployed,
+        release.authority,
+        release.program,
+        release.data,
+        release.tools,
+        release.lock,
+      ])
+        assert.ok(facts.includes(String(value)));
+      if (rebuilt) assert.equal(facts.split(release.sha256).length, 4);
+      else if (!!mode) assert.ok(facts.includes("No rebuild"));
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth > innerWidth,
+        ),
+        false,
+      );
+      assert.ok(
+        (
+          await page.locator("#" + rebound + "evidence-authority").textContent()
+        ).includes("enabled"),
+      );
+      for (const url of [sourceURL, recordURL])
+        await page
+          .locator("#" + rebound + "evidence-links a[href='" + url + "']")
+          .waitFor();
+      await page.locator("#" + rebound + "evidence-technical summary").click();
+      await copy.press("Enter");
+      await page
+        .locator("#" + rebound + "audit-feedback")
+        .getByText("Audit request copied.")
+        .waitFor();
+      const text = await page.evaluate(() => window.copied);
+      for (const value of [
+        release.authority,
+        release.sha256,
+        release.source,
+        release.command,
+        release.lock,
+        GENESIS,
+        release.program,
+        release.data,
+        "Never ask",
+        "Do not execute",
+        vault ? "destination confinement" : "Rust-to-Lean",
+        await status.textContent(),
+      ])
+        assert.ok(text.includes(value));
+      if (vault) {
+        assert.ok(!text.includes("Solo Loan"));
+        for (const value of [
+          "16,560",
+          "19,984",
+          "3,424",
+          release.payloadHash,
+        ]) {
+          assert.ok(text.includes(value));
+          if (value !== "16,560" || rebuilt) assert.ok(facts.includes(value));
+        }
+        if (mode) assert.ok(facts.includes("All zero"));
+      } else assert.ok(!text.includes("Solo Vault"));
+      if (mode)
+        console.log(
+          width,
+          await status.textContent(),
+          await page.locator("#" + rebound + "evidence-time").textContent(),
+        );
+      if (process.env.EVIDENCE_SHOTS) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({
+          fullPage: true,
+          path:
+            process.env.EVIDENCE_SHOTS +
+            "/verify-" +
+            release.directory +
+            "-" +
+            width +
+            ".png",
+        });
+      }
+      await page.evaluate(() => (window.blocked = true));
+      await copy.click();
+      await page.locator("#" + rebound + "audit-manual").waitFor();
+      assert.equal(
+        await page.locator("#" + rebound + "audit-manual").inputValue(),
+        text,
+      );
+      assert.ok(
+        await page
+          .locator("#" + rebound + "audit-manual")
+          .evaluate(
+            (t) =>
+              document.activeElement === t && t.selectionEnd === t.value.length,
+          ),
+      );
+      for (const [next, expected] of [
+        ["failure", "unavailable"],
+        ...(mode ? [["changed", "deployment"]] : []),
+        ["expired", "expired"],
+        ["wrong", "unavailable"],
+        ["cluster", "unavailable"],
+        ["different", "executable"],
+      ]) {
+        state = next;
+        await page.locator("#" + rebound + "evidence-check").click();
+        await page.waitForFunction(
+          (prefix) =>
+            !document.getElementById(prefix + "evidence-check").disabled,
+          rebound,
+        );
+        assert.equal(
+          await status.getAttribute("data-state"),
+          expected,
+          name + " " + next + " " + (await status.textContent()),
+        );
+        await expect(expected);
+        assert.equal(
+          await page.locator("#" + rebound + "audit-manual").isVisible(),
+          false,
+        );
+        if (next === "failure")
+          assert.ok(
+            !(
+              await page.locator("#" + rebound + "evidence-facts").textContent()
+            ).includes(release.authority),
+          );
+      }
+      if (vault) {
+        await page.clock.fastForward(121000);
+        await expect("expired");
+      }
+      await open.click();
+      await page.evaluate(() => (window.blocked = false));
+    }
+    assert.equal(loads, 2);
     assert.deepEqual(errors, []);
     await page.close();
   }

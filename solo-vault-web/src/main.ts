@@ -297,6 +297,7 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
   route = parseRoute(new URL(location.href));
   if (dialog("wallet-dialog").open) dialog("wallet-dialog").close();
   if (!receipt) resetStatus();
+  const verify = route.page === "verify";
   const home = route.page === "home";
   const list = route.page === "list";
   // Keep old public lookup bookmarks working without adding a Back entry.
@@ -311,6 +312,7 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
         : "My vaults",
     create: "Create vault",
     details: "Vault details",
+    verify: "Verify",
     loans: "Loans",
     myLoans: "My loans",
     loanOffers: "Offers for you",
@@ -325,17 +327,19 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
   el("home-link").setAttribute("aria-current", home ? "page" : "false");
   el("vault-link").setAttribute(
     "aria-current",
-    home || loans || route.page === "missing" ? "false" : "location",
+    home || loans || verify || route.page === "missing" ? "false" : "location",
   );
   el("loans-link").setAttribute("aria-current", loans ? "page" : "false");
   el("loans-panel").hidden = !loans;
-  showEvidence(loans && route.page !== "newLoan");
+  el("verify-link").setAttribute("aria-current", verify ? "page" : "false");
+  el("verify-panel").hidden = !verify;
+  showEvidence(verify);
   el("new-loan").hidden =
     route.page !== "loans" &&
     route.page !== "myLoans" &&
     route.page !== "loanOffers";
   el("back-loans").hidden = route.page !== "newLoan";
-  el("back").hidden = home || list || loans;
+  el("back").hidden = home || list || loans || verify;
   el("new").hidden = !list;
   el("list-panel").hidden = !list;
   el("manage-panel").hidden = route.page !== "details";

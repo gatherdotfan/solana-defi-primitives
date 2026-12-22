@@ -2169,17 +2169,42 @@ dialog h2 {
   line-height: 2;
   color: var(--blue);
 }
-#evidence {
-  border-bottom: 1px solid var(--line);
+
+#verify-panel > .hint {
+  margin: 6px 0 24px;
+}
+.verify-program {
+  padding: 18px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.verify-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 18px;
+}
+.verify-title h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.verify-title a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+}
+.program-evidence {
   font-size: 14px;
 }
-#evidence summary {
+.program-evidence summary {
   color: var(--blue);
   font-weight: 650;
   line-height: 1.5;
   padding: 13px 0;
 }
-#evidence summary::marker {
+.program-evidence summary::marker {
   font-size: 0.85em;
 }
 .evidence-body {
@@ -2191,82 +2216,82 @@ dialog h2 {
 .evidence-body > p:empty {
   display: none;
 }
-#evidence-status {
+:is(#evidence-status, #vault-evidence-status) {
   font-weight: 650;
 }
-#evidence-status:is(
+:is(#evidence-status, #vault-evidence-status):is(
   [data-state="executable"],
   [data-state="deployment"],
   [data-state="rebuild"]
 ) {
   color: #9e3030;
 }
-#evidence-time {
+:is(#evidence-time, #vault-evidence-time) {
   font-variant-numeric: tabular-nums;
 }
-#evidence-links,
+:is(#evidence-links, #vault-evidence-links),
 .evidence-tools {
   display: flex;
   gap: 4px 18px;
   align-items: center;
   flex-wrap: wrap;
 }
-#evidence-links a,
+:is(#evidence-links, #vault-evidence-links) a,
 .evidence-tools button {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
 }
-#evidence-links a {
+:is(#evidence-links, #vault-evidence-links) a {
   color: var(--blue);
 }
-#evidence-technical {
+:is(#evidence-technical, #vault-evidence-technical) {
   background: white;
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 0 16px;
 }
-#evidence-technical[open] {
+:is(#evidence-technical, #vault-evidence-technical)[open] {
   padding-bottom: 14px;
 }
-#evidence-facts {
+:is(#evidence-facts, #vault-evidence-facts) {
   display: grid;
   grid-template-columns: minmax(160px, 24%) minmax(0, 1fr);
   gap: 10px 16px;
   margin: 6px 0 16px;
 }
-#evidence-facts dt {
+:is(#evidence-facts, #vault-evidence-facts) dt {
   color: var(--muted);
 }
-#evidence-facts dd {
+:is(#evidence-facts, #vault-evidence-facts) dd {
   font:
     13px/1.6 ui-monospace,
     monospace;
   overflow-wrap: anywhere;
   user-select: all;
 }
-#audit-manual {
+:is(#audit-manual, #vault-audit-manual) {
   box-sizing: border-box;
   width: 100%;
   font-size: 16px;
   padding: 10px;
 }
 @media (max-width: 680px) {
-  #evidence-facts {
+  :is(#evidence-facts, #vault-evidence-facts) {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
   }
-  #evidence-facts dt:not(:first-child) {
+  :is(#evidence-facts, #vault-evidence-facts) dt:not(:first-child) {
     margin-top: 8px;
   }
 }
-#evidence summary {
+.program-evidence summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-#evidence summary .down {
+.program-evidence summary .down {
   height: 16px;
   width: 16px;
 }
