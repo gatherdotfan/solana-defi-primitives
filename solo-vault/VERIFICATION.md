@@ -56,6 +56,15 @@ upgrade behavior. Re-run the gate for each candidate instead of relying on old l
 
 ## Proof and deployment limits
 
+`refinement/Proof.lean` proves the extracted Rust `balances()` helper for every
+combination of four `u64` inputs. It proves exact typed error precedence, exact
+successful balances, positivity, reserve preservation and conservation, plus
+absence of panic or divergence in the translated semantics. Follow
+[the arithmetic proof instructions](refinement/README.md) to regenerate the
+translation, check the proofs and run semantic mutation controls. This uses the
+pinned Rust/Charon/Aeneas pipeline and does not prove its compiler correctness,
+`ProgramError` conversion, callers or account writes.
+
 `spec-lean/SoloVault.lean` proves properties of an explicit transition model.
 Parsing, signatures, PDA derivation, account ownership, rent, CPI behavior and
 atomic runtime effects are assumptions or abstractions. There is no full proof of
