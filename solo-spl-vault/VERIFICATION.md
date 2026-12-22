@@ -4,7 +4,7 @@
 
 Recipient account address and token owner are now fixed at creation. State is
 212 bytes with `SOLOSPL2` / version 2; 180-byte version-1 state is rejected.
-See [the owner-check verification report](audit-notes/recipient-owner-followup.md) for
+See the owner-check verification report (internal report maintained separately) for
 current results and ELF hashes. Earlier logs and audit reports describe version 1
 and do not certify this version-2 binary. See SPEC.md for deployment compatibility.
 
@@ -138,7 +138,7 @@ Keys are modeled as 256-bit integers encoded little-endian. No proof connects th
 representation to Rust's raw public-key arrays, no encoder/decoder roundtrip is
 proved, and no Rust/compiler refinement is claimed. Runtime authentication and
 actual token semantics remain external premises. See
-[audit-notes/proof-strengthening.md](audit-notes/proof-strengthening.md).
+audit-notes/proof-strengthening.md (internal report maintained separately).
 
 The verification script requires exactly one axiom report for every declared
 theorem and requires all 19 currently claimed theorem names. New results

@@ -52,8 +52,8 @@ export const vaultSourceURL =
 export const vaultRecordURL =
   vaultRelease.repository +
   "/blob/" +
-  vaultRelease.record +
-  "/solo-vault-web/audit/ARTIFACT-REVIEW.md";
+  vaultRelease.source +
+  "/solo-vault/program/Cargo.lock";
 export type Rebuild = {
   source: string;
   tree: string;

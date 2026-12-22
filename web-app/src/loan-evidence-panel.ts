@@ -74,7 +74,7 @@ function programPanel(rpc: DevnetRpc, release: Release) {
     ["ProgramData ↗", explorer(release.data)],
     ["Pinned source · " + release.source.slice(0, 8) + " ↗", source],
     [
-      vault ? "Artifact review ↗" : "Deployment record ↗",
+      vault ? "Pinned dependencies ↗" : "Deployment record ↗",
       vault ? vaultRecordURL : recordURL,
     ],
     [

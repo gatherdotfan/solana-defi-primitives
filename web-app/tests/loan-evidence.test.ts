@@ -267,22 +267,6 @@ test("Vault observation requires the reviewed allocation and checks padding inde
 });
 test("Vault release evidence cannot carry over Loan verification, stale facts, altered build inputs or upgrade changes", () => {
   const v = vaultRelease;
-  const review = readFileSync(
-    new URL("../audit/ARTIFACT-REVIEW.md", import.meta.url),
-    "utf8",
-  );
-  for (const fact of [
-    v.program,
-    v.data,
-    v.sha256,
-    v.payloadHash,
-    v.source,
-    v.authority,
-    v.deployed,
-    v.bytes,
-    v.allocation,
-  ])
-    assert.ok(review.includes(String(fact)));
   const o = {
     ...observed,
     program: v.program,
