@@ -1,3 +1,4 @@
+import { activity, archived, loanPages, invitationCount } from "./chain-index";
 import {
   sortLoans,
   phaseLabel,
@@ -793,8 +794,41 @@ let lastReceipt:
     }
   | undefined;
 
+async function readInvites(s: Screen, wallet: string, confirmed = false) {
+  // Finalization can lag a successful action. Keep confirmed read-after-write semantics.
+  const indexed = confirmed ? undefined : await invitationCount(wallet);
+  if (indexed) return { ...indexed, loans: undefined };
+  const direct = await discover(s.rpc, address(wallet), true);
+  return {
+    ...direct,
+    count: direct.loans.length,
+    expires: undefined,
+    stale: false,
+  };
+}
+function inviteLabel(
+  s: Screen,
+  result: Awaited<ReturnType<typeof readInvites>>,
+  watch = true,
+) {
+  text(
+    "offers-link",
+    "Offers for you (" +
+      result.count +
+      ")" +
+      (result.stale ? " · delayed" : ""),
+  );
+  if (!watch) return;
+  if (result.loans) watchList(s, result.loans, result.now);
+  else if (result.expires) s.clock.watch(BigInt(result.expires) - result.now);
+}
+
 // Read the next view before touching any of the displayed financial state.
-export async function refreshLoanDetail(s: Screen, key: string) {
+export async function refreshLoanDetail(
+  s: Screen,
+  key: string,
+  confirmed = false,
+) {
   const { rpc, wallet } = s;
   const [snapshot, invitations] = await Promise.all([
     readLoan(rpc, address(key)).then(async ({ loan, now }) => ({
@@ -802,18 +836,17 @@ export async function refreshLoanDetail(s: Screen, key: string) {
       now,
       cleanup: await maintenance(rpc, loan),
     })),
-    wallet ? discover(rpc, address(wallet), true) : undefined,
+    wallet ? readInvites(s, wallet, confirmed) : undefined,
   ]);
   if (!s.fresh()) return;
   const { loan, now, cleanup } = snapshot;
   if (invitations) {
-    watchList(s, invitations.loans, invitations.now);
     check(
       loan.phase === "Open" ||
-        !invitations.loans.some((item) => item.address === key),
+        !invitations.loans?.some((item) => item.address === key),
       "Invitations are still updating.",
     );
-    text("offers-link", `Offers for you (${invitations.loans.length})`);
+    inviteLabel(s, invitations);
   }
   el("loan-progress").hidden = true;
   await detail(s, loan, now, cleanup);
@@ -928,10 +961,15 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
         () => s.run(() => submit(s, op, l)),
       ),
     );
+  const evidence = activity("loan-history", l.address, s.fresh);
   const history = saved
     ? Promise.resolve(saved)
     : !t
-      ? originalTerms(rpc, l).catch(() => undefined)
+      ? Promise.resolve(evidence).then(async (page) =>
+          page
+            ? archived(page, l)
+            : await originalTerms(rpc, l).catch(() => undefined),
+        )
       : undefined;
   if (history) {
     archive.textContent = "Looking up original terms…";
@@ -942,7 +980,8 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
           "Original terms and funding dates unavailable. This receipt only records the outcome and remaining obligations.";
         return;
       }
-      lastReceipt = { address: l.address, history: result };
+      if (!("indexed" in result))
+        lastReceipt = { address: l.address, history: result };
       facts(result.terms);
       if (result.terms.allowed !== SYSTEM)
         s.rows("loan-parties", [
@@ -950,6 +989,13 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
           ["Original permitted lender", result.terms.allowed],
         ]);
       const link = document.createElement("a");
+      if (!result.signature) {
+        archive.textContent =
+          "Terms from finalized account data at slot " +
+          ("slot" in result ? result.slot : "unknown") +
+          ". Creation transaction unavailable.";
+        return;
+      }
       link.href = explorer(result.signature, "tx");
       link.textContent = "View creation transaction ↗";
       link.target = "_blank";
@@ -1022,7 +1068,11 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
           titles[item.op],
           () =>
             s.run(async () => {
-              const result = await history;
+              const evidence = await history;
+              const result =
+                evidence && "indexed" in evidence
+                  ? await originalTerms(rpc, l).catch(() => undefined)
+                  : evidence;
               check(s.fresh(), "Page changed.");
               await submit(s, item.op, l, { item, archive: result?.terms });
             }),
@@ -1086,6 +1136,7 @@ export async function showLoans(
   const progress = el("loan-progress"),
     listBox = el("loan-list");
   if (!keepList) {
+    loanPages.reset();
     configureSort(r);
     lastReceipt = undefined;
     listBox.replaceChildren();
@@ -1123,12 +1174,12 @@ export async function showLoans(
   );
   if (receipt && r.page === "loan")
     return showCreationReceipt(s, r.address, receipt);
-  const invitations = wallet ? discover(rpc, address(wallet), true) : undefined;
+  const isList = !create && r.page !== "loan";
+  const invitations = wallet && !isList ? readInvites(s, wallet) : undefined;
   void invitations
     ?.then((result) => {
       if (fresh()) {
-        text("offers-link", `Offers for you (${result.loans.length})`);
-        if (!create) watchList(s, result.loans, result.now);
+        inviteLabel(s, result, !create);
       }
     })
     .catch(() => {
@@ -1154,15 +1205,64 @@ export async function showLoans(
       progress.hidden = true;
       await detail(s, loan, now);
     } else {
-      const result = offers
-        ? await invitations!
-        : await discover(rpc, mine ? address(wallet) : undefined);
+      const indexed = await loanPages.loans(
+        wallet || "",
+        offers ? "offers" : mine ? "mine" : "public",
+        fresh,
+        s.refresh,
+      );
+      if (!fresh()) return;
+      const directInvites =
+        !indexed && wallet ? discover(rpc, address(wallet), true) : undefined;
+      if (directInvites && !offers)
+        void directInvites
+          .then((result) => {
+            if (fresh()) {
+              text(
+                "offers-link",
+                "Offers for you (" + result.loans.length + ")",
+              );
+              watchList(s, result.loans, result.now);
+            }
+          })
+          .catch(() => {
+            if (fresh()) text("offers-link", "Offers for you (unavailable)");
+          });
+      const result =
+        indexed ??
+        (offers
+          ? await directInvites!
+          : await discover(rpc, mine ? address(wallet) : undefined));
       if (!fresh()) return;
       progress.hidden = true;
       listBox.replaceChildren();
       listBox.className = "surface";
       list(s, result.loans, result.now, mine);
-      if (offers && !result.loans.length) {
+      if (indexed) {
+        loanPages.sort(s.refresh);
+        if (indexed.expires)
+          s.clock.watch(BigInt(indexed.expires) - result.now);
+      }
+      if (wallet && (offers || indexed))
+        text(
+          "offers-link",
+          "Offers for you (" +
+            (indexed?.invitations ?? result.loans.length) +
+            ")",
+        );
+      if (
+        indexed &&
+        !result.loans.length &&
+        Array.from(
+          el("loans-filters").querySelectorAll<HTMLInputElement>(
+            "select,input",
+          ),
+        ).some((e) => e.value)
+      ) {
+        listBox.querySelector("h2")!.textContent = "No matching loans";
+        listBox.querySelector("p")!.textContent =
+          "Try a different filter or deadline.";
+      } else if (offers && !result.loans.length) {
         el("loan-list").querySelector("h2")!.textContent =
           "No offers for you right now";
         el("loan-list").querySelector("p")!.textContent =
