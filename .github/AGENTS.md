@@ -14,4 +14,4 @@ production deployment requires the human owner to approve the exact release.
   protected web-production environment and short-lived scoped OIDC credentials.
 - Preserve contracts, shared wallets and unrelated work when changing web release
   tooling. Never copy secrets or recovery codes into Git, logs or chat.
-- Follow solo-vault-web/RELEASE-PROTECTION.md for the solo-owner release procedure.
+- Follow web-app/RELEASE-PROTECTION.md for the solo-owner release procedure.

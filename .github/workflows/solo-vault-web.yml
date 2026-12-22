@@ -1,11 +1,11 @@
-name: Solo Vault web checks
+name: Web app checks
 on:
   # Required checks must run on every PR, including changes outside the web app.
   pull_request:
     branches: [main]
   push:
     branches: [main]
-    paths: ["solo-vault-web/**", ".github/**"]
+    paths: ["web-app/**", ".github/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
       artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     defaults:
       run:
-        working-directory: solo-vault-web
+        working-directory: web-app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -47,9 +47,9 @@ jobs:
         with:
           name: solo-web-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            solo-vault-web/artifacts/solo-web.tar.gz
-            solo-vault-web/artifacts/solo-web.tar.gz.sha256
-            solo-vault-web/artifacts/release-manifest.json
+            web-app/artifacts/solo-web.tar.gz
+            web-app/artifacts/solo-web.tar.gz.sha256
+            web-app/artifacts/release-manifest.json
           if-no-files-found: error
           retention-days: 90
   provenance:
