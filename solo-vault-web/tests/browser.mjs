@@ -657,7 +657,7 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     if (process.env.VAULT_SCREENSHOTS) {
       await mkdir(process.env.VAULT_SCREENSHOTS, { recursive: true });
       const viewport = p.viewportSize();
-      if (!name.includes("review")) {
+      if (!name.includes("review") && !name.includes("manage-wallets")) {
         await p.evaluate(() => window.scrollTo(0, 0));
         const height = await p.evaluate(
           () => document.documentElement.scrollHeight,
@@ -944,12 +944,51 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
     "Changing accounts must not hide the vault panel",
   );
   await shot("mobile-wallet-switch");
-  await p.setViewportSize(dimensions);
   await click("#wallet-open");
-  await expectText("#active-address", recipient);
+  const activeProvider = p.getByRole("combobox", {
+    name: /Active wallet.*Pays transaction fees/,
+  });
+  assert.equal(
+    await activeProvider.locator("option:checked").textContent(),
+    "Backpack",
+  );
+  assert.equal(await text("#active-address code"), recipient);
+  assert.equal(await p.locator("#wallet-dialog code").count(), 1);
+  assert(
+    await p
+      .locator("#wallet-dialog")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await shot("mobile-manage-wallets");
+  await p.setViewportSize(dimensions);
   await expectText(".wallet-backpack", "Active");
   await expectText(".wallet-phantom", "Switch wallet");
   await shot("manage-wallets");
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (key) => {
+          window.copiedAddress = key;
+        },
+      },
+    });
+  });
+  await p
+    .getByRole("button", { name: "Copy active wallet", exact: true })
+    .focus();
+  await p.keyboard.press("Enter");
+  await expectText("#active-address .copy-feedback", "Copied");
+  assert.equal(
+    await p.evaluate(() => {
+      delete navigator.clipboard;
+      return window.copiedAddress;
+    }),
+    recipient,
+  );
+  await p.keyboard.press("Escape");
+  await p.waitForSelector("#wallet-dialog", { state: "hidden" });
+  await click("#wallet-open");
   await click(".wallet-phantom");
   await expectText("#role", "Primary");
   assert.equal(await p.inputValue("#account"), primary);

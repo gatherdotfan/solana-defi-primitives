@@ -1552,8 +1552,36 @@ dialog h2 {
   font-size: 23px;
 }
 #account-box {
-  padding: 16px 0;
+  padding: 18px 0 12px;
   border-bottom: 1px solid var(--line);
+}
+#account-box label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+#account-box label span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+#active-address .address {
+  justify-content: space-between;
+  margin-top: 6px;
+}
+#active-address code {
+  font-size: 13px;
+  color: var(--muted);
+}
+#disconnect {
+  display: block;
+  margin: 14px auto -6px;
+  color: var(--muted);
+}
+#wallet-help:empty {
+  margin: 0;
 }
 #wallet-options {
   display: grid;

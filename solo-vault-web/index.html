@@ -862,12 +862,11 @@
         </button>
       </div>
       <div id="account-box" hidden>
-        <label for="account">Active wallet · pays transaction fees</label
-        ><select id="account"></select>
+        <label for="account"
+          >Active wallet <span>Pays transaction fees</span></label
+        >
+        <select id="account"></select>
         <div id="active-address"></div>
-        <button class="text" id="disconnect">
-          Disconnect all from this app
-        </button>
       </div>
       <p id="wallet-help" class="hint" role="status" aria-atomic="true"></p>
       <div id="wallet-options"></div>
@@ -883,6 +882,9 @@
           ><button id="connect" class="secondary">Connect</button>
         </div>
       </details>
+      <button class="text" id="disconnect" hidden>
+        Disconnect all from this app
+      </button>
     </dialog>
     <dialog
       id="review"
