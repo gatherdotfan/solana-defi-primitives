@@ -1390,6 +1390,31 @@ test("Vault and Loan browser journeys with simulated wallets and network", async
   await expectText("#vault-details", primary);
   await p.fill("#amount", "0.1");
   await click("#confirm-config");
+  const initialApprovals = await p.evaluate(() => window.approvals.length);
+  for (const configured of [false, true]) {
+    await p.route(
+      "**/witness",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          headers: configured ? {} : { "X-Solo-Verification": "unconfigured" },
+          body: "fixture diagnostic",
+        }),
+      { times: 1 },
+    );
+    await click("#review-action");
+    await expectText(
+      "#status",
+      configured ? "unavailable right now" : "Browsing only",
+    );
+    assert(!(await text("#status")).includes("fixture diagnostic"));
+    assert(!(await p.isVisible("#review")));
+    assert.equal(
+      await p.evaluate(() => window.approvals.length),
+      initialApprovals,
+    );
+    assert.equal(sends, 1);
+  }
   await click("#review-action");
   await visible("#review");
   await compact(

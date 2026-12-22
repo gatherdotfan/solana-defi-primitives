@@ -184,3 +184,40 @@ test("hook authentication precedes request body and database access, including d
     assert.equal(touched, false);
   }
 });
+
+test("preparation distinguishes a disabled verifier from transport failures and wrong genesis", async (t) => {
+  const rpc = new DevnetRpc("/rpc", new DevnetRpc("/witness"));
+  let reply: () => Response;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "/witness");
+    return reply();
+  });
+  const marked = { "X-Solo-Verification": "unconfigured" };
+  reply = () => new Response("fixture", { status: 503, headers: marked });
+  await assert.rejects(
+    rpc.prepare(PROGRAM, []),
+    /Browsing only.*not configured.*Signing is disabled/,
+  );
+  for (const response of [
+    () => new Response("unconfigured", { status: 503 }),
+    () => new Response("fixture", { status: 502, headers: marked }),
+    () => new Response("not JSON"),
+    () => {
+      throw Error("fixture timeout");
+    },
+  ]) {
+    reply = response;
+    await assert.rejects(
+      rpc.prepare(PROGRAM, []),
+      (error: Error) =>
+        error.message.includes("unavailable right now") &&
+        !/fixture|not configured|Browsing only/.test(error.message),
+    );
+  }
+  reply = () =>
+    Response.json(
+      { jsonrpc: "2.0", id: 1, result: "wrong" },
+      { headers: marked },
+    );
+  await assert.rejects(rpc.prepare(PROGRAM, []), /not Solana devnet/);
+});

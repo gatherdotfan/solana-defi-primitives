@@ -397,10 +397,13 @@ export function createAppServer({
       }
       const verify = url.pathname === "/witness";
       if (url.pathname === "/rpc" || verify) {
-        if (verify && !witness)
+        if (verify && !witness) {
+          // Local configuration only. Upstream headers are never forwarded.
+          res.setHeader("X-Solo-Verification", "unconfigured");
           return reply(503, {
-            error: "Independent devnet verification unavailable",
+            error: "Independent devnet verification is not configured",
           });
+        }
         category = "rpc";
         if (req.method !== "POST")
           return reply(405, { error: "POST required" });

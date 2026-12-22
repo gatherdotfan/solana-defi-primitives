@@ -50,9 +50,16 @@ type PreparedLifetime = {
 };
 const natural = (n: unknown): n is number =>
   Number.isSafeInteger(n) && Number(n) >= 0;
+class BrowsingOnly extends Error {
+  constructor() {
+    super(
+      "Browsing only. Independent devnet verification is not configured on this server. Signing is disabled.",
+    );
+  }
+}
 const unavailable = () =>
   new Error(
-    "Independent devnet verification is unavailable. Use the app server with two configured providers. Do not retry a pending payment.",
+    "Independent devnet verification is unavailable right now. Check again later. Do not repeat a pending payment.",
   );
 
 export class DevnetRpc {
@@ -119,6 +126,14 @@ export class DevnetRpc {
       );
   }
   async call<T>(method: string, params: unknown[] = []): Promise<T> {
+    try {
+      return await this.request<T>(method, params);
+    } catch (error) {
+      if (this.url !== "/witness" || error instanceof BrowsingOnly) throw error;
+      throw unavailable();
+    }
+  }
+  private async request<T>(method: string, params: unknown[]): Promise<T> {
     for (let attempt = 0; attempt < 4; attempt++) {
       const response = await fetch(this.url, {
         method: "POST",
@@ -141,6 +156,12 @@ export class DevnetRpc {
         );
         continue;
       }
+      if (
+        this.url === "/witness" &&
+        response.status === 503 &&
+        response.headers.get("X-Solo-Verification") === "unconfigured"
+      )
+        throw new BrowsingOnly();
       if (!response.ok)
         throw new Error(
           `Devnet RPC returned HTTP ${response.status}. Try again later.`,
@@ -252,16 +273,14 @@ export class DevnetRpc {
     version: 0 | 1 = 0,
     program: Address = PROGRAM,
   ) {
-    await this.assertDevnet(program);
     // A standalone client may prepare unsigned simulations. The browser always
     // uses the fixed public witness for the lifetime, never a fallback provider.
     const source = this.witness ?? this;
     if (this.witness) {
       this.pair();
-      await source.assertNetwork().catch(() => {
-        throw unavailable();
-      });
+      await source.assertNetwork();
     }
+    await this.assertDevnet(program);
     const { context, value } = await source.call<{
       context: { slot: number };
       value: { blockhash: string; lastValidBlockHeight: number };

@@ -561,7 +561,12 @@ test("witness uses the pinned second operator, accepts narrowly scoped reads onl
     "https://devnet.helius-rpc.com:444/",
   ]) {
     const f = await fixture(t, { rpcUrl });
-    assert.equal((await post(f, "getGenesisHash")).status, 503);
+    const unavailable = await post(f, "getGenesisHash");
+    assert.equal(unavailable.status, 503);
+    assert.equal(
+      unavailable.headers.get("X-Solo-Verification"),
+      "unconfigured",
+    );
     assert.equal(f.requests.length, 0);
   }
   let reads = 0;
@@ -654,4 +659,30 @@ test("hosted origins require explicit ingress even when embedded", () => {
     () => createAppServer({ appOrigin: "https://example.invalid" }),
     /requires trusted ingress/,
   );
+});
+
+test("an upstream outage cannot set the server-owned browse-only marker", async (t) => {
+  const f = await fixture(t, {
+    rpcUrl: "https://devnet.helius-rpc.com/",
+    fetchImpl: async (url) =>
+      url.hostname === "api.devnet.solana.com"
+        ? new Response("fixture", {
+            status: 503,
+            headers: { "X-Solo-Verification": "unconfigured" },
+          })
+        : Response.json({ result: genesis }),
+  });
+  const response = await f.request("/witness", {
+    method: "POST",
+    headers: { Origin: "http://localhost", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getGenesisHash",
+      params: [],
+    }),
+  });
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get("X-Solo-Verification"), null);
+  assert(!(await response.text()).includes("fixture"));
 });
