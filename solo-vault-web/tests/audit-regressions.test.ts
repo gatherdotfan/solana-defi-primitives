@@ -1,3 +1,4 @@
+import * as chainIndex from "../src/chain-index";
 /** Regression tests for the three findings from audit round 1.
  * No network calls, real wallet extensions, or transactions are sent.
  */
@@ -138,6 +139,7 @@ function ui(
       if (name === "@solana/kit") return kit;
       if (name === "./wallet-session") return walletSessionModule;
       if (name === "./loan-clock") return loanClock;
+      if (name === "./chain-index") return chainIndex;
       if (name === "./loan-screen") return loanScreen;
       if (name === "./loan-wire") return loanWire;
       if (name === "./loan-data") return loanData;
@@ -493,6 +495,7 @@ test("vault listing discards responses after the lookup wallet changes", async (
   });
   app.run(`route={page:"list",wallet:"${vault.PROGRAM}"}`);
   const pending = app.run("refreshVaultList()");
+  await new Promise((resolve) => setImmediate(resolve)); // Wait for direct fallback to start.
   app.run('navigate("/vaults")');
   resolve([]);
   await pending;

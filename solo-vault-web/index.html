@@ -277,12 +277,24 @@
             </button>
           </div>
         </div>
+        <div class="index-tools" id="vaults-filters" hidden>
+          <label
+            >Wallet role<select name="role">
+              <option value="">All</option>
+              <option value="primary">Primary</option>
+              <option value="backup">Backup</option>
+              <option value="recipient">Recipient</option>
+            </select></label
+          >
+        </div>
+        <p class="hint" role="status" id="vaults-source" hidden></p>
         <div id="results" class="surface" hidden>
           <div class="state" id="list-state">
             <div role="status" id="list-status"></div>
             <button id="list-retry" class="secondary" hidden>Try again</button>
           </div>
           <div id="vault-list"></div>
+          <div class="index-pager" id="vaults-pager" hidden></div>
         </div>
         <details id="lookup">
           <summary>
@@ -466,6 +478,12 @@
                 </svg>
               </summary>
               <dl class="addresses" id="technical"></dl>
+              <section
+                class="index-history"
+                id="vault-history"
+                aria-label="Finalized transactions"
+                hidden
+              ></section>
               <a id="program-link" target="_blank" rel="noopener noreferrer"
                 >View program on Explorer ↗</a
               >
@@ -532,8 +550,48 @@
             <select id="loan-sort" aria-controls="loan-list"></select>
           </div>
         </div>
+        <div class="index-tools" id="loans-filters" hidden>
+          <label
+            >Borrowed<select name="principal">
+              <option value="">All</option>
+              <option value="SOL">SOL</option>
+              <option value="USDC">USDC</option>
+            </select></label
+          ><label
+            >Collateral<select name="collateral">
+              <option value="">All</option>
+              <option value="SOL">SOL</option>
+              <option value="USDC">USDC</option>
+            </select></label
+          ><label data-mine
+            >My role<select name="role">
+              <option value="">All</option>
+              <option value="borrower">Borrower</option>
+              <option value="lender">Lender</option>
+            </select></label
+          ><label data-mine
+            >Status<select name="status">
+              <option value="">All</option>
+              <option value="Open">Open</option>
+              <option value="Offer expired">Offer expired</option>
+              <option value="Active">Active</option>
+              <option value="Past due">Past due</option>
+              <option value="Delivery pending">Delivery pending</option>
+              <option value="Repaid">Repaid</option>
+              <option value="Cancelled">Cancelled</option>
+              <option value="Expired">Expired</option>
+              <option value="Defaulted">Defaulted</option>
+            </select></label
+          ><label>Deadline by (UTC)<input name="by" type="date" /></label>
+        </div>
+        <p class="hint" role="status" id="loans-source" hidden></p>
+        <details class="fold index-alerts" id="loan-alerts" hidden>
+          <summary>Loan updates</summary>
+          <div id="alert-feed"></div>
+        </details>
         <div id="loan-progress" role="status" hidden></div>
         <div id="loan-list" class="surface" hidden></div>
+        <div id="loans-pager" class="index-pager" hidden></div>
         <form id="loan-form" class="layout" hidden>
           <div class="surface pad stack">
             <div>
@@ -820,6 +878,12 @@
             <details class="fold surface pad">
               <summary>On-chain details</summary>
               <dl class="addresses" id="loan-technical"></dl>
+              <section
+                class="index-history"
+                id="loan-history"
+                aria-label="Finalized transactions"
+                hidden
+              ></section>
             </details>
           </div>
           <aside class="surface pad stack">

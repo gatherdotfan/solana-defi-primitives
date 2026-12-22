@@ -135,6 +135,7 @@ async function boundedJson(response, limit) {
 }
 
 export function createAppServer({
+  index,
   dist = resolve(import.meta.dirname, "../dist"),
   appOrigin = "http://127.0.0.1:4175",
   rpcUrl = "https://api.devnet.solana.com",
@@ -163,6 +164,7 @@ export function createAppServer({
     throw new Error(
       "APP_ORIGIN must be an HTTPS origin (HTTP allowed only on loopback).",
     );
+  if (!URL.canParse(rpcUrl)) throw new Error("Invalid RPC_URL");
   const upstream = new URL(rpcUrl);
   if (
     upstream.protocol !== "https:" ||
@@ -204,6 +206,9 @@ export function createAppServer({
       });
     return readiness;
   }
+  const indexAllowed = createRateLimiter({ limit: rateLimit });
+  const indexGlobal = createRateLimiter({ limit: globalRateLimit });
+  let indexing = 0;
   const rateAllowed = createRateLimiter({ limit: rateLimit });
   const globalAllowed = createRateLimiter({ limit: globalRateLimit });
   let activeRpc = 0;
@@ -255,6 +260,35 @@ export function createAppServer({
         category = "readiness";
         await ready();
         return reply(200, { status: "ready", cluster: "devnet" });
+      }
+      if (
+        url.pathname.startsWith("/api/index/") ||
+        url.pathname === "/hooks/helius"
+      ) {
+        category = "index";
+        if (!index) return reply(503, { error: "Index disabled" });
+        if (
+          url.origin !== appOrigin ||
+          (req.headers.origin && req.headers.origin !== appOrigin) ||
+          (req.headers["sec-fetch-site"] &&
+            !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
+        )
+          return reply(403, { error: "Same-origin requests required" });
+        if (
+          !indexAllowed(req.socket.remoteAddress ?? "unknown") ||
+          !indexGlobal("all") ||
+          indexing >= 12
+        )
+          return reply(429, { error: "Index busy" });
+        indexing++;
+        try {
+          const [code, data] = await index(req, url);
+          return reply(code, data);
+        } catch {
+          return reply(503, { error: "Index unavailable" });
+        } finally {
+          indexing--;
+        }
       }
       if (url.pathname === "/rpc") {
         category = "rpc";
@@ -395,14 +429,12 @@ export function createAppServer({
   return server;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+export function start(index) {
   const port = Number(process.env.PORT ?? 4175);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid PORT");
   const server = createAppServer({
+    index,
     appOrigin: process.env.APP_ORIGIN ?? `http://127.0.0.1:${port}`,
     rpcUrl: process.env.RPC_URL ?? "https://api.devnet.solana.com",
     rateLimit: Number(process.env.RPC_RATE_LIMIT ?? 180),
@@ -424,3 +456,9 @@ if (
     console.log(JSON.stringify({ event: "server_started", port })),
   );
 }
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+  start();

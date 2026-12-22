@@ -2109,3 +2109,63 @@ dialog h2 {
     line-height: 1.3;
   }
 }
+.index-tools,
+.index-pager,
+#alert-feed > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.index-tools {
+  margin: 12px 0;
+}
+.index-tools label {
+  font-size: 13px;
+  font-weight: 600;
+  display: grid;
+  gap: 4px;
+  flex: 1 1 124px;
+}
+.index-tools input,
+.index-tools select {
+  width: 100%;
+  height: 42px;
+  padding: 0 10px;
+  border: 1px solid #aeb8cc;
+  background: white;
+  border-radius: 9px;
+  font-weight: 500;
+  min-width: 0;
+  font-size: 16px;
+}
+.index-pager {
+  justify-content: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.index-pager button,
+#alert-feed button {
+  min-height: 44px;
+}
+.index-alerts {
+  margin: 14px 0;
+  color: var(--blue);
+}
+#alert-feed,
+.index-history {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+#alert-feed > div {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.index-history a,
+#alert-feed a {
+  overflow-wrap: anywhere;
+  line-height: 2;
+  color: var(--blue);
+}

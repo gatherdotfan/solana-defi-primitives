@@ -1,3 +1,4 @@
+import { activity, vaultPages } from "./chain-index";
 import { loanSummary, solCosts, type ReviewSummary } from "./review";
 import { LoanClock } from "./loan-clock";
 import {
@@ -1109,7 +1110,10 @@ async function refreshVaultList(keepRows = false) {
   const updating =
     keepRows && !!requested && !!el("vault-list").childElementCount;
   if (!updating) el("vault-list").replaceChildren();
-  if (!requested) return;
+  if (!requested) {
+    vaultPages.reset();
+    return;
+  }
   el("view-label").textContent =
     lookup || !account()
       ? "Viewing public address · read only"
@@ -1126,10 +1130,16 @@ async function refreshVaultList(keepRows = false) {
   label.textContent = "Finding vaults on devnet…";
   try {
     const wallet = publicAddress(requested);
-    const [vaults, reserve] = await Promise.all([
-      rpc.myVaults(wallet),
-      rpc.reserve(),
-    ]);
+    const indexed = await vaultPages.vaults(
+      rpc,
+      wallet,
+      () => version === listVersion,
+      () => void refreshVaultList(true),
+      !!fresh,
+    );
+    if (version !== listVersion) return;
+    const [vaults, reserve] =
+      indexed ?? (await Promise.all([rpc.myVaults(wallet), rpc.reserve()]));
     if (version !== listVersion) return;
     state.className = "state";
     if (!vaults.length) {
@@ -1137,9 +1147,11 @@ async function refreshVaultList(keepRows = false) {
       el("vault-list").replaceChildren();
       label.textContent = fresh
         ? "Your new vault hasn’t appeared in the list yet. Open it above or refresh shortly."
-        : lookup
-          ? "No vaults found for this public address."
-          : "No vaults yet. Choose Create vault to set your first recipient and deposit SOL.";
+        : indexed && el("vaults-filters").querySelector("select")?.value
+          ? "No vaults match this role. Select All to see other roles."
+          : lookup
+            ? "No vaults found for this public address."
+            : "No vaults yet. Choose Create vault to set your first recipient and deposit SOL.";
       return;
     }
     state.hidden = true;
@@ -1268,6 +1280,7 @@ async function loadVault(inPlace = false) {
     ]);
     if (version !== loadVersion) return false;
     loaded = vault;
+    void activity("vault-history", requested, () => version === loadVersion);
     el("metric-spendable").textContent = decimal(
       available(vault.balance, reserve),
     );
@@ -1877,7 +1890,7 @@ async function refreshDetails(
   try {
     if (screen) {
       el("loan-refresh").onclick = screen.refresh;
-      await refreshLoanDetail(screen, route.address);
+      await refreshLoanDetail(screen, route.address, confirmed);
     } else if (!(await loadVault(true))) return false;
     if (!current()) return false;
     stopUpdating();

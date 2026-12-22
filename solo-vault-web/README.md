@@ -233,3 +233,7 @@ of compatibility with a specific installed wallet version.
 
 See [the Loan release plan](RELEASE-PLAN.md) for the canonical candidate,
 acceptance gates, ownership and deployment sequence.
+
+## Optional indexed discovery
+
+See [Chain index](CHAIN-INDEX.md) for private PostgreSQL setup, the finalized worker, optional webhook inbox, recovery, measurement and test commands. The standard server retains direct devnet lookup. The index never supplies transaction authority.
