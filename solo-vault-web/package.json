@@ -15,12 +15,15 @@
     "test:server": "node --test server/*.test.mjs",
     "check": "npm run format:check && npm test && npm run test:server && npm run build",
     "release:manifest": "node scripts/release-manifest.mjs",
-    "test:browser": "node --import tsx --test tests/browser.mjs",
+    "test:browser": "node --import tsx --test tests/browser.mjs && npm run test:loan-evidence",
     "test:loan:devnet-readonly": "tsx scripts/loan-devnet-readonly.ts",
     "index": "tsx scripts/chain/cli.ts",
     "index:serve": "tsx scripts/chain/serve.ts",
     "test:index": "tsx --test scripts/chain/integration.ts",
-    "index:compare": "tsx scripts/chain/compare.ts"
+    "index:compare": "tsx scripts/chain/compare.ts",
+    "build:verify": "tsc --noEmit && vite build --mode program-evidence",
+    "build:loan-evidence": "tsc --noEmit && vite build --mode loan-evidence",
+    "test:loan-evidence": "node --import tsx --test tests/loan-evidence-browser.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

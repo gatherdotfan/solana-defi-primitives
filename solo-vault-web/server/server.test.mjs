@@ -261,6 +261,8 @@ test("only explicit product pages serve the application on direct navigation", a
     "/vaults",
     "/vaults/",
     "/vaults?wallet=example",
+    "/verify",
+    "/verify/",
     "/loans",
     "/loans/",
     "/loans/mine",
@@ -278,6 +280,7 @@ test("only explicit product pages serve the application on direct navigation", a
     assert.equal((await request(path, { method: "POST" })).status, 405);
   }
   for (const path of [
+    "/verify/nope",
     "/loans/nope",
     "/vaults/other",
     "/vaults/new/file",

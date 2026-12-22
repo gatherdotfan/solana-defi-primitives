@@ -389,6 +389,8 @@ export function createAppServer({
         pathname === "/" ||
         pathname === "/vaults" ||
         pathname === "/vaults/" ||
+        pathname === "/verify" ||
+        pathname === "/verify/" ||
         pathname === "/loans" ||
         pathname === "/loans/" ||
         /^\/loans\/(?:mine|offers|new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(
