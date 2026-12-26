@@ -4,19 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f8fb" />
-    <title>DeFi Primitives · Vaults and peer-to-peer loans on Solana</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='%23304edc'%3E%3Cpath d='M0 9L16 1l16 8-16 8zM0 13l16 8 16-8v10l-16 8-16-8z'/%3E%3C/svg%3E"
+    />
+    <title>Solo Loan · Peer-to-peer loans on Solana</title>
     <meta
       name="description"
-      content="Explore simple financial tools on Solana. Try a vault with a fixed withdrawal address on devnet and learn about peer-to-peer loans."
+      content="Peer-to-peer loans on Solana, secured by collateral. Borrow or lend SOL against USDC with another person. Devnet only, with test assets."
     />
   </head>
   <body>
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <symbol id="wallet-icon" viewBox="0 0 24 24">
-        <path
-          d="M20 11V7H5a2 2 0 0 1 0-4h13v4M3 5v14q0 2 2 2h15v-5M21 11h-5a2.5 2.5 0 0 0 0 5h5z"
-        />
-      </symbol>
       <symbol id="chevron" viewBox="0 0 24 24">
         <path d="m6 9 6 6 6-6" />
       </symbol>
@@ -39,10 +39,9 @@
             aria-hidden="true"
           >
             <path d="M0 9L16 1l16 8-16 8zM0 13l16 8 16-8v10l-16 8-16-8z" /></svg
-          >DeFi Primitives</a
+          >Solo Loan</a
         >
-        <nav class="products" aria-label="Products">
-          <a id="vault-link" href="/vaults" data-route>Vaults</a>
+        <nav class="products" aria-label="Main">
           <a id="loans-link" href="/loans" data-route>Loans</a>
           <a id="verify-link" href="/verify" data-route>Verify</a>
         </nav>
@@ -57,19 +56,10 @@
         ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg
         >Loans</a
       >
-      <a id="back" class="back" href="/vaults" data-route hidden
-        ><svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>My
-        vaults</a
-      >
       <div class="heading" id="page-heading" hidden>
         <h1 id="page-title" tabindex="-1"></h1>
         <a class="primary" data-route id="new-loan" href="/loans/new" hidden
-          >+ Create loan</a
-        >
-        <a class="primary" data-route id="new" href="/vaults/new" hidden
-          ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M5 12h14M12 5v14" /></svg
-          >Create vault</a
+          >+ Make an offer</a
         >
       </div>
       <div id="wallet-reconnect" class="notice" hidden>
@@ -127,420 +117,115 @@
         >
       </div>
       <section id="home-panel" aria-labelledby="home-title">
-        <div class="intro">
-          <p class="eyebrow">
-            <svg
-              width="20"
-              height="16"
-              viewBox="0 0 20 16"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M3 0H20L17 4H0ZM0 6H17L20 10H3ZM3 12H20L17 16H0Z" />
-            </svg>
-            Built on Solana
-          </p>
-          <h1 id="home-title" tabindex="-1">
-            DeFi made simple. <span>For everyone.</span>
-          </h1>
-          <p class="pitch">
-            We’re building safer ways to set money aside, borrow and lend.
-          </p>
-        </div>
-        <section class="vault-story" aria-labelledby="story-title">
+        <div class="hero">
           <div>
             <p class="eyebrow">
-              Vaults <span class="pill" data-tone="warning">Devnet only</span>
-            </p>
-            <h2 id="story-title">Give your SOL a backup plan.</h2>
-            <p class="pitch">
-              A backup wallet can release your SOL, but only to the address you
-              chose.
-            </p>
-            <div class="actions">
-              <a class="primary" id="open-vaults" href="/vaults" data-route>
-                Try Vaults on devnet
-                <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
-              </a>
-              <span>Test SOL only</span>
-            </div>
-          </div>
-          <div class="vault-art" aria-hidden="true">
-            <img src="/src/safe.svg" alt="" width="400" height="280" />
-            <svg
-              viewBox="0 0 400 280"
-              fill="none"
-              stroke="#304cc7"
-              stroke-width="1.5"
-              stroke-linejoin="round"
-            >
-              <defs>
-                <path
-                  id="spare-key"
-                  fill-rule="evenodd"
-                  d="M18 -7H82L87 -2V7H78V17H69V7H61V14H52V7H18A22 22 0 1 1 18 -7ZM-4 -9A9 9 0 1 0 -4 9A9 9 0 0 0 -4 -9Z"
-                />
-                <g id="vault-key-art">
-                  <use href="#spare-key" fill="currentColor" />
-                  <path
-                    d="M27 -2H78"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                  />
-                </g>
-                <use
-                  id="left-key"
-                  href="#vault-key-art"
-                  transform="matrix(.76 .405 -.76 .405 43 162)"
-                />
-                <use
-                  id="right-key"
-                  href="#vault-key-art"
-                  transform="matrix(-.76 .405 -.76 -.405 361 173)"
-                />
-                <g id="both-keys">
-                  <use href="#left-key" />
-                  <use href="#right-key" />
-                </g>
-              </defs>
-              <use
-                href="#both-keys"
-                y="12"
-                stroke="none"
-                color="#bdccff"
-                opacity=".8"
-              />
-              <use href="#both-keys" y="5" color="#2c48bf" />
-              <use href="#both-keys" y="3" color="#849dff" />
-              <use href="#left-key" color="#f4f7ff" />
-              <use href="#right-key" color="#6e89ff" />
-            </svg>
-          </div>
-        </section>
-        <section class="loan-preview" aria-labelledby="preview-title">
-          <img src="/src/loan.svg" alt="" width="320" height="224" />
-          <div>
-            <p class="eyebrow">
-              Peer-to-peer loans
+              Built on Solana
               <span class="pill" data-tone="warning">Devnet only</span>
             </p>
-            <h2 id="preview-title">Borrow or lend on clear terms.</h2>
+            <h1 id="home-title" tabindex="-1">
+              Peer-to-peer loans, <span>secured by collateral.</span>
+            </h1>
             <p class="pitch">
-              Borrowers propose the collateral, repayment amount and loan term.
-              Offers can be public or limited to one lender.
+              Borrow or lend SOL against USDC, directly with another person. You
+              choose the amounts and the time to repay.
             </p>
-            <a class="text" id="explore-loans" href="/loans" data-route>
-              Explore loans
-              <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
-            </a>
+            <div class="actions">
+              <a class="primary" id="browse-offers" href="/loans" data-route>
+                Browse offers
+                <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+              </a>
+              <a class="secondary" id="make-offer" href="/loans/new" data-route
+                >Make an offer</a
+              >
+            </div>
           </div>
+          <img src="/src/loan.svg" alt="" width="400" height="280" />
+        </div>
+        <section aria-labelledby="how-title">
+          <h2 id="how-title">How it works</h2>
+          <ol class="steps">
+            <li class="surface">
+              <h3>Offer</h3>
+              <p>
+                Offer to borrow or to lend. Your side is locked at once: the
+                collateral, or the loan amount and the fee.
+              </p>
+            </li>
+            <li class="surface">
+              <h3>Accept</h3>
+              <p>
+                The first person to accept gets the loan. The borrower receives
+                the funds and the time starts.
+              </p>
+            </li>
+            <li class="surface">
+              <h3>Repay or claim</h3>
+              <p>
+                Repay once, in full, and the collateral goes back to the
+                borrower. From the deadline on, the lender can claim the
+                collateral of an unpaid loan.
+              </p>
+            </li>
+          </ol>
         </section>
-      </section>
-      <section id="list-panel" aria-label="Vaults" hidden>
-        <div class="notice success" id="created" hidden>
-          <span class="pill" data-tone="success">Confirmed</span>
-          <div>
-            <strong id="creation-confirmation" role="status"></strong>
-            <p id="created-hint"></p>
-          </div>
-          <div class="actions">
-            <a id="created-tx" target="_blank" rel="noopener noreferrer"
-              >Transaction ↗</a
-            ><a id="open-created" data-route>Open new vault →</a>
-          </div>
+        <div class="facts">
+          <section aria-labelledby="protects-title">
+            <h2 id="protects-title">What protects each side</h2>
+            <ul>
+              <li>
+                <strong>Fixed terms.</strong> The amounts and the time to repay
+                never change once an offer is made.
+              </li>
+              <li>
+                <strong>Locked collateral.</strong> The program holds it. It
+                goes back when the loan is repaid in full. The lender can claim
+                it only from the deadline on.
+              </li>
+              <li>
+                <strong>Fixed receivers.</strong> The funds in a loan go only to
+                its borrower and its lender. The fee goes to the treasury.
+              </li>
+            </ul>
+          </section>
+          <section aria-labelledby="know-title">
+            <h2 id="know-title">What you should know</h2>
+            <ul>
+              <li>
+                <strong>No price feed, no liquidation.</strong> If prices move,
+                the collateral can become worth less than the debt.
+              </li>
+              <li>
+                <strong>USDC has an issuer.</strong> It can freeze USDC, also
+                inside a loan. Then that USDC is stuck.
+              </li>
+              <li>
+                <strong>1% fee.</strong> The lender pays it on top of the loan
+                amount when the loan starts.
+              </li>
+              <li>
+                <strong>Still a test.</strong> It runs on devnet with test
+                assets only. No external audit is finished, and the program can
+                still be changed.
+              </li>
+            </ul>
+          </section>
         </div>
-        <div class="surface welcome" id="welcome">
-          <div>
-            <h2 id="welcome-title">Find your vaults</h2>
-            <p id="welcome-text">
-              Connect a wallet to see its vaults and available SOL. You don’t
-              need to sign to view balances.
-            </p>
-            <button id="discover" class="primary">
-              <svg class="icon" aria-hidden="true">
-                <use href="#wallet-icon" /></svg
-              >Connect wallet
-            </button>
-          </div>
-          <img src="/src/safe.svg" alt="" width="390" height="273" />
-        </div>
-        <div id="view-context" hidden>
-          <div>
-            <strong id="view-label"></strong>
-            <div id="view-wallet"></div>
-          </div>
-          <div class="actions">
-            <a href="/vaults" data-route id="exit-view">Exit lookup</a
-            ><button class="secondary compact" id="list-refresh">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 11a8 8 0 1 0-2 7m2-13v6h-6" /></svg
-              ><span id="list-refresh-label">Refresh</span>
-            </button>
-          </div>
-        </div>
-        <div class="index-tools" id="vaults-filters" hidden>
-          <label
-            >Wallet role<select name="role">
-              <option value="">All</option>
-              <option value="primary">Primary</option>
-              <option value="backup">Backup</option>
-              <option value="recipient">Recipient</option>
-            </select></label
-          >
-        </div>
-        <p class="hint" role="status" id="vaults-source" hidden></p>
-        <div id="results" class="surface" hidden>
-          <div class="state" id="list-state">
-            <div role="status" id="list-status"></div>
-            <button id="list-retry" class="secondary" hidden>Try again</button>
-          </div>
-          <div id="vault-list"></div>
-          <div class="index-pager" id="vaults-pager" hidden></div>
-        </div>
-        <details id="lookup">
-          <summary>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="10" cy="10" r="7.5" />
-              <path d="m16 16 6 6" /></svg
-            >Look up a public address<svg class="icon down" aria-hidden="true">
-              <use href="#chevron" />
-            </svg>
-          </summary>
-          <form id="search" class="surface">
-            <label for="lookup-kind">Look up by</label>
-            <select id="lookup-kind">
-              <option value="wallet">Wallet address</option>
-              <option value="vault">Vault address</option>
-            </select>
-            <label for="list-address">Public address</label>
-            <input
-              id="list-address"
-              placeholder="Paste a Solana address"
-              autocomplete="off"
-              spellcheck="false"
-              required
-              aria-describedby="search-help"
-            />
-            <button class="secondary" id="find">Find vaults</button>
-            <p id="search-help" class="hint">
-              Viewing an address doesn’t connect it or grant permission to
-              withdraw.
-            </p>
-          </form>
-        </details>
-      </section>
-      <section id="create-panel" hidden aria-label="New vault">
-        <form id="setup" class="layout">
-          <div class="surface pad stack">
-            <div>
-              <div class="line">
-                <h2>Primary wallet</h2>
-                <button class="text" type="button" id="primary-select">
-                  Connect wallet
-                </button>
-              </div>
-              <div id="primary-address"></div>
-              <p class="hint">
-                This wallet funds the vault and can authorize withdrawals. It
-                can only send vault funds to the recipient below.
-              </p>
-            </div>
-            <div>
-              <label for="recipient">Recipient address</label>
-              <input
-                id="recipient"
-                type="text"
-                autocapitalize="none"
-                autocorrect="off"
-                placeholder="Enter a different Solana wallet address"
-                required
-                autocomplete="off"
-                spellcheck="false"
-                aria-describedby="recipient-help"
-              />
-              <p id="recipient-help" class="hint">
-                The recipient receives every withdrawal and doesn’t sign
-                creation. <strong>The vault can’t change this address.</strong>
-              </p>
-            </div>
-            <div>
-              <div class="help-label">
-                <label for="initial">Initial deposit</label>
-                <button
-                  type="button"
-                  class="info"
-                  aria-label="About the initial deposit"
-                  aria-controls="deposit-help"
-                  aria-expanded="false"
-                  popovertarget="deposit-help"
-                >
-                  <span aria-hidden="true">i</span>
-                </button>
-                <div id="deposit-help" class="field-help" popover="auto">
-                  Use devnet SOL only. Start with a small test deposit.
-                </div>
-              </div>
-              <div class="amount">
-                <input
-                  id="initial"
-                  inputmode="decimal"
-                  placeholder="0.00"
-                  required
-                  autocomplete="off"
-                /><span>SOL</span>
-              </div>
-            </div>
-            <details class="fold" id="backup-panel">
-              <summary>
-                Backup wallet
-                <span class="optional" id="backup-label">Optional</span
-                ><svg class="icon down" aria-hidden="true">
-                  <use href="#chevron" />
-                </svg>
-              </summary>
-              <p class="hint">
-                Both wallets sign creation. After that, either can authorize a
-                withdrawal to the same fixed recipient.
-              </p>
-              <button id="wallet-add" type="button" class="text">
-                Connect another wallet
-              </button>
-              <label for="backup">Choose a backup</label
-              ><select id="backup">
-                <option value="">No backup</option>
-              </select>
-              <div id="backup-address"></div>
-            </details>
-          </div>
-          <aside class="surface pad stack">
-            <div>
-              <h2>Creation costs</h2>
-              <dl class="costs">
-                <dt>Initial deposit</dt>
-                <dd id="estimate-deposit">—</dd>
-                <dt>Rent reserve</dt>
-                <dd id="estimate-reserve">Checking…</dd>
-                <dt>Network fee</dt>
-                <dd>At review</dd>
-              </dl>
-              <div class="subtotal">
-                <strong>Before fees</strong><strong id="subtotal">—</strong>
-              </div>
-              <p class="hint">
-                Only the deposit is available to withdraw. The reserve stays
-                locked. You’ll see an updated estimate before signing.
-              </p>
-            </div>
-            <label class="check"
-              ><input type="checkbox" required id="confirm-recipient" /><span
-                >I checked the full recipient address on a trusted device.</span
-              ></label
-            >
-            <button id="create" class="primary">Review creation →</button>
-          </aside>
-        </form>
-      </section>
-      <section id="manage-panel" hidden aria-label="Selected vault">
-        <div class="state surface" id="detail-state">
-          <div id="detail-status" role="status"></div>
-          <button class="secondary" id="load">Try again</button>
-        </div>
-        <div class="layout" id="vault-info" hidden>
-          <div class="surface pad stack">
-            <div>
-              <div class="line">
-                <span class="hint">Available to withdraw</span
-                ><button class="text" id="reload">Refresh</button>
-              </div>
-              <div class="balance">
-                <strong id="metric-spendable"></strong> SOL
-              </div>
-              <p class="hint" id="reserve-note"></p>
-            </div>
-            <div class="divided">
-              <h2>Fixed recipient</h2>
-              <div id="destination"></div>
-              <p class="hint">
-                All withdrawals go here. The vault can’t change this address.
-              </p>
-            </div>
-            <details class="fold access" id="access" open>
-              <summary>
-                Withdrawal wallets<svg class="icon down" aria-hidden="true">
-                  <use href="#chevron" />
-                </svg>
-              </summary>
-              <dl class="addresses" id="vault-details"></dl>
-            </details>
-            <details class="fold">
-              <summary>
-                On-chain details<svg class="icon down" aria-hidden="true">
-                  <use href="#chevron" />
-                </svg>
-              </summary>
-              <dl class="addresses" id="technical"></dl>
-              <section
-                class="index-history"
-                id="vault-history"
-                aria-label="Finalized transactions"
-                hidden
-              ></section>
-              <a id="program-link" target="_blank" rel="noopener noreferrer"
-                >View program on Explorer ↗</a
-              >
-            </details>
-          </div>
-          <aside class="surface pad stack">
-            <div class="switch" role="group" aria-label="Choose an action">
-              <button id="deposit-choice" aria-pressed="true">Deposit</button
-              ><button id="withdraw-choice" aria-pressed="false">
-                Withdraw
-              </button>
-            </div>
-            <div>
-              <strong id="role" class="pill"></strong>
-              <p id="permissions" class="hint"></p>
-            </div>
-            <button class="primary" id="action-connect">Connect wallet</button>
-            <form id="operation" class="stack" hidden>
-              <div id="fixed" hidden>
-                <strong>Send only to</strong>
-                <div id="fixed-address"></div>
-              </div>
-              <div>
-                <div class="line">
-                  <label for="amount" id="amount-label">Deposit amount</label
-                  ><button id="full" type="button" class="text">Use max</button>
-                </div>
-                <div class="amount">
-                  <input
-                    id="amount"
-                    inputmode="decimal"
-                    placeholder="0.00"
-                    autocomplete="off"
-                    required
-                  /><span>SOL</span>
-                </div>
-              </div>
-              <label class="check" id="config"
-                ><input id="confirm-config" type="checkbox" required /><span
-                  >I verified the recipient and withdrawal wallets before
-                  depositing.</span
-                ></label
-              >
-              <button id="review-action" class="primary">Review deposit</button>
-            </form>
-          </aside>
-        </div>
+        <p class="check-program">
+          Check yourself which program runs on devnet.
+          <a class="text" id="home-verify" href="/verify" data-route>
+            Verify the program
+            <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+          </a>
+        </p>
       </section>
       <section id="verify-panel" aria-labelledby="page-title" hidden>
         <p>
-          Compare the programs running on devnet with their published releases.
-          No wallet needed.
+          Compare the program running on devnet with its published release. No
+          wallet needed.
         </p>
         <p class="hint">
-          GitHub links below follow main. Open a check to see the exact release
-          commit.
+          The GitHub link follows main. Open the check to see the exact release.
         </p>
         <section
           class="verify-program"
@@ -557,26 +242,8 @@
               >Source on GitHub ↗</a
             >
           </div>
-        </section>
-        <section
-          class="verify-program"
-          id="verify-vault"
-          aria-labelledby="verify-vault-title"
-        >
-          <div class="verify-title">
-            <h2 id="verify-vault-title">Solo Vault</h2>
-            <a
-              href="https://github.com/gatherdotfan/solana-defi-primitives/tree/main/solo-vault/program"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Source on GitHub for Solo Vault on main (opens in new tab)"
-              >Source on GitHub ↗</a
-            >
-          </div>
-        </section>
-        <template id="evidence-template"
-          ><details id="evidence" class="program-evidence" hidden>
-            <summary>
+          <details id="evidence" class="program-evidence" hidden>
+            <summary aria-label="Check deployment of Solo Loan">
               Check deployment<svg class="icon down" aria-hidden="true">
                 <use href="#chevron" />
               </svg>
@@ -590,10 +257,20 @@
                 check, use a separate source and RPC provider.
               </p>
               <div class="evidence-tools">
-                <button type="button" class="secondary compact" id="audit-copy">
+                <button
+                  type="button"
+                  class="secondary compact"
+                  id="audit-copy"
+                  aria-label="Copy audit request for Solo Loan"
+                >
                   Copy audit request
                 </button>
-                <button type="button" class="text" id="evidence-check">
+                <button
+                  type="button"
+                  class="text"
+                  id="evidence-check"
+                  aria-label="Check again for Solo Loan"
+                >
                   Check again
                 </button>
               </div>
@@ -615,77 +292,62 @@
                   </svg>
                 </summary>
                 <dl id="evidence-facts"></dl>
-                <p class="hint" id="evidence-method"></p>
+                <p class="hint">
+                  We compare all 34,408 bytes after the 45-byte loader header,
+                  with SHA-256. No padding is removed. Cargo registry paths can
+                  affect builds.
+                </p>
               </details>
               <div id="evidence-links"></div>
             </div>
           </details>
-        </template>
+        </section>
       </section>
       <section id="loans-panel" aria-labelledby="page-title" hidden>
         <div class="loan-bar" id="loan-bar">
           <nav aria-label="Loans">
-            <a data-route id="market-link" href="/loans">Public offers</a>
+            <a data-route id="market-link" href="/loans">Open offers</a>
             <a data-route id="mine-link" href="/loans/mine">My loans</a>
-            <a data-route id="offers-link" href="/loans/offers"
-              >Offers for you</a
-            >
           </nav>
           <button type="button" class="text" id="loan-refresh">Refresh</button>
         </div>
         <div class="loan-context">
           <p id="loan-intro"></p>
           <div id="sort-control" hidden>
+            <span id="filter-control">
+              <label for="loan-filter">Show</label>
+              <select id="loan-filter" aria-controls="loan-list"></select>
+            </span>
             <label for="loan-sort">Sort by</label>
             <select id="loan-sort" aria-controls="loan-list"></select>
           </div>
         </div>
-        <div class="index-tools" id="loans-filters" hidden>
-          <label
-            >Borrowed<select name="principal">
-              <option value="">All</option>
-              <option value="SOL">SOL</option>
-              <option value="USDC">USDC</option>
-            </select></label
-          ><label
-            >Collateral<select name="collateral">
-              <option value="">All</option>
-              <option value="SOL">SOL</option>
-              <option value="USDC">USDC</option>
-            </select></label
-          ><label data-mine
-            >My role<select name="role">
-              <option value="">All</option>
-              <option value="borrower">Borrower</option>
-              <option value="lender">Lender</option>
-            </select></label
-          ><label data-mine
-            >Status<select name="status">
-              <option value="">All</option>
-              <option value="Open">Open</option>
-              <option value="Offer expired">Offer expired</option>
-              <option value="Active">Active</option>
-              <option value="Past due">Past due</option>
-              <option value="Delivery pending">Delivery pending</option>
-              <option value="Repaid">Repaid</option>
-              <option value="Cancelled">Cancelled</option>
-              <option value="Expired">Expired</option>
-              <option value="Defaulted">Defaulted</option>
-            </select></label
-          ><label>Deadline by (UTC)<input name="by" type="date" /></label>
-        </div>
-        <p class="hint" role="status" id="loans-source" hidden></p>
-        <details class="fold index-alerts" id="loan-alerts" hidden>
-          <summary>Loan updates</summary>
-          <div id="alert-feed"></div>
-        </details>
         <div id="loan-progress" role="status" hidden></div>
         <div id="loan-list" class="surface" hidden></div>
-        <div id="loans-pager" class="index-pager" hidden></div>
         <form id="loan-form" class="layout" hidden>
           <div class="surface pad stack">
+            <fieldset>
+              <legend>What do you want to do?</legend>
+              <div class="choices">
+                <label
+                  ><input
+                    type="radio"
+                    name="side"
+                    value="borrower"
+                    checked
+                  /><span>Borrow</span></label
+                >
+                <label
+                  ><input type="radio" name="side" value="lender" /><span
+                    >Lend</span
+                  ></label
+                >
+              </div>
+            </fieldset>
             <div>
-              <label for="principal">Amount to borrow</label>
+              <label for="principal" id="principal-label"
+                >Amount to borrow</label
+              >
               <div class="amount asset-input">
                 <input
                   id="principal"
@@ -694,7 +356,7 @@
                   inputmode="decimal"
                   placeholder="0.00"
                   maxlength="30"
-                /><select id="principal-asset" aria-label="Principal asset">
+                /><select id="principal-asset" aria-label="Borrowed coin">
                   <option>SOL</option>
                   <option>USDC</option>
                 </select>
@@ -703,7 +365,9 @@
             </div>
             <div>
               <div class="help-label">
-                <label for="collateral">Collateral to lock</label>
+                <label for="collateral" id="collateral-label"
+                  >Collateral to lock</label
+                >
                 <button
                   type="button"
                   class="info"
@@ -714,10 +378,11 @@
                 >
                   <span aria-hidden="true">i</span>
                 </button>
-                <div id="collateral-help" class="field-help" popover="auto">
-                  You lock this amount now and get it back when you repay or
-                  close an unfunded offer.
-                </div>
+                <div
+                  id="collateral-help"
+                  class="field-help"
+                  popover="auto"
+                ></div>
               </div>
               <div class="amount asset-input">
                 <input
@@ -727,16 +392,13 @@
                   inputmode="decimal"
                   placeholder="0.00"
                   maxlength="30"
-                /><select id="collateral-asset" aria-label="Collateral asset">
+                /><select id="collateral-asset" aria-label="Collateral coin">
                   <option>SOL</option>
                   <option selected>USDC</option>
                 </select>
               </div>
               <p class="hint input-error" id="collateral-error" hidden></p>
-              <label class="check"
-                ><input type="checkbox" id="same-asset" />Use the same asset for
-                both</label
-              >
+              <p class="hint">The collateral is always the other coin.</p>
             </div>
             <div>
               <div class="help-label">
@@ -801,6 +463,7 @@
                 <div class="loan-input">
                   <input
                     id="loan-duration"
+                    aria-describedby="term-hint duration-error"
                     aria-label="Repayment period"
                     required
                     inputmode="numeric"
@@ -816,82 +479,8 @@
                   </select>
                 </div>
               </fieldset>
-              <p class="hint">
-                Your time starts when a lender sends the funds.
-              </p>
-            </fieldset>
-            <fieldset>
-              <legend>How long can lenders fund this offer?</legend>
-              <div class="choices">
-                <label
-                  ><input type="radio" name="window" value="1" checked /><span
-                    >24 hours</span
-                  ></label
-                >
-                <label
-                  ><input type="radio" name="window" value="3" /><span
-                    >3 days</span
-                  ></label
-                >
-                <label
-                  ><input type="radio" name="window" value="7" /><span
-                    >7 days</span
-                  ></label
-                >
-                <label
-                  ><input type="radio" name="window" value="custom" /><span
-                    >Pick date</span
-                  ></label
-                >
-              </div>
-              <fieldset id="custom-window" hidden disabled>
-                <legend>Offer expires</legend>
-                <label for="fund-by">Date and time in your time zone</label>
-                <input
-                  id="fund-by"
-                  type="datetime-local"
-                  required
-                  aria-describedby="expires"
-                />
-              </fieldset>
-              <p class="hint" id="expires" aria-live="polite"></p>
-            </fieldset>
-            <fieldset>
-              <legend>Choose a lender</legend>
-              <div class="choices">
-                <label
-                  ><input
-                    type="radio"
-                    name="audience"
-                    value="public"
-                    checked
-                  /><span>Anyone</span></label
-                >
-                <label
-                  ><input
-                    type="radio"
-                    name="audience"
-                    value="restricted"
-                  /><span>Specific wallet</span></label
-                >
-              </div>
-              <p class="hint" id="public-hint">
-                Anyone can find and fund your offer.
-              </p>
-              <div hidden id="lender-field">
-                <label for="allowed-lender">Lender wallet address</label
-                ><input
-                  id="allowed-lender"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  autocomplete="off"
-                  maxlength="44"
-                />
-                <p class="hint">
-                  Share the link with your lender. Only this wallet can fund the
-                  loan. The terms are public on-chain.
-                </p>
-              </div>
+              <p class="hint input-error" id="duration-error" hidden></p>
+              <p class="hint" id="term-hint"></p>
             </fieldset>
           </div>
           <aside class="surface pad stack">
@@ -917,13 +506,15 @@
                   <div id="fee-policy" class="field-help" popover="auto"></div>
                 </dt>
                 <dd id="origination-amount" aria-live="polite"></dd>
-                <dt>Lender pays</dt>
+                <dt id="funding-label">Lender pays in total</dt>
                 <dd id="funding-total" aria-live="polite"></dd>
               </dl>
             </div>
-            <p class="loan-risk">
-              Repay in one payment before the due date to get your collateral
-              back. If you miss it, the lender can claim your collateral.
+            <p class="loan-risk" id="form-risk"></p>
+            <p class="hint">
+              Your offer stays open until somebody accepts it or you cancel it.
+              After a cancel, you withdraw your funds in a second step. Cancel
+              it when the price moves against you.
             </p>
             <button id="review-offer" class="primary">Review offer</button>
             <p class="hint">Check rent and network fees before signing.</p>
@@ -951,29 +542,32 @@
               </button>
             </div>
             <details class="fold surface pad">
-              <summary>How refunds and recovery work</summary>
+              <summary>How withdrawals and deposits work</summary>
               <p class="hint">
-                Extra deposits never change loan terms or collateral
-                obligations. Supported surplus goes only to the fixed recovery
-                treasury, never back to the sender. Unsupported tokens may be
-                unrecoverable.
+                Repay, claim and cancel decide who gets what. The funds then
+                wait in the loan until they are withdrawn. They can only go to
+                their owner. When the other side withdraws, your funds can be
+                sent to you at the same time.
               </p>
               <p class="hint">
-                Anyone can submit these transactions. Refunds and empty custody
-                rent go to the original rent payer, even if someone else created
-                a token account. A permanent receipt retains rent.
+                The maker of an offer pays a deposit for two accounts. About
+                half of it comes back at the end. The rest keeps the receipt
+                alive for ever.
               </p>
-              <dl class="addresses" id="maintenance-keys"></dl>
+              <p class="hint">
+                The issuer of USDC can freeze any USDC account. If it freezes
+                the account of a loan, the USDC inside is stuck. A loan in USDC
+                then cannot be repaid, but the lender can still claim the SOL at
+                the deadline.
+              </p>
+              <p class="hint">
+                Never send SOL or USDC directly to a loan address. It does not
+                repay the loan.
+              </p>
             </details>
             <details class="fold surface pad">
               <summary>On-chain details</summary>
               <dl class="addresses" id="loan-technical"></dl>
-              <section
-                class="index-history"
-                id="loan-history"
-                aria-label="Finalized transactions"
-                hidden
-              ></section>
             </details>
           </div>
           <aside class="surface pad stack">
@@ -993,18 +587,18 @@
           </aside>
         </div>
         <p class="hint loan-scope">
-          Solo Loan V1 · Devnet wallets only. Squads proposals and execution
-          aren’t available here. Use test SOL and devnet USDC only.
+          Solo Loan v2 · Test version on devnet. The program can still change.
+          Use test SOL and devnet USDC only.
         </p>
       </section>
       <section id="missing" hidden>
-        <p>Check the address in the link or return to My vaults.</p>
+        <p>Check the address in the link, or go back to Loans.</p>
       </section>
     </main>
     <footer>
       <span
-        ><strong>Solana devnet</strong> · Use test assets only. Upgrade
-        authorities remain enabled.</span
+        ><strong>Solana devnet</strong> · Use test assets only. The program can
+        still be changed.</span
       ><a
         href="https://faucet.solana.com/"
         target="_blank"

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { address, getAddressEncoder } from "@solana/kit";
-import { GENESIS, SYSTEM } from "../src/vault";
-import { LOAN } from "../src/loan-wire";
+import { GENESIS, SYSTEM } from "../src/solana";
+import { LOAN, TREASURY, USDC } from "../src/loan-wire";
 import { type Account, type DevnetRpc } from "../src/rpc";
 import {
   auditRequest,
@@ -16,11 +16,10 @@ import {
   clock,
 } from "../src/loan-evidence";
 import {
+  loanRecordURL,
+  loanSourceURL,
   release,
-  recordURL,
-  sourceURL,
-  vaultRelease,
-  type Release,
+  type Rebuild,
 } from "../src/loan-release";
 
 const now = Date.now(),
@@ -34,7 +33,7 @@ const observed = {
   hash: release.sha256,
   authority: release.authority,
 };
-const proof = {
+const rebuilt: Rebuild = {
   source: release.source,
   tree: release.programTree,
   bytes: release.bytes,
@@ -45,90 +44,120 @@ const proof = {
   builtAt: new Date(now - 3000).toISOString(),
 };
 
-test("pins reflect the deployment evidence, candidate and devnet build, not the local profile", () => {
-  const read = (file: string) =>
-    readFileSync(new URL("../../solo-loan/" + file, import.meta.url));
-  const record = JSON.parse(
-    read("deployments/devnet-v3-2026-12-21.json").toString(),
-  );
-  const hashes = JSON.parse(read("profiles/release-hashes.json").toString());
-  assert.equal(record.verifiedBuildCommit, release.source);
-  assert.equal(record.cluster, "devnet");
-  assert.ok(release.candidate.startsWith(record.candidateCommit));
-  assert.equal(record.onchain.program, LOAN);
-  assert.equal(record.onchain.programData, release.data);
-  assert.equal(record.onchain.sha256, release.sha256);
-  assert.equal(record.onchain.upgradeAuthority, release.authority);
-  assert.equal(Number(record.onchain.deploymentSlot), release.deployed);
+test("Loan pins name the present devnet program and the published source", () => {
+  assert.equal(release.program, LOAN);
+  assert.equal(release.program, "8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K");
+  assert.match(release.source, /^[0-9a-f]{40}$/);
+  assert.match(release.programTree, /^[0-9a-f]{40}$/);
+  assert.equal(release.bytes, 34408);
+  // The whole allocation is the ELF, so nothing is trimmed or padded.
+  assert.equal(release.allocation, release.bytes);
+  assert.match(release.sha256, /^[0-9a-f]{64}$/);
+  assert.match(release.command, /--features devnet/);
+});
+test("Loan pins fit the program source", () => {
+  const file = (path: string) =>
+    new URL("../../solo-loan/program/" + path, import.meta.url);
   assert.equal(
-    hashes.devnet["program/target/deploy/solo_loan.so"],
-    release.sha256,
-  );
-  assert.notEqual(
-    hashes.local["program/target/deploy/solo_loan.so"],
-    release.sha256,
-  );
-  assert.equal(
-    createHash("sha256").update(read("program/Cargo.lock")).digest("hex"),
+    createHash("sha256")
+      .update(readFileSync(file("Cargo.lock")))
+      .digest("hex"),
     release.lock,
   );
+  const devnet = readFileSync(file("src/lib.rs"))
+    .toString()
+    .split('#[cfg(feature = "devnet")]')
+    .slice(1)
+    .map((part) => /from_str_const\(\s*"(\w+)"/.exec(part)![1]);
+  assert.deepEqual(devnet, [USDC, TREASURY]);
 });
-test("source match requires fresh observations and measured, complete build provenance", () => {
+test("without the right rebuild the loan check is never a match", () => {
   assert.equal(build, null);
-  assert.equal(compare(undefined, proof, now), "unavailable");
+  assert.equal(compare(undefined, null, now), "unavailable");
   assert.equal(compare(observed, null, now), "recorded");
-  assert.equal(compare(observed, proof, now), "matched");
-  for (const k of Object.keys(proof))
-    assert.equal(
-      compare(observed, { ...proof, [k]: "wrong" }, now),
-      "rebuild",
-      k,
-    );
-  assert.equal(compare(observed, proof, now + ttl), "expired");
+  assert.equal(compare(observed, null, now + ttl), "expired");
   assert.equal(
-    compare({ ...observed, clockMs: now - ttl }, proof, now),
+    compare({ ...observed, clockMs: now - ttl }, null, now),
     "expired",
   );
   assert.equal(
-    compare({ ...observed, clockMs: now + 60000 }, proof, now),
+    compare({ ...observed, clockMs: now + 60000 }, null, now),
     "expired",
   );
-  assert.equal(compare({ ...observed, hash: "00" }, proof, now), "executable");
+  assert.equal(compare({ ...observed, hash: "00" }, null, now), "executable");
   assert.equal(
-    compare({ ...observed, deployment: slot }, proof, now),
+    compare({ ...observed, deployment: slot }, null, now),
     "deployment",
   );
   for (const authority of [null, SYSTEM])
-    assert.equal(compare({ ...observed, authority }, proof, now), "deployment");
+    assert.equal(compare({ ...observed, authority }, null, now), "deployment");
 });
-test("copyable request separates observed values, pins and independent scope", () => {
-  const text = auditRequest({ ...observed, authority: null }, proof);
+test("a rebuild matches only with the same source, inputs and bytes, and hides no change on devnet", () => {
+  assert.equal(compare(observed, rebuilt, now), "matched");
+  for (const field of Object.keys(rebuilt))
+    assert.equal(
+      compare(observed, { ...rebuilt, [field]: "changed" }, now),
+      "rebuild",
+      field,
+    );
+  // A rebuild that is newer than the look at devnet cannot belong to it.
+  const later = { ...rebuilt, builtAt: new Date(now + 1000).toISOString() };
+  assert.equal(compare(observed, later, now), "rebuild");
+  assert.equal(compare(undefined, rebuilt, now), "unavailable");
+  assert.equal(
+    compare({ ...observed, program: SYSTEM }, rebuilt, now),
+    "unavailable",
+  );
+  assert.equal(
+    compare({ ...observed, hash: "00" }, rebuilt, now),
+    "executable",
+  );
+  assert.equal(compare(observed, rebuilt, now + ttl), "expired");
+  for (const edit of [{ authority: null }, { deployment: slot }])
+    assert.equal(compare({ ...observed, ...edit }, rebuilt, now), "deployment");
+});
+test("Loan audit request names the pinned source and separates observed values from pins", () => {
+  const text = auditRequest({ ...observed, authority: null }, null);
   for (const fact of [
+    "Solo Loan v2",
     release.program,
     release.data,
     GENESIS,
     release.authority,
-    release.source,
     release.sha256,
     release.command,
     release.lock,
-    sourceURL,
-    recordURL,
+    release.tools,
     slot.toString(),
     "authority none",
-    "Rust-to-Lean",
+    release.source,
+    release.programTree,
+    loanSourceURL,
+    loanRecordURL,
+    "Do not review that one instead",
     "Never ask",
-    "Do not execute",
-    "liveness",
-    "Squads",
+    "34,453 bytes",
+    "34,408-byte",
+    "late repayment",
   ])
     assert.ok(text.includes(fact), fact);
   assert.ok(text.includes(messages.deployment));
   assert.ok(!text.includes(messages.matched));
+  assert.ok(!/null|undefined/.test(text));
+  assert.ok(text.includes("No source rebuild in this web build"));
+  const matched = auditRequest(observed, rebuilt);
+  assert.ok(matched.includes(messages.matched));
+  assert.ok(matched.includes("Web build reproduction " + rebuilt.builtAt));
   assert.ok(auditRequest(undefined, null).includes("No usable live snapshot"));
+  // Facts of another program never reach this request.
+  assert.ok(
+    auditRequest({ ...observed, program: SYSTEM }, null).includes(
+      "No usable live snapshot",
+    ),
+  );
 });
 
-function snapshot(pin: Release = release) {
+function snapshot(pin = release) {
   const key = (value: string) => getAddressEncoder().encode(address(value));
   const program = Buffer.alloc(36),
     data = Buffer.alloc(45 + pin.allocation),
@@ -186,7 +215,7 @@ test("loader v3 hashes every byte after 45 including all trailing zeros, indepen
   );
   assert.equal(o.authority, release.authority);
   assert.equal(o.slot, slot);
-  assert.equal(compare(o, proof), "executable");
+  assert.equal(compare(o, null), "executable");
   data[12] = 0;
   bank.value[1] = row(data);
   assert.equal((await observe(rpc)).authority, null);
@@ -229,106 +258,4 @@ test("rejects wrong cluster, program link, executable flags, owners, tags, lengt
     change(s);
     await assert.rejects(observe(s.rpc));
   }
-});
-test("Vault observation requires the reviewed allocation and checks padding independently from the ELF", async () => {
-  const v = vaultRelease;
-  const { rpc, bank, data, row } = snapshot(v);
-  const initial = await observe(rpc, 0, v);
-  assert.equal(data.length, 20029);
-  assert.equal(initial.paddingValid, true);
-  assert.equal(
-    initial.hash,
-    createHash("sha256").update(data.subarray(45, 16605)).digest("hex"),
-  );
-  assert.equal(
-    initial.payloadHash,
-    createHash("sha256").update(data.subarray(45)).digest("hex"),
-  );
-  data[16605] = 1;
-  bank.value[1] = row(data);
-  const dirty = await observe(rpc, 0, v);
-  assert.equal(dirty.paddingValid, false);
-  assert.equal(dirty.hash, initial.hash);
-  assert.notEqual(dirty.payloadHash, initial.payloadHash);
-  data[16605] = 0;
-  data[16604] = 1;
-  bank.value[1] = row(data);
-  const changed = await observe(rpc, 0, v);
-  assert.equal(changed.paddingValid, true);
-  assert.notEqual(changed.hash, initial.hash);
-  for (const wrong of [
-    data.subarray(0, 16605),
-    data.subarray(0, -1),
-    Buffer.concat([data, Buffer.alloc(1)]),
-  ]) {
-    bank.value[1] = row(wrong);
-    await assert.rejects(observe(rpc, 0, v));
-  }
-});
-test("Vault release evidence cannot carry over Loan verification, stale facts, altered build inputs or upgrade changes", () => {
-  const v = vaultRelease;
-  const o = {
-    ...observed,
-    program: v.program,
-    hash: v.sha256,
-    deployment: v.deployed,
-    paddingValid: true,
-    payloadHash: v.payloadHash,
-  };
-  const rebuilt = {
-    ...proof,
-    source: v.source,
-    tree: v.programTree,
-    bytes: v.bytes,
-    sha256: v.sha256,
-    tools: v.tools,
-    lock: v.lock,
-    command: v.command,
-  };
-  assert.equal(compare(o, rebuilt, now, v), "matched");
-  assert.equal(compare(o, null, now, v), "recorded");
-  assert.equal(compare(o, proof, now, v), "rebuild");
-  assert.equal(compare(o, rebuilt, now), "unavailable");
-  assert.equal(compare(observed, rebuilt, now, v), "unavailable");
-  for (const field of Object.keys(rebuilt))
-    assert.equal(
-      compare(o, { ...rebuilt, [field]: "changed" }, now, v),
-      "rebuild",
-      field,
-    );
-  for (const edit of [
-    { hash: "wrong" },
-    { payloadHash: "wrong" },
-    { paddingValid: false },
-    { paddingValid: undefined },
-  ])
-    assert.equal(compare({ ...o, ...edit }, rebuilt, now, v), "executable");
-  assert.equal(compare(o, rebuilt, now + ttl, v), "expired");
-  assert.equal(
-    compare({ ...o, authority: null }, rebuilt, now, v),
-    "deployment",
-  );
-  assert.equal(
-    compare({ ...o, deployment: slot }, rebuilt, now, v),
-    "deployment",
-  );
-  const text = auditRequest(o, rebuilt, v);
-  assert.ok(!text.includes(release.source));
-  assert.ok(!text.includes("Solo Loan"));
-  for (const fact of [
-    v.program,
-    v.data,
-    v.sha256,
-    v.payloadHash,
-    v.source,
-    v.tools,
-    v.command,
-    v.authority,
-    v.lock,
-    "3,424",
-    "19,984",
-    "16,560",
-    "Do not execute",
-  ])
-    assert.ok(text.includes(fact));
 });

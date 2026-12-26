@@ -6,16 +6,13 @@ import {
   ambiguousWalletNames,
   connect,
   registry,
-  signWithWallets,
+  signWithWallet,
 } from "../src/wallet";
 import { checkWritable, savePending, readPending } from "../src/pending";
 import { DevnetRpc } from "../src/rpc";
 import type { Wallet } from "@wallet-standard/base";
 import {
   generateKeyPairSigner,
-  getTransactionDecoder,
-  getTransactionEncoder,
-  partiallySignTransaction,
   compileTransaction,
   createTransactionMessage,
   setTransactionMessageFeePayer,
@@ -23,7 +20,8 @@ import {
   appendTransactionMessageInstructions,
   blockhash,
 } from "@solana/kit";
-import { SYSTEM, PROGRAM, transferInstruction } from "../src/vault";
+import { SYSTEM } from "../src/solana";
+import { createAta } from "../src/loan-wire";
 
 // Model the Web Locks manager shared by two tabs. Real browser use is checked separately.
 function lockManager() {
@@ -123,74 +121,51 @@ test("rejected connection propagates without exposing an account", async () => {
     message: "Wallet rejected the connection. Try again when ready.",
   });
 });
-test("expired review and second-wallet signature rejection never return a complete transaction", async () => {
-  const payer = await generateKeyPairSigner(),
-    other = await generateKeyPairSigner();
+test("expired review and a rejected signature never return a transaction", async () => {
+  const { address } = await generateKeyPairSigner();
   const tx = compileTransaction(
     appendTransactionMessageInstructions(
-      [
-        transferInstruction(payer.address, PROGRAM, 1n),
-        transferInstruction(other.address, PROGRAM, 1n),
-      ],
+      [await createAta(address, address)],
       setTransactionMessageLifetimeUsingBlockhash(
         { blockhash: blockhash(SYSTEM), lastValidBlockHeight: 1n },
         setTransactionMessageFeePayer(
-          payer.address,
+          address,
           createTransactionMessage({ version: 0 }),
         ),
       ),
     ),
   );
-  let signed = 0;
-  const wallet = (signer: typeof payer, reject = false) =>
-    ({
-      name: signer.address,
-      accounts: [
-        {
-          address: signer.address,
-          chains: ["solana:devnet"],
-          features: ["solana:signTransaction"],
-        },
-      ],
-      features: {
-        "solana:signTransaction": {
-          signTransaction: async (input: { transaction: Uint8Array }) => {
-            signed++;
-            if (reject)
-              throw new Error("User rejected signature PROVIDER_DETAIL");
-            const tx = await partiallySignTransaction(
-              [signer.keyPair],
-              getTransactionDecoder().decode(input.transaction),
-            );
-            return [
-              {
-                signedTransaction: new Uint8Array(
-                  getTransactionEncoder().encode(tx),
-                ),
-              },
-            ];
-          },
+  let asked = 0;
+  const account = {
+    address,
+    publicKey: new Uint8Array(32),
+    chains: ["solana:devnet"] as const,
+    features: ["solana:signTransaction"] as const,
+  };
+  const wallet = {
+    name: "Rejecting wallet",
+    accounts: [account],
+    features: {
+      "solana:signTransaction": {
+        signTransaction: async () => {
+          asked++;
+          throw new Error("User rejected signature PROVIDER_DETAIL");
         },
       },
-    }) as unknown as Wallet;
-  const a = wallet(payer),
-    b = wallet(other, true);
-  const connections = [
-    { wallet: a, account: a.accounts[0], address: payer.address },
-    { wallet: b, account: b.accounts[0], address: other.address },
-  ];
+    },
+  } as unknown as Wallet;
+  const connection = { wallet, account, address };
   await assert.rejects(
-    () =>
-      signWithWallets(tx, connections, async () => {
-        throw new Error("Review expired");
-      }),
+    signWithWallet(tx, connection, async () => {
+      throw new Error("Review expired");
+    }),
     /Review expired/,
   );
-  assert.equal(signed, 0);
-  await assert.rejects(() => signWithWallets(tx, connections), {
+  assert.equal(asked, 0);
+  await assert.rejects(signWithWallet(tx, connection), {
     message: "Wallet rejected the signature request. Nothing was sent.",
   });
-  assert.equal(signed, 2);
+  assert.equal(asked, 1);
 });
 test("RPC transport timeout remains an error; no implicit new transaction or fallback endpoint", async (t) => {
   let calls = 0;
@@ -264,7 +239,7 @@ test("unreadable pending records and silent storage failures block a new send", 
   const record = {
     signature: "1".repeat(64),
     lastValidBlockHeight: 99,
-    summary: "Review deposit",
+    summary: "Accept offer",
   };
   for (const raw of [
     "",
@@ -282,6 +257,16 @@ test("unreadable pending records and silent storage failures block a new send", 
   };
   assert.throws(() => checkWritable(ignored), /Allow site storage/);
   assert.throws(() => savePending(ignored, record), /Allow site storage/);
+  // An unresolved transaction is never replaced by another one.
+  const kept = JSON.stringify(record);
+  assert.throws(
+    () =>
+      savePending(
+        { getItem: () => kept, setItem: () => assert.fail("overwritten") },
+        { ...record, summary: "Repay" },
+      ),
+    /Resolve the previous transaction/,
+  );
 });
 
 test("public RPC rate limits are retried with a fixed maximum", async (t) => {

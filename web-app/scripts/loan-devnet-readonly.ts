@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { address } from "@solana/kit";
 import { DevnetRpc } from "../src/rpc";
-import { SYSTEM } from "../src/vault";
 import { LOAN } from "../src/loan-wire";
 import {
-  newLoan,
-  planLoan,
-  revalidatePlan,
-  chainTime,
-  readLoan,
-  originalTerms,
   discover,
+  newLoan,
+  outstanding,
+  planLoan,
+  readLoan,
+  revalidatePlan,
 } from "../src/loan-data";
 // Read-only live checks. No keys are loaded and no transaction is signed or submitted.
 const origin = process.env.LOAN_WEB_ORIGIN ?? "http://127.0.0.1:4175";
@@ -24,68 +21,44 @@ assert(
 );
 const nativeFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
-  await new Promise((r) => setTimeout(r, 1100));
+  await new Promise((r) => setTimeout(r, 400));
   return nativeFetch(input, {
     ...init,
     headers: { ...init?.headers, Origin: origin },
   });
 };
 const rpc = new DevnetRpc(origin + "/rpc");
-const payer = address("7WUn1YVXkBmsG1wBg2zpbVRCEqKfLVQXqvKRgtNA7oqq");
+// The treasury holds test SOL and test USDC, so all four offers can be simulated.
+const payer = address("7UYjvyr5D4yK1Lsbwbee8mDFymchmQpifoWpDJjSFzE5");
 await rpc.assertDevnet(LOAN);
-const results = [];
-for (const pt of [0, 1] as const)
-  for (const ct of [0, 1] as const) {
+for (const side of ["borrower", "lender"] as const)
+  for (const coin of [0, 1] as const) {
     const target = await newLoan(rpc, payer, {
-      principalAsset: pt,
-      collateralAsset: ct,
+      side,
+      coin,
       principal: 10000n,
       collateral: 20000n,
       repayment: 11000n,
-      deadline: (await chainTime(rpc)) + 3600n,
       duration: 600n,
-      allowed: SYSTEM,
     });
     const plan = await planLoan(rpc, "create", payer, target);
     await revalidatePlan(rpc, plan, payer);
     const prepared = await rpc.prepare(payer, plan.instructions, 0, LOAN);
     const simulation = await rpc.simulate(prepared.transaction, false);
     assert.equal(simulation.err, null, JSON.stringify(simulation));
-    results.push({
-      principal: pt,
-      collateral: ct,
-      loan: target.address,
-      instructions: plan.instructions.length,
-      units: simulation.unitsConsumed,
-      simulationPassed: true,
-    });
-    console.log(JSON.stringify(results.at(-1)));
+    console.log(
+      JSON.stringify({ side, coin, units: simulation.unitsConsumed }),
+    );
   }
-const receipt = await readLoan(
-  rpc,
-  address("77Bm2WN7FruonASwCTSVKMeFwVVvXobnZeuNb7uW6ghT"),
-);
-const history = await originalTerms(rpc, receipt.loan);
-assert(history);
-assert.equal(history.terms.id, receipt.loan.id);
-const publicOffers = await discover(rpc);
-mkdirSync("artifacts", { recursive: true });
-writeFileSync(
-  "artifacts/live-readonly.json",
-  JSON.stringify(
-    {
-      passed: true,
-      cluster: "devnet",
-      unsignedSimulations: results,
-      receipt: receipt.loan.address,
-      historySignature: history.signature,
-      publicOffers: publicOffers.loans.length,
-      transactionsSubmitted: 0,
-    },
-    null,
-    2,
-  ),
-);
-console.log(
-  "PASS live public-RPC client simulations and receipt history; no signing or submission",
-);
+const { loans } = await discover(rpc);
+const { loans: mine } = await discover(rpc, payer);
+for (const l of [...loans, ...mine].slice(0, 12)) {
+  const now = await readLoan(rpc, l.address);
+  const { items } = await outstanding(rpc, now.loan, now.custody);
+  console.log(
+    l.address,
+    now.loan.phase,
+    items.map((i) => i.op + " " + i.amount).join(", ") || "nothing to send",
+  );
+}
+console.log(loans.length, "open offers,", mine.length, "loans of the payer");

@@ -1,26 +1,49 @@
 import type { Loan } from "./loan-wire";
 
 export const offerOrder = {
-  soonest: "Earliest deadline",
-  latest: "Latest deadline",
+  shortest: "Shortest time to repay",
+  longest: "Longest time to repay",
+  cheapest: "Lowest interest",
+  dearest: "Highest interest",
 };
 export const myLoanOrder = {
   current: "Active & open first",
-  recent: "Recently closed",
+  recent: "Recently ended",
   status: "Status (A–Z)",
 };
 export type LoanOrder = keyof typeof offerOrder | keyof typeof myLoanOrder;
 
+// What the reader would do with an offer that somebody else made.
+export const offerFilters = {
+  all: "All offers",
+  "lender-0": "I can lend SOL",
+  "lender-1": "I can lend USDC",
+  "borrower-0": "I can borrow SOL",
+  "borrower-1": "I can borrow USDC",
+};
+export type OfferFilter = keyof typeof offerFilters;
+export function matchesFilter(loan: Loan, filter: OfferFilter) {
+  if (filter === "all") return true;
+  const wanted = loan.terms.side === "borrower" ? "lender" : "borrower";
+  return filter === wanted + "-" + loan.terms.coin;
+}
+
+// Overdue is not defaulted: the borrower can still repay until the lender claims.
 export function phaseLabel(loan: Loan, now: bigint) {
-  if (loan.phase === "Open" && loan.terms!.deadline <= now)
-    return "Offer expired";
-  if (loan.phase === "Active" && loan.maturity <= now) return "Past due";
-  if (loan.pending) return "Delivery pending";
-  return loan.phase;
+  return loan.phase === "Active" && loan.deadline <= now
+    ? "Overdue"
+    : loan.phase;
 }
 
 function compare<T extends string | bigint>(a: T, b: T) {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+// Interest as a fraction, compared without rounding.
+function interest(a: Loan, b: Loan) {
+  const [x, y] = [a.terms, b.terms];
+  if (!x.principal || !y.principal)
+    return compare(y.principal ? 1n : 0n, x.principal ? 1n : 0n);
+  return compare(x.repayment * y.principal, y.repayment * x.principal);
 }
 
 export function sortLoans(
@@ -28,26 +51,29 @@ export function sortLoans(
   now: bigint,
   order: LoanOrder,
 ) {
-  // A past deadline does not close an offer or settle a loan. Only a
-  // receipt supplies an actual close timestamp.
-  const rank = (loan: Loan) => {
-    if (order === "recent") return loan.terms ? 1 : 0;
-    if (order !== "current") return 0;
-    const label = phaseLabel(loan, now);
-    if (label === "Active" || label === "Open") return 0;
-    return loan.terms || loan.pending ? 1 : 2;
-  };
-  const time = (loan: Loan) => {
-    if (!loan.terms) return -loan.ended;
-    return order === "latest"
-      ? -loan.terms.deadline
-      : loan.maturity || loan.terms.deadline;
-  };
+  const over = (l: Loan) => l.phase !== "Open" && l.phase !== "Active";
+  const time = (l: Loan) => (over(l) ? -l.ended : l.deadline);
   return [...loans].sort((a, b) => {
-    const group =
-      order === "status"
-        ? compare(phaseLabel(a, now), phaseLabel(b, now))
-        : rank(a) - rank(b);
-    return group || compare(time(a), time(b)) || compare(a.address, b.address);
+    let first = 0;
+    if (order === "shortest")
+      first = compare(a.terms.duration, b.terms.duration);
+    else if (order === "longest")
+      first = compare(b.terms.duration, a.terms.duration);
+    else if (order === "cheapest") first = interest(a, b);
+    else if (order === "dearest") first = interest(b, a);
+    else if (order === "status")
+      first = compare(phaseLabel(a, now), phaseLabel(b, now));
+    else {
+      const rank = (l: Loan) =>
+        order === "recent"
+          ? Number(!over(l))
+          : l.phase === "Active"
+            ? 0
+            : l.phase === "Open"
+              ? 1
+              : 2;
+      first = rank(a) - rank(b);
+    }
+    return first || compare(time(a), time(b)) || compare(a.address, b.address);
   });
 }

@@ -17,7 +17,5 @@ __pycache__/
 **/*[Aa][Uu][Dd][Ii][Tt]*.md
 **/*[Rr][Ee][Vv][Ii][Ee][Ww]*.md
 **/*[Rr][Ee][Mm][Ee][Dd][Ii][Aa][Tt][Ii][Oo][Nn]*.md
-/vault-v1/
 
 **/audit-evidence/
-/solo-spl-vault/evidence/

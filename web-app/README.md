@@ -1,26 +1,54 @@
-# DeFi Primitives web app
+# Solo Loan web app
 
-A devnet interface for [Solo Vault](../solo-vault/README.md) and
-[Solo Loan](../solo-loan/README.md). Use test assets only. Deployed programs retain
-upgrade authorities; this is not a production-approved or immutable service.
+The website for [Solo Loan](../solo-loan/README.md): peer-to-peer loans on Solana,
+SOL against USDC, secured by collateral.
+
+**Devnet only. Use test assets.** The program can still be changed, and no external
+audit is complete. This is not a production-approved service.
+
+The app uses the loan program `8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K` on
+devnet. It replaced an earlier program with other rules
+(`62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV`). This app does not open or change
+loans of that program.
 
 ## What you can do
 
-| Page                | Purpose                                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `/vaults`           | Find vaults for the connected wallet or look up a public address.                                            |
-| `/vaults/new`       | Create a SOL vault with a fixed recipient and optional backup authority.                                     |
-| `/vaults/<address>` | Inspect a vault, deposit SOL or withdraw to its fixed recipient.                                             |
-| `/loans`            | Browse, filter and sort public offers.                                                                       |
-| `/loans/mine`       | Find your offers, active loans and receipts.                                                                 |
-| `/loans/new`        | Create a public or lender-restricted collateral-backed offer.                                                |
-| `/loans/<address>`  | Review terms, fund, repay, settle or perform supported maintenance.                                          |
-| `/verify`           | Compare deployed program bytes, inspect authority/source information and copy an independent review request. |
+| Page               | Purpose                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `/loans`           | Browse, filter and sort open offers from borrowers and lenders.                                           |
+| `/loans/mine`      | Find your offers, running loans and receipts.                                                             |
+| `/loans/new`       | Make an offer to borrow or to lend.                                                                       |
+| `/loans/<address>` | Check the terms, then accept, cancel, repay or claim, and withdraw what is yours.                         |
+| `/verify`          | Compare the deployed program bytes, inspect authority and source, and copy an independent review request. |
 
-Loans support SOL and classic devnet USDC, including same-asset pairs. Interest
-applies once over the full term. Funding charges the lender a separate 1% fee.
 Squads proposal creation and execution are not available in this interface.
-See the [Loan specification](../solo-loan/SPEC.md) for precise rules and limitations.
+
+## How loans work
+
+- A loan is always SOL against devnet USDC. One coin is borrowed and the other is
+  the collateral. Loans with the same coin on both sides are not possible.
+- A borrower or a lender makes the offer. The maker locks its side at once: the
+  borrower locks the collateral, the lender locks the loan amount and the fee.
+- Anyone can accept an open offer, and the first one gets it. An offer cannot be
+  reserved for one wallet. It does not expire: it stays open until somebody accepts
+  it or the maker cancels it.
+- The time to repay starts at the accept. The form allows at most 365 days. The
+  program itself accepts any terms, so the app warns about unusual offers.
+- The lender pays a fee of 1% on top of the loan amount when the loan starts. A
+  cancelled offer costs no fee. Interest applies once over the full term.
+- Anyone can repay, in one full payment. This also works after the deadline, until
+  the lender claims the collateral. Only the lender can claim, from the deadline on.
+- Repay, claim and cancel only decide who gets what. **Withdrawing is a separate step.**
+  The app shows a withdraw button only to the wallet that the funds belong to. When it
+  can, the app adds the collateral withdrawal to a repay or a claim. The repayment is
+  never sent together with the repay itself. The lender withdraws it afterwards, or
+  receives it when the borrower withdraws.
+- In the program, a withdrawal is called a payout. Anyone can send one, but only to the
+  fixed receiver. So a withdrawal in this app can also pay the other side what is theirs.
+- After both payouts, about half of the maker's storage deposit comes back. The rest stays
+  in the loan account, which remains on the network as a permanent receipt.
+
+Never send SOL or USDC directly to a loan address. That does not repay the loan.
 
 ## Run locally
 
@@ -42,9 +70,7 @@ required network/transaction evidence. See [DEPLOYMENT.md](DEPLOYMENT.md).
 Never place provider secrets in `VITE_*` variables or committed files.
 
 The browser must support Ed25519 verification and Web Locks. Connect Phantom,
-Solflare or Backpack in devnet mode. For two-authority vault creation, both wallets
-must expose the selected accounts and approve their signatures. Either authority
-can withdraw later; withdrawals always use the stored recipient.
+Solflare or Backpack in devnet mode.
 
 Wallet changes invalidate stale reviews. Returning to the tab rechecks the active
 provider; an authorized Phantom connection also uses its noninteractive trusted
@@ -76,28 +102,29 @@ npm run test:browser
 npm run test:loan:devnet-readonly
 ```
 
-The browser suite uses synthetic wallets/RPC and does not send real transactions.
-The optional last command performs read-only devnet queries and simulation; it
-requires network access. Local tests do not establish compatibility with every
+The browser suite uses synthetic wallets/RPC and does not send real transactions. It
+needs Google Chrome. Set `CHROME_CHANNEL` to use another installed browser, for example
+`msedge`.
+The optional last command performs read-only devnet queries and simulation. It
+requires network access and the app server running at `http://127.0.0.1:4175`, or at
+the local address in `LOAN_WEB_ORIGIN`. Local tests do not establish compatibility with every
 installed extension or deployed environment.
 
-A normal build compares live bytes with recorded release hashes. For an explicit
-source rebuild, use `npm run build:verify` with the pinned compiler installations
-and full repository history described in [LOAN-EVIDENCE.md](LOAN-EVIDENCE.md).
-Run that build last when preparing a preview with reproduced-source evidence.
+A normal build compares the live program with the recorded hash. `npm run build:verify`
+first rebuilds Solo Loan from its pinned commit, so that the Verify page can also
+compare the live program with that rebuild. It needs the pinned tools and the full Git
+history described in [LOAN-EVIDENCE.md](LOAN-EVIDENCE.md). `npm run check` makes a
+normal build, so run `npm run build:verify` after it.
 
 For a manual no-wallet cross-tab lock check, run Vite and open
 `/tests/coordination.html` in two tabs. Hold the lock in one tab and confirm the
 other cannot acquire it until released. This developer fixture is not shipped
 by the production server.
 
-## Optional database index
+## Where the loans come from
 
-[CHAIN-INDEX.md](CHAIN-INDEX.md) covers PostgreSQL setup, roles, migrations,
-finalized indexing, authenticated webhook hints, reconciliation and recovery.
-Indexed loan and vault lists, filters, counts and history use the database without
-per-page RPC calls. The worker's RPC traffic is separate. Details and actions still
-refresh on-chain data; the index never determines transaction authority.
+There is no database. The app searches devnet through both configured providers, joins
+the two results, and then reads each loan account through the main one.
 
 ## Hosting and releases
 

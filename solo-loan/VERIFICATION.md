@@ -1,85 +1,47 @@
-# Verifying Solo Loan
+# What was proved and tested
 
-## Run the full gate
+Two questions matter most. Can money ever be locked in a loan? Can anybody except the right person get money?
+The proofs and the tests below look for an answer in different ways. None of them replaces an external audit, and
+no external audit is complete yet.
 
-From `solo-loan/`, with Rustup on PATH:
+| Check | What it covers | How to run it (from `solo-loan`) |
+| --- | --- | --- |
+| Rules, in Lean | The rules of the [design](DESIGN-V2.md), in every order of calls | `proof/spec/check.sh` |
+| Rust source, in Lean | `logic.rs` and `actions.rs`, translated to Lean, follow these rules | `proof/code/check.sh program` |
+| Mistakes against the proofs | 242 planted mistakes in the Rust source | `python3 -B proof/code/mutate.py program` |
+| Compiled program | Ten test files on the Token program of mainnet and devnet, eight of them also on two others | `tests/run-all.sh` |
+| Developer guide | Every code sample of the guide, unchanged | `tests/guide/run.sh` |
+| Real validator | Whole loans on a validator on your computer | `tests/run-validator.sh loan` |
+| Squads | The same with a Squads multisig | `tests/run-validator.sh squads` |
+| Mistakes against the tests | Planted mistakes in the program, built and tested one by one | `python3 -B tests/plant.py NAME` |
+| Model | Every order of calls in a small model | `cd design-model && python3 run.py` |
 
-```sh
-LOAN_PROFILE=local LAKE=/path/to/lean-4.36.0/bin/lake scripts/verify.sh
-LOAN_PROFILE=devnet LAKE=/path/to/lean-4.36.0/bin/lake scripts/verify.sh
-```
+## Limits
 
-The gate pins Rust 1.100.0, cargo-build-sbf 4.1.0, platform-tools 1.54,
-sBPF rustc 1.89.0, solana-test-validator 4.1.2 and Lean 4.36.0. It also requires
-Python 3, Node/npm, curl and shasum. Cargo and npm lockfiles are checked inputs.
-`profiles/devnet.json` selects the devnet mint and treasuries; default local
-constants are test fixtures. Mainnet is not configured.
+- The proof is about the Rust source, not about the compiled file. The compiled file is tested, not proved.
+- `lib.rs`, the thin layer to Solana, is not translated. What it does, and what Solana and its System, Token and
+  associated token programs do, is written down as an assumption. [proof/code/README.md](proof/code/README.md) lists all
+  assumptions and everything that is not covered.
+- The tests are finite, also the random ones.
+- The mainnet build does not compile yet, on purpose: its treasury is not chosen.
+- Prices, freezes by the issuer of USDC, wallets and the web app are outside the program.
 
-The script checks formatting and Clippy, builds the Loan and test-only CPI caller,
-runs Rust tests against two pinned classic Token binaries, builds Lean, checks
-theorem dependencies, compares compiled transitions with the Lean evaluator, and
-runs isolated loopback Loan and real-Squads validator journeys. These gates do not
-submit transactions to public clusters. The Squads fixture downloader performs
-read-only devnet queries and rejects changed executable/configuration pins.
+## Prepare the tests
 
-A full run needs a clean, committed scoped source tree. For a `git archive` export,
-set `SOURCE_REVISION` to the exact full archived commit. The caller supplies that
-archive attribution; source fingerprints are checked independently by the gate.
-
-Success requires exit zero, the final `PASS <profile> verification` line, and
-matching `artifacts/verified.json` and `artifacts/verified.sha256`. The record
-includes revision, source digest, profile, run identity, timestamps and artifact
-hashes. Prior success markers are cleared before validation. Preserve each run's
-records privately before switching profiles; logs are not tracked in Git.
-
-## What the tests cover
-
-- Exact instruction lengths, wire offsets, fee rounding and overflow.
-- Compiled sBPF execution for all SOL/USDC pairs, funding, cancellation, expiry,
-  repayment, default, rent, donations, fallback delivery and rollback.
-- PDA signing through a test-only nested caller and rejected privilege changes.
-- Reproducible state/action sequences with exact balances and immutable fields.
-- Differential comparisons between projected Rust executions and the Lean
-  evaluator. These are finite checks, not a proof of Rust/model correspondence.
-- A 46-transaction local lifecycle with exact expected outcomes and snapshots.
-- A 103-row real-Squads local-validator transcript, including approvals, timelocks,
-  custody, fees and permanent receipts. The runner checks ordered labels, unique
-  signatures, expected errors, CPI presence, transaction bounds and rollback.
-
-The verifier tests its own rejection behavior for missing theorems, malformed or
-incomplete transcripts, incorrect profile/source inputs and wrong ELF architecture.
-Inspect `scripts/test-verification.py` and the checked transcript manifests for the
-current assertions. Do not treat a historical test count as evidence for a new build.
-
-To rerun only the Squads journey:
+Used here: rustc 1.100.0, cargo-build-sbf 4.1.0 with platform-tools v1.56, solana-test-validator 4.1.2, Python 3 and
+Node.js 24. From the folder `solo-loan`, once:
 
 ```sh
-LOAN_PROFILE=devnet scripts/squads-validator.sh
+python3 scripts/token-fixtures.py                 # Token programs that the tests load, checked by hash
+(cd tests/squads && npm ci --ignore-scripts && node fetch-fixtures.mjs)   # only for Squads, from public devnet
+(cd tests/guide && for d in . client client-new client-nostd hand; do (cd $d && cargo fetch --locked); done)
 ```
 
-This focused command does not replace the full gate. The launchers create local
-keys and ledgers, stop only their own validators, and remove disposable run data.
-They do not read shared wallet files. Test fixtures and outputs are not deployed
-program identities.
+Then `tests/run-all.sh` comes first, because it also builds what the later commands need. `plant.py` without a name
+plants every mistake, which takes many hours.
 
-## Proof and runtime boundaries
+## Prepare the proofs
 
-The Lean files define a transition model and executable reference evaluator.
-They establish properties including fixed destinations, exact modeled accounting,
-fee rounding, lender stability, disjoint time windows, terminal-state behavior,
-rejection and one-time claims. The gate requires the original theorem manifest
-and audits all additional declaration reports. Only Lean's standard `propext`,
-`Classical.choice` and `Quot.sound` axioms are allowed.
-
-The model assumes environment feasibility and atomic accepted effects. It abstracts
-account decoding, runtime ownership, rent, Token/System behavior, CPI privileges,
-Squads policy, issuer freezes and transaction fees. There is **no full proof from
-Rust to Lean or from source to the deployed ELF**. Tests use finite inputs; test
-state injection does not establish that a state is reachable on-chain. Actual
-Squads tests do not cover every policy combination or future upgrade.
-
-The Loan build uses sBPF v3; the CPI fixture remains a separately pinned local
-execution artifact. The program's `cdylib` plus `rlib` configuration produces a
-build-tool warning that LTO is disabled. Executable identity, deployment eligibility
-and current upgrade authority must be checked separately. See the
-[devnet deployment record](deployments/DEVNET.md) and [program specification](SPEC.md).
+`proof/spec/check.sh` needs only Lean 4.36.0, installed with elan. The proof about the Rust source needs Charon and
+Aeneas too. `proof/setup.sh` installs the pinned versions below `artifacts/refine`, on a Mac with Apple Silicon. The
+last line of each check must end with `ok`.

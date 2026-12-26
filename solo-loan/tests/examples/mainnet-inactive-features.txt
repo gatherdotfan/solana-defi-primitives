@@ -1,0 +1,37 @@
+# Features that mainnet has not switched on, from: solana feature status --url mainnet-beta, 2026-12-23
+# Mainnet has a rent of 2575 per byte all the same (same day), so run-validator.sh sets it in its own way.
+# The validator 4.1.2 knows some rules under an address that was replaced later. Two of them that matter for programs are
+# active on mainnet under the new address (checked 2026-12-24), so they are not in this list: SIMD-0392 (rent rule) and
+# SIMD-0385 (transaction version 1). Newer rules of mainnet that this validator does not know (Alpenglow, blocks of 200 ms)
+# are active on the devnet and, as far as programs see them, in the LiteSVM of the other tests.
+# Validator 4.1.2 lists SIMD-0392 as active but still applies the older rent rule. The present rule is tested in LiteSVM only.
+51VCKU5eV6mcTc9q9ArfWELU2CqDoi13hdAjr6fHMdtv # Verify retransmitter signature #1840
+5TuppMutoyzhUSfuYdhgzD47F92GL1g89KpCZQKqedxP # enable the remaining_compute_units syscall
+6TkHkRmP7JZy1fdM6fg5uXn76wChQBWGokHBJzrLB3mj # SIMD-0268: Raise CPI nesting limit from 4 to 8
+8aXvSuopd1PUj7UhehfXJRg6619RHp8ZvwTyyJHdUYsj # fail libsecp256k1_verify if count appears wrong
+9LZdXeKGeBV6hRLdxS1rHbHoEUsKqesCC2ZAPTPKJAbK # increase tx account lock limit to 128 #27241
+9onWzzvCzNC2jfhxxeqRgs5q7nFAAKpCUvkj6T6GJK9i # Raise minimum stake delegation to 1.0 SOL #24357
+B1ockRevenueSharing111111111111111111111111 # SIMD-0123: Block Revenue Sharing
+CustomCommissionCo11ector111111111111111111 # SIMD-0232: Custom Commission Collector
+DT4n6ABDqs6w4bnfwrXT9rsprcPf6cdDga1egctaPkLC # full inflation on devnet and testnet
+EBq48m8irRKuE7ZnMTLvLg2UuGSqhe8s8oMqnmja1fJw # add big_mod_exp syscall #28503
+EaQpmC6GtRssaZ3PCUM5YksGqUdMLeZ46BQXYtHYakDS # include transaction loaded accounts data size in base fee calculation #30657
+ExtendProgCheckedWi11BeDe1eted11111111111111 # Enable ExtendProgramChecked instruction
+GsUBNYNDPdMLHPD37TToHzrzcNcjpC9w5n1EcJk5iTaM # SIMD-0437-4: Set lamports per byte to 1322
+HTW2pSyErTj4BV6KBM9NZ9VBUJVxt7sacNWcf76wtzb3 # blake3 syscall
+LoaderV4WasAbandoned11111111111111111111111 # SIMD-0167: Enable Loader-v4
+MinimumDe1egat1onForRewardsWi11BeDe1eted111 # stakes must be at least the minimum delegation to earn rewards
+RfEcA95xnhuwooVAhUUksEJLZBF7xKCLuqrJoqk4Zph # vote only on retransmitter signed fec sets
+TestFeature11111111111111111111111111111111 # SIMD-0161: Disables execution of SBPFv0 programs
+TestFeature21111111111111111111111111111111 # Re-enables execution of SBPFv0 programs
+VoteAccount1nitia1izeV211111111111111111111 # SIMD-0464: Vote Account Initialize V2
+chaie9S2zVfuxJKNRGkyTDokLwWxx6kD2ZLsqQHaDD8 # generate duplicate proofs for chained merkle root conflicts
+depVvnQ2UysGrhwdiwU42tCadZL8GcBb1i2GYhMopQv # Deprecate legacy vote instructions
+mZdnRh9T2EbDNvqKjkCR3bvo5c816tJaojtE9Xs7iuY # SIMD-0437-5: Set lamports per byte to 696
+mustRekeyVm2QHYB3JPefBiU4BY3Z6JkW2k3Scw5GWP # SIMD-0326: Alpenglow: new consensus algorithm
+sProgVaNWkYdP2eTRAy1CPrgb3b9p8yXCASrPEqo6VJ # SIMD-0204: Slashable event verification
+turbRpTzBzDU6PJmWvRTbcJXXGxUs19CvQamUrRD9bN # enable turbine extended fanout experiments #
+zk1snxsc6Fh3wsGNbbHAJNHiJoYgF29mMnTSusGx5EJ # enable Zk Token proof program and syscalls
+zkNLP7EQALfC1TYeB3biDU7akDckj8iPkvh9y2Mt2K3 # enable Zk Token proof program transfer with fee
+zkiTNuzBKxrCLMKehzuQeKZyLtX2yvFcEKMML8nExU8 # Enable zk token proof program to read proof from accounts instead of instruction data #34750
+Ftxb3ZKq7aNqgxDBbP7EonvR2RszZk9ctjdsTX38kQaz # SIMD-0437-3: Set lamports per byte to 2575

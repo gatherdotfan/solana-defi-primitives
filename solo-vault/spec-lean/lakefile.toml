@@ -1,5 +1,0 @@
-name = "SoloVault"
-version = "0.1.0"
-defaultTargets = ["SoloVault"]
-[[lean_lib]]
-name = "SoloVault"

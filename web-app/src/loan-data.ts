@@ -1,43 +1,48 @@
+import { address, type Address, type Instruction } from "@solana/kit";
+import { SYSTEM } from "./solana";
+import { BrowsingOnly, DevnetRpc, safeLamports, type Account } from "./rpc";
 import {
-  address,
-  getBase58Encoder,
-  signature,
-  type Address,
-  type Instruction,
-} from "@solana/kit";
-import { SYSTEM } from "./vault";
-import { DevnetRpc, safeLamports, type Account } from "./rpc";
-import {
-  fee,
-  money,
   LOAN,
-  USDC,
+  LOAN_SIZE,
+  SOL_COIN,
   TOKEN,
-  RECOVERY,
+  TOKEN_SIZE,
+  TREASURY,
+  USDC,
+  USDC_COIN,
+  acceptOffer,
   ata,
-  repaymentPda,
-  loanPda,
-  dataOf,
+  cancelOffer,
   check,
+  claimLoan,
+  createAta,
+  createOffer,
+  dataOf,
   decodeLoan,
-  tokenAccount,
-  creationTerms,
+  endOf,
+  ended,
+  fee,
+  loanPda,
+  makerLocks,
+  money,
+  opposite,
+  payOut,
+  programErrors,
+  refundDeposit,
+  repayLoan,
+  takerLocks,
   termBytes,
-  buildLoan,
-  idempotent,
-  party,
-  maxTime,
-  validateTerms,
+  tokenState,
+  validateNewTerms,
+  type Amount,
+  type Asset,
   type Loan,
-  type Terms,
-  type Op,
   type Target,
+  type Terms,
+  type TokenState,
 } from "./loan-wire";
 
 const clock = address("SysvarC1ock11111111111111111111111111111111");
-export async function chainTime(rpc: DevnetRpc) {
-  return decodeClock(await rpc.account(clock));
-}
 function decodeClock(account: Account | null) {
   const d = dataOf(
     account,
@@ -47,306 +52,470 @@ function decodeClock(account: Account | null) {
   );
   return new DataView(d.buffer).getBigInt64(32, true);
 }
-export function eligible(l: Loan, payer: Address, now: bigint): Op[] {
-  const t = l.terms;
-  if (!t) return [];
-  if (l.phase === "Open") {
-    if (now >= t.deadline) return ["expire"];
-    if (payer === l.borrower) return ["cancel"];
-    if (
-      party(payer) &&
-      (t.allowed === SYSTEM || payer === t.allowed) &&
-      now + t.duration <= maxTime
-    )
-      return ["fund"];
-  }
-  if (l.phase === "Active") {
-    if (now >= l.maturity) return ["claim"];
-    if (payer !== l.lender) return ["repay"];
-  }
-  return [];
+
+// finish: every payout that can work now, then the refund, in one transaction.
+export type Op =
+  | "create"
+  | "cancel"
+  | "accept"
+  | "repay"
+  | "claim"
+  | "finish"
+  | "payUsdc"
+  | "paySol"
+  | "refund";
+
+export function roleOf(l: Loan, wallet: string) {
+  const roles: ("Borrower" | "Lender")[] = [];
+  // An open or cancelled offer has no borrower and no lender yet, only a maker.
+  if (l.phase === "Open" || l.phase === "Cancelled") return roles;
+  if (wallet && l.borrower === wallet) roles.push("Borrower");
+  if (wallet && l.lender === wallet) roles.push("Lender");
+  return roles;
 }
-export async function discover(
-  rpc: DevnetRpc,
-  wallet?: Address,
-  offers = false,
-) {
-  await rpc.assertDevnet(LOAN);
-  const groups = wallet
-    ? offers
-      ? [[{ dataSize: 224 }, { memcmp: { offset: 160, bytes: wallet } }]]
-      : [224, 144].flatMap((dataSize) =>
-          [16, 48].map((offset) => [
-            { dataSize },
-            { memcmp: { offset, bytes: wallet } },
-          ]),
-        )
-    : [
-        [
-          { dataSize: 224 },
-          { memcmp: { offset: 9, bytes: "1" } },
-          { memcmp: { offset: 160, bytes: SYSTEM } },
-        ],
-      ];
-  const [now, ...sets] = await Promise.all([
-    chainTime(rpc),
-    ...groups.map((filters) =>
-      rpc.call<{ pubkey: string; account: Account }[]>("getProgramAccounts", [
-        LOAN,
-        { commitment: "confirmed", encoding: "base64", filters },
-      ]),
-    ),
-  ]);
-  const loans = await Promise.all(
-    [...new Map(sets.flat().map((r) => [r.pubkey, r.account])).entries()].map(
-      ([key, a]) => decodeLoan(address(key), a),
-    ),
-  );
-  for (const l of loans)
-    check(
-      wallet
-        ? offers
-          ? l.terms?.allowed === wallet
-          : l.borrower === wallet || l.lender === wallet
-        : l.phase === "Open" && l.terms?.allowed === SYSTEM,
-      "Devnet returned an unrelated loan.",
-    );
+// Actions that decide something. Payouts are listed by outstanding().
+export function eligible(l: Loan, wallet: Address, now: bigint): Op[] {
+  if (l.phase === "Open") return [l.maker === wallet ? "cancel" : "accept"];
+  if (l.phase !== "Active") return [];
+  // A late repayment works until the lender claims. The lender has no reason to repay itself.
+  if (l.lender !== wallet || l.borrower === wallet)
+    return l.lender === wallet && now >= l.deadline
+      ? ["repay", "claim"]
+      : ["repay"];
+  return now >= l.deadline ? ["claim"] : [];
+}
+
+// Search results of one server can be old or incomplete. Ask both, take every
+// address that either one knows, then read the accounts themselves.
+type Found = { rows?: [Address, Account][]; error?: unknown };
+async function search(rpc: DevnetRpc, filters: unknown[]) {
+  const ask = async (server: DevnetRpc): Promise<Found> => {
+    try {
+      const rows = await server.call<{ pubkey: string; account: Account }[]>(
+        "getProgramAccounts",
+        [LOAN, { commitment: "confirmed", encoding: "base64", filters }],
+      );
+      return { rows: rows.map((r) => [address(r.pubkey), r.account]) };
+    } catch (error) {
+      return { error };
+    }
+  };
+  const second = rpc.witness && ask(rpc.witness);
+  const main = await ask(rpc);
+  let other = main;
+  if (second) {
+    // A slow second server must not hold back the list for long.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<Found>((resolve) => {
+      if (main.rows) timer = setTimeout(() => resolve({}), 2500);
+    });
+    other = await Promise.race([second, late]);
+    clearTimeout(timer);
+  }
+  if (!main.rows && !other.rows) throw main.error;
   return {
-    now,
-    loans: loans.filter((l) =>
-      offers
-        ? l.phase === "Open" && l.terms!.deadline > now && l.borrower !== wallet
-        : wallet || l.terms!.deadline > now,
-    ),
+    rows: [...(main.rows ?? []), ...(other === main ? [] : (other.rows ?? []))],
+    // Without a configured second server there is nothing to wait for.
+    complete:
+      !!main.rows && (!!other.rows || other.error instanceof BrowsingOnly),
   };
 }
-export function unchanged(previous: Loan, current: Loan) {
-  const before = previous.terms && termBytes(previous.terms);
-  const after = current.terms && termBytes(current.terms);
+export async function discover(rpc: DevnetRpc, wallet?: Address) {
+  await rpc.assertDevnet(LOAN);
+  const size = { dataSize: LOAN_SIZE };
+  const groups = wallet
+    ? [47, 79].map((offset) => [size, { memcmp: { offset, bytes: wallet } }])
+    : // Phase 1, open. "2" is the byte 1 in base58.
+      [[size, { memcmp: { offset: 0, bytes: "2" } }]];
+  const found = await Promise.all(groups.map((g) => search(rpc, g)));
+  const known = new Map(found.flatMap((f) => f.rows).reverse());
+  const keys = [...known.keys()];
+  // Offers stay open until they are cancelled, so this list can become very
+  // long. Then the search result is enough: the loan page reads the live state.
+  const live = !!wallet || keys.length <= 100;
+  // The app server accepts at most 20 accounts in one request.
+  const batches: Address[][] = [];
+  for (let i = 0; live && i < keys.length; i += 20)
+    batches.push(keys.slice(i, i + 20));
+  const [now, rent, ...accounts] = await Promise.all([
+    rpc.account(clock).then(decodeClock),
+    wallet ? rpc.reserve(LOAN_SIZE) : 0n,
+    ...batches.map((batch) => rpc.accounts(batch)),
+  ]);
+  const current = live ? accounts.flat() : [...known.values()];
+  check(current.length === keys.length, "Loan status unavailable.");
+  // One strange account must never hide all the other loans.
+  const decoded = await Promise.all(
+    keys.map((key, i) => decodeLoan(key, current[i]).catch(() => undefined)),
+  );
+  const loans = decoded.filter(
+    (l) =>
+      l !== undefined &&
+      (wallet
+        ? l.maker === wallet || l.borrower === wallet || l.lender === wallet
+        : l.phase === "Open"),
+  ) as Loan[];
+  // rent: what a finished receipt keeps. complete: every server has answered.
+  return { now, loans, rent, complete: found.every((f) => f.complete) };
+}
+
+export function unchanged(previous: Target, current: Loan) {
+  const before = termBytes(previous.terms);
+  const after = termBytes(current.terms);
   check(
     previous.address === current.address &&
       previous.id === current.id &&
-      previous.borrower === current.borrower &&
-      previous.principalAsset === current.principalAsset &&
-      previous.collateralAsset === current.collateralAsset &&
-      previous.phase === current.phase &&
-      previous.lender === current.lender &&
-      previous.rentPayer === current.rentPayer &&
-      previous.pending === current.pending &&
-      previous.refund === current.refund &&
-      previous.maturity === current.maturity &&
-      (before ? after && before.every((b, i) => b === after[i]) : !after),
+      previous.maker === current.maker &&
+      before.every((b, i) => b === after[i]) &&
+      (!("phase" in previous) ||
+        ((previous as Loan).phase === current.phase &&
+          previous.borrower === current.borrower &&
+          previous.lender === current.lender &&
+          (previous as Loan).deadline === current.deadline)),
     "Loan changed since you opened it. Refresh and review the new state.",
   );
 }
+
+// The loan, the clock and the USDC account of the loan, from one confirmed bank.
 export async function readLoan(rpc: DevnetRpc, key: Address) {
   await rpc.assertDevnet(LOAN);
-  // Read both from one confirmed bank so a pre-repayment loan cannot be
-  // paired with a post-maturity clock from a different slot.
-  const snapshot = await rpc.accounts([key, clock]);
-  check(snapshot.length === 2, "Loan status unavailable.");
+  const custody = await ata(key);
+  const snapshot = await rpc.accounts([key, clock, custody]);
+  check(snapshot.length === 3, "Loan status unavailable.");
   return {
     loan: await decodeLoan(key, snapshot[0]),
     now: decodeClock(snapshot[1]),
+    custody: {
+      ...tokenState(snapshot[2], key),
+      lamports: safeLamports(snapshot[2]?.lamports ?? 0),
+    },
   };
 }
-const empty = (a: Account | null) =>
-  !a || (a.owner === SYSTEM && !a.executable && a.data[0] === "");
-export type Maintenance = {
-  op: Op;
-  amount: bigint;
-  destination: Address;
-  token: boolean;
-  source: Address;
+export type Custody = Awaited<ReturnType<typeof readLoan>>["custody"];
+export type Payout = { op: Op; coin: Asset; amount: bigint; to: Address };
+// The payout of an empty USDC account only closes it, so that the deposit can follow.
+export const closesOnly = (p: Payout) => p.op === "payUsdc" && !p.amount;
+export type Outstanding = {
+  // Everything that still has to be sent, in the order USDC, SOL, refund.
+  items: Payout[];
+  // The part that cannot work now, with the reason in simple words.
+  blocked: Partial<Record<Op, string>>;
+  // The USDC receiver needs a new USDC account first, at this cost for the sender.
+  createFor?: Address;
+  createCost: bigint;
 };
-export async function maintenance(rpc: DevnetRpc, l: Loan) {
-  const L = l.address,
-    H = await repaymentPda(L),
-    keys = await Promise.all([ata(L), ata(H)]);
-  const [rent, tokenRent, accounts] = await Promise.all([
-    rpc.reserve(l.terms ? 224 : 144),
-    rpc.reserve(165),
-    rpc.accounts(keys),
-  ]);
-  check(
-    accounts.length === keys.length,
-    "Incomplete custody account response.",
-  );
-  const items: Maintenance[] = [],
-    warnings: string[] = [];
-  if (l.refund)
-    items.push({
-      op: "refund",
-      amount: l.refund,
-      destination: l.rentPayer,
-      source: L,
-      token: false,
-    });
-  if (l.pending)
-    items.push({
-      op: "deliver",
-      amount: l.pending,
-      destination: await ata(l.lender),
-      source: keys[1],
-      token: true,
-    });
-  const spare =
-    l.balance -
-    rent -
-    l.refund -
-    (l.collateralAsset ? 0n : (l.terms?.collateral ?? 0n));
-  if (spare > 0n)
-    items.push({
-      op: "sweepSol",
-      amount: spare,
-      source: L,
-      destination: RECOVERY,
-      token: false,
-    });
-  for (const [i, account] of accounts.entries()) {
-    if (!account || empty(account)) continue;
-    const reserved = i
-      ? l.pending
-      : l.collateralAsset
-        ? (l.terms?.collateral ?? 0n)
-        : 0n;
-    try {
-      const { amount } = tokenAccount(account, i ? H : L, true);
-      check(amount >= reserved);
-      if (amount > reserved)
-        items.push({
-          op: i ? "sweepPayment" : "sweepCollateral",
-          source: keys[i],
-          amount: amount - reserved,
-          destination: await ata(RECOVERY),
-          token: true,
-        });
-      if (!amount && !reserved) {
-        const proceeds = safeLamports(account.lamports);
-        items.push({
-          op: i ? "closePayment" : "closeCollateral",
-          amount: proceeds < tokenRent ? proceeds : tokenRent,
-          source: keys[i],
-          destination: l.rentPayer,
-          token: false,
-        });
-      }
-    } catch {
-      warnings.push(
-        (i ? "Repayment" : "Collateral") +
-          " custody is unavailable. Check its token state before proceeding.",
-      );
-    }
-  }
-  return { items, warnings };
+
+const troubles = {
+  frozen: "is frozen by the issuer of USDC",
+  foreign: "now belongs to somebody else",
+  invalid: "cannot be read",
+};
+function trouble(state: TokenState) {
+  return state.status === "ok" || state.status === "missing"
+    ? undefined
+    : troubles[state.status];
 }
-export async function newLoan(
+
+export async function outstanding(
   rpc: DevnetRpc,
-  payer: Address,
-  values: Omit<Terms, "id">,
-) {
+  l: Loan,
+  custody: Custody,
+): Promise<Outstanding> {
+  const items: Payout[] = [];
+  const blocked: Outstanding["blocked"] = {};
+  if (!ended(l)) return { items, blocked, createCost: 0n };
+  const usdc = endOf(l, USDC_COIN);
+  const sol = endOf(l, SOL_COIN);
+  const [rent, empty, accounts] = await Promise.all([
+    rpc.reserve(LOAN_SIZE),
+    l.solOwed ? rpc.reserve(0) : 0n,
+    rpc.accounts([await ata(usdc.to), sol.to]),
+  ]);
+  check(accounts.length === 2, "Payout status unavailable.");
+  const target = tokenState(accounts[0], usdc.to);
+  let createFor: Address | undefined;
+  let createCost = 0n;
+  // USDC that arrives after the payout can be paid out again, to the same person.
+  const open = custody.status !== "missing";
+  if (open) {
+    items.push({
+      op: "payUsdc",
+      coin: USDC_COIN,
+      amount: custody.amount,
+      to: usdc.to,
+    });
+    if (custody.status !== "ok")
+      blocked.payUsdc =
+        "The USDC account of this loan " +
+        (trouble(custody) ?? "cannot be read") +
+        ". The USDC stays inside until that changes.";
+    else if (custody.amount && target.status !== "ok") {
+      if (target.status === "missing") {
+        createFor = usdc.to;
+        createCost =
+          (await rpc.reserve(TOKEN_SIZE)) -
+          safeLamports(accounts[0]?.lamports ?? 0);
+      } else
+        blocked.payUsdc =
+          "The receiver’s USDC account " +
+          trouble(target) +
+          ". The USDC waits here until that is repaired.";
+    }
+  } else if (!l.usdcPaid)
+    blocked.refund =
+      "The USDC account of this loan is missing. Refresh and try again.";
+  if (l.solOwed)
+    items.push({
+      op: "paySol",
+      coin: SOL_COIN,
+      amount: l.solOwed,
+      to: sol.to,
+    });
+  // After one USDC payout the program allows the refund, also when later USDC is stuck.
+  const stuck = !!blocked.payUsdc && l.usdcPaid;
+  const spare =
+    l.balance + (open && !stuck ? custody.lamports : 0n) - l.solOwed - rent;
+  if (spare > 0n)
+    items.push({ op: "refund", coin: SOL_COIN, amount: spare, to: l.maker });
+  if (blocked.payUsdc && !stuck)
+    blocked.refund =
+      "The deposit can only be withdrawn after the USDC has left the loan.";
+  // The network refuses to leave a wallet with less than a small minimum.
+  const missing = empty - safeLamports(accounts[1]?.lamports ?? 0) - l.solOwed;
+  const helps = sol.to === l.maker && !blocked.refund && spare >= missing;
+  if (l.solOwed && missing > 0n && !helps) {
+    blocked.paySol = `The receiver’s wallet is almost empty and this amount is too small for it. Send it at least ${money(missing, SOL_COIN)} first.`;
+    blocked.refund ??=
+      "The deposit can only be withdrawn after the SOL has left the loan.";
+  }
+  return { items, blocked, createFor, createCost };
+}
+
+export async function newLoan(rpc: DevnetRpc, maker: Address, terms: Terms) {
   await rpc.assertDevnet(LOAN);
+  validateNewTerms(terms);
   for (let attempt = 0; attempt < 5; attempt++) {
-    const id = crypto.getRandomValues(new BigUint64Array(1))[0],
-      terms = { ...values, id };
-    validateTerms(terms, payer);
-    const [address] = await loanPda(payer, id);
+    const id = crypto.getRandomValues(new BigUint64Array(1))[0];
+    const [address] = await loanPda(maker, id);
     if (!(await rpc.account(address)))
       return {
         address,
-        borrower: payer,
-        rentPayer: payer,
-        lender: SYSTEM,
+        id,
+        maker,
         terms,
-        principalAsset: terms.principalAsset,
-        collateralAsset: terms.collateralAsset,
-      };
+        [terms.side]: maker,
+      } as Target;
   }
   throw Error("Could not allocate a new loan address. Try again.");
 }
+
+// What the connected wallet itself pays with this action, without deposits and fees.
+export function pays(op: Op, t: Terms): Amount | undefined {
+  if (op === "create") return makerLocks(t);
+  if (op === "accept") return takerLocks(t);
+  if (op === "repay") return { coin: t.coin, amount: t.repayment };
+}
+
 export async function planLoan(
   rpc: DevnetRpc,
   op: Op,
   payer: Address,
   target: Loan | Target,
-  shown?: Maintenance,
+  // Send repay or claim without the payout that normally travels with it.
+  alone = false,
 ) {
-  let state = target,
-    rent = 0n,
-    fallback = false,
-    maintenanceItem: Maintenance | undefined;
-  if (op === "create") {
-    const [now, reserve, existing] = await Promise.all([
-      chainTime(rpc),
-      rpc.reserve(224),
-      rpc.account(target.address),
-    ]);
-    check(!existing, "Loan address occupied. Review a new offer.");
-    check(
-      target.terms &&
-        target.terms.deadline > now &&
-        now + target.terms.duration <= maxTime,
-      "Use a future funding deadline and valid duration.",
-    );
-    rent = reserve;
-  } else {
-    check("phase" in target);
-    const { loan, now } = await readLoan(rpc, target.address);
-    unchanged(target, loan);
-    state = loan;
-    if (shown) {
-      const { items } = await maintenance(rpc, loan);
-      maintenanceItem = items.find((item) => item.op === op);
-      check(
-        maintenanceItem &&
-          maintenanceItem.amount === shown.amount &&
-          maintenanceItem.destination === shown.destination &&
-          maintenanceItem.source === shown.source,
-        "Balance or destination changed. Refresh before continuing.",
-      );
-    } else
-      check(
-        eligible(loan, payer, now).includes(op),
-        "This action is no longer available for this wallet or deadline. Refresh the loan.",
-      );
-    if (op === "repay" && loan.principalAsset) {
-      const a = await rpc.account(await ata(loan.lender));
-      if (a && !empty(a))
-        fallback = tokenAccount(a, loan.lender, false, true).wrong;
-    }
-  }
-  const { instruction, owners, H } = await buildLoan(
-    op,
-    state,
-    payer,
-    fallback,
-  );
+  let state: Loan | Target = target;
+  let rent = 0n,
+    stateRent = 0n;
   const instructions: Instruction[] = [];
-  const stateRent = rent;
-  if (owners.size) {
-    const [accounts, minimum] = await Promise.all([
-      rpc.accounts([USDC, ...owners.values()]),
-      rpc.reserve(165),
-    ]);
-    check(accounts.length === owners.size + 1);
+  const warnings: string[] = [];
+  const { terms: t } = target;
+  const L = target.address;
+  const U = await ata(L);
+  const own = await ata(payer);
+  let comfort: { coin: Asset; to: Address } | undefined;
+  let payouts: Payout[] = [];
+  // The other side, when this wallet would pay for its missing USDC account.
+  let paysFor: Address | undefined;
+
+  const token = async (owners: Address[]) => {
+    const keys = await Promise.all(owners.map(ata));
+    const accounts = await rpc.accounts([USDC, ...keys]);
+    check(accounts.length === keys.length + 1, "Account status unavailable.");
     const mint = dataOf(accounts[0], TOKEN, 82, "Invalid devnet USDC mint.");
     check(
       mint[44] === 6 && mint[45] === 1,
       "Unexpected devnet USDC mint configuration.",
     );
-    let i = 1;
-    for (const [owner, canonical] of owners) {
-      const a = accounts[i++];
-      if (a && !empty(a))
-        tokenAccount(a, owner, owner === state.address || owner === H);
-      else {
-        const topUp = minimum - safeLamports(a?.lamports ?? 0);
-        if (topUp > 0n) rent += topUp;
+    return owners.map((owner, i) => ({
+      ...tokenState(accounts[i + 1], owner),
+      lamports: safeLamports(accounts[i + 1]?.lamports ?? 0),
+    }));
+  };
+  const addAta = async (owner: Address, lamports: bigint) => {
+    const topUp = (await rpc.reserve(TOKEN_SIZE)) - lamports;
+    if (topUp > 0n) rent += topUp;
+    instructions.push(await createAta(payer, owner));
+  };
+  // Also when no USDC is needed now: the end of the loan can pay USDC to this wallet.
+  const usable = (s: TokenState, whose: string) =>
+    check(
+      !trouble(s),
+      `${whose} USDC account ${trouble(s)}. Use another wallet or repair the account first.`,
+    );
+
+  if (op === "create") {
+    validateNewTerms(t);
+    check(target.maker === payer, "Connect the wallet that makes this offer.");
+    const [existing, reserve, [mine, custody]] = await Promise.all([
+      rpc.account(L),
+      rpc.reserve(LOAN_SIZE),
+      token([payer, L]),
+    ]);
+    check(
+      !existing || (existing.owner === SYSTEM && existing.data[0] === ""),
+      "Loan address occupied. Review a new offer.",
+    );
+    usable(mine, "Your");
+    check(!trouble(custody), "Loan address unusable. Review a new offer.");
+    const present = safeLamports(existing?.lamports ?? 0);
+    if (reserve > present) rent += stateRent = reserve - present;
+    await addAta(L, custody.lamports);
+    instructions.push(await createOffer(target));
+  } else {
+    check("phase" in target, "Open the loan first.");
+    const { loan, now, custody } = await readLoan(rpc, L);
+    unchanged(target, loan);
+    state = loan;
+    if (op === "cancel" || op === "accept" || op === "repay" || op === "claim")
+      check(
+        eligible(loan, payer, now).includes(op),
+        "This action is no longer available for this wallet or deadline. Refresh the loan.",
+      );
+    if (op === "cancel") instructions.push(cancelOffer(loan));
+    else if (op === "accept") {
+      check(
+        custody.status === "ok",
+        "The USDC account of this offer " +
+          (trouble(custody) ?? "is missing") +
+          ". This offer cannot be used safely.",
+      );
+      const borrower = t.side === "borrower" ? loan.maker : payer;
+      const [mine, theirs, treasury] = await token([payer, borrower, TREASURY]);
+      usable(mine, "Your");
+      if (t.coin === USDC_COIN) {
+        check(
+          !trouble(theirs),
+          `The borrower’s USDC account ${trouble(theirs)}. This offer cannot be accepted now.`,
+        );
+        check(
+          treasury.status === "ok",
+          "The fee account is unavailable. This offer cannot be accepted now.",
+        );
+        if (theirs.status === "missing")
+          await addAta(borrower, theirs.lamports);
+      } else {
+        const [empty, wallets] = await Promise.all([
+          rpc.reserve(0),
+          rpc.accounts([borrower, TREASURY]),
+        ]);
+        const tooSmall = (i: number, gets: bigint) =>
+          gets && safeLamports(wallets[i]?.lamports ?? 0) + gets < empty;
+        check(
+          borrower === payer || !tooSmall(0, t.principal),
+          "The borrower’s wallet is almost empty and this loan is too small for it. This offer cannot be accepted now.",
+        );
+        check(
+          !tooSmall(1, fee(t.principal)),
+          "The fee wallet is almost empty and this fee is too small for it. This offer cannot be accepted now.",
+        );
       }
-      instructions.push(idempotent(payer, owner, canonical));
+      instructions.push(await acceptOffer(loan, payer));
+    } else if (op === "repay") {
+      check(loan.borrower);
+      const coin = opposite(t.coin);
+      let healthy = true;
+      const [theirs] = await token([loan.borrower]);
+      if (t.coin === USDC_COIN)
+        check(
+          custody.status === "ok",
+          "The USDC account of this loan " +
+            (trouble(custody) ?? "is missing") +
+            ". A repayment in USDC cannot work until that changes.",
+        );
+      else {
+        const problem =
+          custody.status !== "ok"
+            ? "The USDC account of this loan " +
+              (trouble(custody) ?? "is missing")
+            : trouble(theirs)
+              ? "The borrower’s USDC account " + trouble(theirs)
+              : undefined;
+        if (problem) {
+          healthy = false;
+          warnings.push(
+            problem +
+              ". You can still repay, but the USDC collateral stays stuck until that is repaired, possibly for ever.",
+          );
+        }
+      }
+      instructions.push(await repayLoan(loan, payer));
+      if (healthy && !alone) {
+        comfort = { coin, to: loan.borrower };
+        if (coin === USDC_COIN && theirs.status === "missing")
+          await addAta(loan.borrower, theirs.lamports);
+        instructions.push(await payOut(loan, coin, loan.borrower));
+      }
+    } else if (op === "claim") {
+      check(loan.lender);
+      const coin = opposite(t.coin);
+      const [mine] = await token([loan.lender]);
+      instructions.push(claimLoan(loan));
+      const healthy =
+        coin === SOL_COIN || (custody.status === "ok" && !trouble(mine));
+      if (!healthy)
+        warnings.push(
+          "The USDC cannot be paid out now. The claim still works, and the USDC waits for you inside the loan.",
+        );
+      if (healthy && !alone) {
+        comfort = { coin, to: loan.lender };
+        if (coin === USDC_COIN && mine.status === "missing")
+          await addAta(loan.lender, mine.lamports);
+        instructions.push(await payOut(loan, coin, loan.lender));
+      }
+    } else {
+      check(ended(loan), "This loan has not ended yet.");
+      const { items, blocked, createFor } = await outstanding(
+        rpc,
+        loan,
+        custody,
+      );
+      payouts = items.filter(
+        (i) => (op === "finish" || i.op === op) && !blocked[i.op],
+      );
+      if (op === "refund")
+        check(
+          loan.usdcPaid && !loan.solOwed,
+          "The deposit can only be withdrawn after everything else has left the loan.",
+        );
+      check(
+        payouts.length,
+        "Nothing is left to withdraw here. Refresh the loan.",
+      );
+      for (const item of payouts) {
+        if (item.op === "payUsdc" && createFor) {
+          const [receiver] = await token([createFor]);
+          await addAta(createFor, receiver.lamports);
+          if (createFor !== payer) paysFor = createFor;
+        }
+        instructions.push(
+          item.op === "refund"
+            ? refundDeposit(loan)
+            : await payOut(loan, item.coin, item.to),
+        );
+      }
     }
   }
-  instructions.push(instruction);
   return {
     op,
     payer,
@@ -354,31 +523,33 @@ export async function planLoan(
     instructions,
     rent,
     stateRent,
-    fallback,
-    maintenanceItem,
-    owners,
-    H,
+    warnings,
+    comfort,
+    payouts,
+    paysFor,
+    alone,
+    custody: U,
+    own,
   };
 }
+export type Plan = Awaited<ReturnType<typeof planLoan>>;
 
 // Revalidate the exact reviewed plan immediately before requesting a signature.
-// A changed destination, fallback mode or account-rent estimate needs new consent.
+// A changed destination, warning or deposit needs new consent.
 export async function revalidatePlan(
   rpc: DevnetRpc,
-  plan: Awaited<ReturnType<typeof planLoan>>,
+  plan: Plan,
   payer: Address,
 ) {
   check(payer === plan.payer, "Wallet changed. Review again.");
-  const current = await planLoan(
-    rpc,
-    plan.op,
-    payer,
-    plan.state,
-    plan.maintenanceItem,
-  );
+  const current = await planLoan(rpc, plan.op, payer, plan.state, plan.alone);
+  const amounts = (p: Plan) =>
+    p.payouts.map((i) => [i.op, i.amount, i.to].join()).join(";");
   check(
-    current.fallback === plan.fallback && current.rent === plan.rent,
-    "Payment destination or account rent changed. Refresh and review again.",
+    current.rent === plan.rent &&
+      current.warnings.join() === plan.warnings.join() &&
+      amounts(current) === amounts(plan),
+    "An amount, account or deposit changed. Refresh and review again.",
   );
   check(
     current.instructions.length === plan.instructions.length &&
@@ -400,129 +571,42 @@ export async function revalidatePlan(
   );
 }
 
-// Only successful finalized top-level creates matching this permanent receipt
-// are authoritative. Never reconstruct terms from transfers or receipt balances.
-type Tx = {
-  meta: {
-    err: unknown;
-    loadedAddresses?: { writable: string[]; readonly: string[] };
-  };
-  transaction: {
-    signatures: string[];
-    message: {
-      accountKeys: string[];
-      instructions: {
-        programIdIndex: number;
-        accounts: number[];
-        data: string;
-      }[];
-    };
-  };
-};
-export async function originalTerms(rpc: DevnetRpc, l: Loan) {
-  const history = await rpc.call<{ signature: string; err: unknown }[]>(
-    "getSignaturesForAddress",
-    [l.address, { limit: 50, commitment: "finalized" }],
-  );
-  for (const entry of history
-    .reverse()
-    .filter((row) => row.err === null)
-    .slice(0, 8)) {
-    const sig = signature(entry.signature);
-    const tx = await rpc.call<Tx | null>("getTransaction", [
-      sig,
-      {
-        commitment: "finalized",
-        encoding: "json",
-        maxSupportedTransactionVersion: 1,
-      },
-    ]);
-    if (!tx || tx.meta?.err !== null || tx.transaction.signatures[0] !== sig)
-      continue;
-    const m = tx.transaction.message,
-      loaded = tx.meta.loadedAddresses;
-    const keys = [
-      ...m.accountKeys,
-      ...(loaded?.writable ?? []),
-      ...(loaded?.readonly ?? []),
-    ];
-    for (const ix of m.instructions) {
-      if (keys[ix.programIdIndex] !== LOAN) continue;
-      const a = ix.accounts.map((i) => keys[i]);
-      if (
-        a[0] !== l.address ||
-        a[1] !== l.borrower ||
-        a[2] !== l.rentPayer ||
-        a[3] !== SYSTEM
-      )
-        continue;
-      const data = Uint8Array.from(getBase58Encoder().encode(ix.data));
-      if (data[0] !== 0) continue;
-      const t = creationTerms(data, l.borrower);
-      check(
-        t.id === l.id &&
-          t.principalAsset === l.principalAsset &&
-          t.collateralAsset === l.collateralAsset &&
-          (!l.pending || t.repayment === l.pending) &&
-          (l.lender === SYSTEM ||
-            t.allowed === SYSTEM ||
-            t.allowed === l.lender),
-      );
-      return { terms: t, signature: sig };
-    }
-  }
+// The number alone says nothing. Check which program reported it.
+export function programError(err: unknown, instructions: Instruction[]) {
+  const detail = (err as { InstructionError?: [number, unknown] } | null)
+    ?.InstructionError;
+  if (!Array.isArray(detail)) return;
+  const [index, reason] = detail;
+  const code = (reason as { Custom?: number } | null)?.Custom;
+  if (instructions[index]?.programAddress !== LOAN || code === undefined)
+    return;
+  return programErrors[code];
 }
 
-// v1 resource estimation can fail inside prepare(), before the final simulation.
-// Give both paths the same actionable message without exposing program logs.
-export async function simulateLoan(
-  rpc: DevnetRpc,
-  plan: Awaited<ReturnType<typeof planLoan>>,
-  version: 0 | 1,
-) {
-  const terms = plan.state.terms;
-  const required = !terms
-    ? 0n
-    : plan.op === "fund" && terms.principalAsset === 1
-      ? terms.principal + fee(terms.principal)
-      : plan.op === "repay" && terms.principalAsset === 1
-        ? terms.repayment
-        : plan.op === "create" && terms.collateralAsset === 1
-          ? terms.collateral
-          : 0n;
-  if (required) {
-    const source = await rpc.account(await ata(plan.payer));
-    const available =
-      !source || empty(source) ? 0n : tokenAccount(source, plan.payer).amount;
-    if (available < required) {
-      const action =
-        plan.op === "fund"
-          ? "Funding"
-          : plan.op === "repay"
-            ? "Repayment"
-            : "Collateral";
-      throw new Error(
-        `Not enough devnet USDC. ${action} needs ${money(required, 1)}${plan.op === "fund" ? ", including the origination fee" : ""}. Add ${money(required - available, 1)} to the connected wallet and try again. Nothing was sent.`,
-      );
-    }
-  }
-  const failure = () => {
-    const t = plan.state.terms;
-    const requirement = !t
-      ? ""
-      : plan.op === "fund"
-        ? `Funding requires ${money(t.principal + fee(t.principal), t.principalAsset)} (principal plus origination fee). `
-        : plan.op === "create"
-          ? `Creation requires ${money(t.collateral, t.collateralAsset)} collateral. `
-          : plan.op === "repay"
-            ? `Repayment requires ${money(t.repayment, t.principalAsset)}. `
-            : "";
-    return new Error(
-      "Simulation failed. Nothing was sent. " +
-        requirement +
-        "Keep enough SOL for account rent and network fees. Check this wallet’s available funds, USDC account status and the loan deadline, then retry.",
+export async function simulateLoan(rpc: DevnetRpc, plan: Plan, version: 0 | 1) {
+  const need = pays(plan.op, plan.state.terms);
+  if (need?.coin === USDC_COIN && need.amount) {
+    const [source] = await rpc.accounts([plan.own]);
+    const mine = tokenState(source, plan.payer);
+    check(
+      !trouble(mine),
+      `Your USDC account ${trouble(mine)}. ${plan.op === "repay" ? "Repay from another wallet. Anyone can repay this loan." : "Use another wallet."} Nothing was sent.`,
     );
-  };
+    const { amount } = mine;
+    if (amount < need.amount)
+      throw new Error(
+        `Not enough devnet USDC. This needs ${money(need.amount, 1)}${plan.op !== "repay" && plan.state.terms.coin === USDC_COIN ? ", including the 1% fee" : ""}. Add ${money(need.amount - amount, 1)} to the connected wallet and try again. Nothing was sent.`,
+      );
+  }
+  const failure = (err?: unknown) =>
+    new Error(
+      "Simulation failed. Nothing was sent. " +
+        (programError(err, plan.instructions) ??
+          (need?.amount
+            ? `This needs ${money(need.amount, need.coin)}. `
+            : "") +
+            "Keep enough SOL for deposits and network fees. Check the wallet’s balance and the state of the loan, then retry."),
+    );
   let prepared;
   try {
     prepared = await rpc.prepare(plan.payer, plan.instructions, version, LOAN);
@@ -535,6 +619,25 @@ export async function simulateLoan(
     throw error;
   }
   const simulated = await rpc.simulate(prepared.transaction, false);
-  if (simulated.err !== null) throw failure();
+  if (simulated.err !== null) throw failure(simulated.err);
   return { prepared, simulated };
+}
+
+// Repay and claim must never depend on a payout. If the comfortable form does
+// not work now, use the action alone.
+export async function planSafely(
+  rpc: DevnetRpc,
+  op: Op,
+  payer: Address,
+  target: Loan | Target,
+  alone = false,
+) {
+  const plan = await planLoan(rpc, op, payer, target, alone);
+  if (!plan.comfort) return plan;
+  try {
+    await simulateLoan(rpc, plan, 0);
+    return plan;
+  } catch {
+    return planLoan(rpc, op, payer, target, true);
+  }
 }

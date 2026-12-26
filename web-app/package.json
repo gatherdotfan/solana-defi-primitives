@@ -1,5 +1,5 @@
 {
-  "name": "solo-vault-devnet-web",
+  "name": "solo-loan-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -16,20 +16,14 @@
     "release:manifest": "node scripts/release-manifest.mjs",
     "test:browser": "node --import tsx --test tests/browser.mjs && npm run test:loan-evidence",
     "test:loan:devnet-readonly": "tsx scripts/loan-devnet-readonly.ts",
-    "index": "tsx scripts/chain/cli.ts",
-    "index:serve": "tsx scripts/chain/serve.ts",
-    "test:index": "tsx --test scripts/chain/integration.ts",
-    "index:compare": "tsx scripts/chain/compare.ts",
     "build:verify": "tsc --noEmit && vite build --mode program-evidence",
-    "build:loan-evidence": "tsc --noEmit && vite build --mode loan-evidence",
     "test:loan-evidence": "node --import tsx --test tests/loan-evidence-browser.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",
     "@solana/kit": "8.7.0",
     "@wallet-standard/app": "1.1.1",
-    "@wallet-standard/base": "1.1.1",
-    "postgres": "4.3.0"
+    "@wallet-standard/base": "1.1.1"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

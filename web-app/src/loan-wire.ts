@@ -7,78 +7,79 @@ import {
   type Address,
   type Instruction,
 } from "@solana/kit";
-import { SYSTEM, MAX_U64, u64 } from "./vault";
+import { SYSTEM, MAX_U64, u64 } from "./solana";
 import { base64Bytes, safeLamports, type Account } from "./rpc";
 
-export const LOAN = address("62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV");
+// Fixed devnet addresses. Never take them from a loan or a transaction.
+export const LOAN = address("8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K");
+export const TREASURY = address("7UYjvyr5D4yK1Lsbwbee8mDFymchmQpifoWpDJjSFzE5");
 export const USDC = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
-export const REVENUE = address("BDk5QyqqhvhJXiKT1TLso6GcbR2GkAvs3QrAqdwquBE8");
-export const RECOVERY = address("8mW43yiChJHuK8EUvMpxDiayR8FhGdnGWKFV3DZMpyVA");
 export const TOKEN = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+export const LOAN_SIZE = 129;
+export const TOKEN_SIZE = 165;
+
 const bytes = (a: Address) => getAddressEncoder().encode(a);
-const utf8 = new TextEncoder();
 const key = (d: Uint8Array, i: number) =>
   getAddressDecoder().decode(d.slice(i, i + 32));
 const view = (d: Uint8Array) =>
   new DataView(d.buffer, d.byteOffset, d.byteLength);
-export const loanPda = (b: Address, id: bigint) =>
+
+export const loanPda = (maker: Address, id: bigint) =>
   getProgramDerivedAddress({
     programAddress: LOAN,
-    seeds: [utf8.encode("solo-loan"), bytes(b), u64(id)],
+    seeds: [new TextEncoder().encode("loan"), bytes(maker), u64(id)],
   });
-export const repaymentPda = async (l: Address) =>
-  (
-    await getProgramDerivedAddress({
-      programAddress: LOAN,
-      seeds: [utf8.encode("repayment"), bytes(l)],
-    })
-  )[0];
-export const ata = async (a: Address) =>
+export const ata = async (owner: Address) =>
   (
     await getProgramDerivedAddress({
       programAddress: ATA,
-      seeds: [bytes(a), bytes(TOKEN), bytes(USDC)],
+      seeds: [bytes(owner), bytes(TOKEN), bytes(USDC)],
     })
   )[0];
 
 export type Asset = 0 | 1;
+export const SOL_COIN: Asset = 0;
+export const USDC_COIN: Asset = 1;
 export const symbols = ["SOL", "USDC"] as const;
+export const opposite = (a: Asset): Asset => (a ? 0 : 1);
+
+// side: who made the offer. coin: what is borrowed; the collateral is the other one.
 export type Terms = {
-  id: bigint;
-  principalAsset: Asset;
-  collateralAsset: Asset;
+  side: "borrower" | "lender";
+  coin: Asset;
   principal: bigint;
   collateral: bigint;
   repayment: bigint;
-  deadline: bigint;
   duration: bigint;
-  allowed: Address;
 };
 export const phases = [
   "Open",
   "Active",
-  "Cancelled",
-  "Expired",
   "Repaid",
   "Defaulted",
+  "Cancelled",
 ] as const;
-export type Loan = Pick<Terms, "id" | "principalAsset" | "collateralAsset"> & {
+export type Phase = (typeof phases)[number];
+export type Target = {
   address: Address;
-  bump: number;
-  phase: (typeof phases)[number];
-  borrower: Address;
-  lender: Address;
-  rentPayer: Address;
-  balance: bigint;
-  terms?: Terms;
-  activation: bigint;
-  maturity: bigint;
-  ended: bigint;
-  refund: bigint;
-  pending: bigint;
-  topUp: bigint;
+  id: bigint;
+  maker: Address;
+  terms: Terms;
+  // Unknown while nobody has accepted, and after a cancel.
+  borrower?: Address;
+  lender?: Address;
 };
+export type Loan = Target & {
+  bump: number;
+  phase: Phase;
+  deadline: bigint;
+  ended: bigint;
+  solOwed: bigint;
+  usdcPaid: boolean;
+  balance: bigint;
+};
+
 export function check(
   ok: unknown,
   reason = "Invalid Solo Loan account.",
@@ -107,73 +108,61 @@ export function money(value: bigint, asset: Asset) {
   const f = s.slice(-digits).replace(/0+$/, "");
   return s.slice(0, -digits) + (f ? "." + f : "") + " " + symbols[asset];
 }
-export function fee(n: bigint) {
-  const f = (n + 99n) / 100n;
+export function fee(principal: bigint) {
+  const f = (principal + 99n) / 100n;
   check(
-    n > 0n && n + f <= MAX_U64,
-    "Principal plus the lender fee must fit in 64 bits.",
+    principal >= 0n && principal + f <= MAX_U64,
+    "The borrowed amount plus the lender fee must fit in 64 bits.",
   );
   return f;
 }
-export const party = (a: Address) =>
-  a !== SYSTEM && a !== REVENUE && a !== RECOVERY;
-export const maxTime = (1n << 63n) - 1n;
-function asset(n: number): Asset {
-  check(n === 0 || n === 1, "Unsupported loan asset.");
-  return n;
-}
-export function validateTerms(t: Terms, b: Address) {
+
+export type Amount = { coin: Asset; amount: bigint };
+const lenderLocks = (t: Terms): Amount => ({
+  coin: t.coin,
+  amount: t.principal + fee(t.principal),
+});
+const borrowerLocks = (t: Terms): Amount => ({
+  coin: opposite(t.coin),
+  amount: t.collateral,
+});
+export const makerLocks = (t: Terms) =>
+  t.side === "borrower" ? borrowerLocks(t) : lenderLocks(t);
+export const takerLocks = (t: Terms) =>
+  t.side === "borrower" ? lenderLocks(t) : borrowerLocks(t);
+
+// Own limits of this app for a new offer. The program itself does not judge terms.
+export const MAX_DURATION = 365n * 86400n;
+export function validateNewTerms(t: Terms) {
   fee(t.principal);
-  asset(t.principalAsset);
-  asset(t.collateralAsset);
   check(
-    t.collateral > 0n &&
-      t.repayment > 0n &&
-      t.duration > 0n &&
-      t.duration <= maxTime &&
-      t.deadline > 0n &&
-      t.deadline <= maxTime,
-    "Invalid loan amounts or dates.",
+    t.principal > 0n &&
+      t.collateral > 0n &&
+      t.collateral <= MAX_U64 &&
+      t.repayment >= t.principal &&
+      t.repayment <= MAX_U64,
+    "Invalid loan amounts.",
   );
   check(
-    party(b) && (t.allowed === SYSTEM || (party(t.allowed) && t.allowed !== b)),
-    "Check the borrower and lender. They must be distinct and cannot be treasuries.",
+    t.duration > 0n && t.duration <= MAX_DURATION,
+    "Choose a time to repay between 1 second and 365 days.",
   );
 }
+
 export function termBytes(t: Terms) {
+  const duration = new Uint8Array(4);
+  check(t.duration >= 0n && t.duration <= 0xffffffffn, "Invalid duration.");
+  view(duration).setUint32(0, Number(t.duration), true);
   return Uint8Array.of(
-    ...u64(t.id),
-    t.principalAsset,
-    t.collateralAsset,
+    t.side === "borrower" ? 0 : 1,
+    t.coin,
     ...u64(t.principal),
     ...u64(t.collateral),
     ...u64(t.repayment),
-    ...u64(t.deadline),
-    ...u64(t.duration),
-    ...bytes(t.allowed),
+    ...duration,
   );
 }
-export function creationTerms(d: Uint8Array, b: Address) {
-  check(
-    d.length === 85 &&
-      d[0] === 0 &&
-      ((d[83] === 0 && d[84] === 0) || d[83] === 1),
-  );
-  const v = view(d);
-  const t = {
-    id: v.getBigUint64(1, true),
-    principalAsset: asset(d[9]),
-    collateralAsset: asset(d[10]),
-    principal: v.getBigUint64(11, true),
-    collateral: v.getBigUint64(19, true),
-    repayment: v.getBigUint64(27, true),
-    deadline: v.getBigInt64(35, true),
-    duration: v.getBigInt64(43, true),
-    allowed: key(d, 51),
-  };
-  validateTerms(t, b);
-  return t;
-}
+
 export function dataOf(
   a: Account | null,
   owner: Address,
@@ -192,137 +181,118 @@ export async function decodeLoan(
   address: Address,
   a: Account | null,
 ): Promise<Loan> {
-  check(
-    a && a.owner === LOAN && a.executable === false && a.data[1] === "base64",
-    "No valid devnet loan at this address.",
+  const d = dataOf(
+    a,
+    LOAN,
+    LOAN_SIZE,
+    "No loan of Solo Loan v2 was found at this address. Loans of the earlier test program are not shown here.",
   );
-  const d = base64Bytes(a.data[0]),
-    live = d.length === 224;
-  check(
-    (live || d.length === 144) &&
-      new TextDecoder().decode(d.slice(0, 8)) ===
-        (live ? "SOLOLOAN" : "SOLOEND1") &&
-      d[9] <= 5 &&
-      d[9] < 2 === live &&
-      !d.slice(12, 16).some(Boolean),
-  );
-  const v = view(d),
-    u = (i: number) => v.getBigUint64(i, true),
-    time = (i: number) => v.getBigInt64(i, true);
-  const borrower = key(d, 16),
-    lender = key(d, 48),
-    id = u(80),
-    rentPayer = key(d, live ? 192 : 96);
-  const [pda, bump] = await loanPda(borrower, id);
-  check(address === pda && bump === d[8], "Loan address or bump mismatch.");
-  check(
-    party(borrower) &&
-      borrower !== address &&
-      lender !== address &&
-      rentPayer !== SYSTEM &&
-      rentPayer !== address,
-  );
-  check(
-    [1, 4, 5].includes(d[9])
-      ? party(lender) && lender !== borrower
-      : lender === SYSTEM,
-  );
-  const l: Loan = {
+  // Anybody can create an account of zeros that belongs to the program.
+  check(d[0] >= 1 && d[0] <= 5 && d[1] <= 1 && d[2] <= 1 && d[128] <= 1);
+  const v = view(d);
+  const u = (i: number) => v.getBigUint64(i, true);
+  const phase = phases[d[0] - 1];
+  const first = key(d, 47),
+    second = key(d, 79);
+  const side = d[1] ? "lender" : "borrower";
+  const maker = side === "borrower" ? first : second;
+  const id = u(111);
+  const [pda, bump] = await loanPda(maker, id);
+  check(address === pda && bump === d[119], "Loan address or bump mismatch.");
+  const matched =
+    phase === "Active" || phase === "Repaid" || phase === "Defaulted";
+  // Without a second party both fields hold the maker.
+  check(matched || first === second);
+  return {
     address,
-    borrower,
-    lender,
-    rentPayer,
     id,
-    bump,
-    principalAsset: asset(d[10]),
-    collateralAsset: asset(d[11]),
-    phase: phases[d[9]],
-    balance: safeLamports(a.lamports),
-    activation: 0n,
-    maturity: 0n,
-    ended: 0n,
-    refund: 0n,
-    pending: 0n,
-    topUp: 0n,
+    bump: d[119],
+    maker,
+    phase,
+    terms: {
+      side,
+      coin: d[2] as Asset,
+      principal: u(3),
+      collateral: u(11),
+      repayment: u(19),
+      duration: BigInt(v.getUint32(27, true)),
+    },
+    borrower: matched || side === "borrower" ? first : undefined,
+    lender: matched || side === "lender" ? second : undefined,
+    deadline: v.getBigInt64(31, true),
+    ended: v.getBigInt64(39, true),
+    solOwed: u(120),
+    usdcPaid: d[128] === 1,
+    balance: safeLamports(a!.lamports),
   };
-  if (live) {
-    check(u(152) === 0n);
-    const t = {
-      id,
-      principalAsset: l.principalAsset,
-      collateralAsset: l.collateralAsset,
-      principal: u(88),
-      collateral: u(96),
-      repayment: u(104),
-      deadline: time(112),
-      duration: time(120),
-      allowed: key(d, 160),
-    };
-    validateTerms(t, borrower);
-    l.terms = t;
-    l.topUp = u(144);
-    l.activation = time(128);
-    l.maturity = time(136);
-    check(
-      d[9] === 0
-        ? l.activation === 0n && l.maturity === 0n
-        : (t.allowed === SYSTEM || t.allowed === lender) &&
-            l.activation < t.deadline &&
-            l.activation + t.duration === l.maturity,
-    );
-  } else {
-    l.ended = time(88);
-    l.refund = u(128);
-    l.pending = u(136);
-    check(!l.pending || (l.phase === "Repaid" && l.principalAsset === 1));
+}
+export const ended = (l: Loan) => l.phase !== "Open" && l.phase !== "Active";
+
+// Who receives a coin when the loan is over, and how much of it is owed.
+export function endOf(l: Loan, coin: Asset) {
+  check(ended(l), "This loan has not ended.");
+  const { terms: t } = l;
+  const principalCoin = coin === t.coin;
+  if (l.phase === "Cancelled") {
+    const own = makerLocks(t);
+    return { to: l.maker, amount: own.coin === coin ? own.amount : 0n };
   }
-  return l;
+  check(l.borrower && l.lender);
+  if (l.phase === "Repaid")
+    return principalCoin
+      ? { to: l.lender, amount: t.repayment }
+      : { to: l.borrower, amount: t.collateral };
+  return principalCoin
+    ? { to: l.borrower, amount: 0n }
+    : { to: l.lender, amount: t.collateral };
 }
-export function tokenAccount(
-  a: Account,
-  owner: Address,
-  custody = false,
-  allowWrong = false,
-) {
-  const reason =
-    "Invalid, frozen or unavailable canonical USDC account. Restore it before retrying.";
-  const d = dataOf(a, TOKEN, 165, reason),
-    v = view(d);
-  check(
-    key(d, 0) === USDC &&
-      d[108] === 1 &&
-      v.getUint32(109, true) === 0 &&
-      v.getUint32(72, true) <= 1 &&
-      v.getUint32(129, true) <= 1,
-    reason,
-  );
-  if (custody)
-    check(
-      !v.getUint32(72, true) &&
-        !v.getBigUint64(121, true) &&
-        !v.getUint32(129, true),
-      reason,
-    );
-  const wrong = key(d, 32) !== owner;
-  check(!wrong || allowWrong, reason);
-  return { amount: v.getBigUint64(64, true), wrong };
+
+export type TokenState = {
+  status: "missing" | "ok" | "frozen" | "foreign" | "invalid";
+  amount: bigint;
+};
+const vacant = (a: Account | null) =>
+  !a || (a.owner === SYSTEM && !a.executable && a.data[0] === "");
+export function tokenState(a: Account | null, owner: Address): TokenState {
+  if (vacant(a)) return { status: "missing", amount: 0n };
+  try {
+    const d = dataOf(a, TOKEN, TOKEN_SIZE, "");
+    check(key(d, 0) === USDC && (d[108] === 1 || d[108] === 2));
+    const amount = view(d).getBigUint64(64, true);
+    return {
+      amount,
+      status: key(d, 32) !== owner ? "foreign" : d[108] === 2 ? "frozen" : "ok",
+    };
+  } catch {
+    return { status: "invalid", amount: 0n };
+  }
 }
+
 const ro = (address: Address) => ({ address, role: AccountRole.READONLY });
 const w = (address: Address) => ({ address, role: AccountRole.WRITABLE });
 const ws = (address: Address) => ({
   address,
   role: AccountRole.WRITABLE_SIGNER,
 });
-export function idempotent(
+const rs = (address: Address) => ({
+  address,
+  role: AccountRole.READONLY_SIGNER,
+});
+type Metas = NonNullable<Instruction["accounts"]>;
+const loanInstruction = (
+  accounts: Metas,
+  data: Uint8Array<ArrayBuffer>,
+): Instruction => ({ programAddress: LOAN, accounts, data });
+
+export async function createAta(
   payer: Address,
   owner: Address,
-  canonical: Address,
-): Instruction {
+): Promise<Instruction> {
   return {
     programAddress: ATA,
     accounts: [
       ws(payer),
-      w(canonical),
+      w(await ata(owner)),
       ro(owner),
       ro(USDC),
       ro(SYSTEM),
@@ -331,150 +301,77 @@ export function idempotent(
     data: Uint8Array.of(1),
   };
 }
-export type Op =
-  | "create"
-  | "cancel"
-  | "expire"
-  | "fund"
-  | "repay"
-  | "claim"
-  | "sweepSol"
-  | "sweepCollateral"
-  | "sweepPayment"
-  | "refund"
-  | "closeCollateral"
-  | "closePayment"
-  | "deliver";
-export type Target = Pick<
-  Loan,
-  | "address"
-  | "borrower"
-  | "lender"
-  | "rentPayer"
-  | "terms"
-  | "principalAsset"
-  | "collateralAsset"
->;
-// Each token role occupies its own slot even when the borrower repays in USDC.
-export async function buildLoan(
-  op: Op,
-  l: Target,
-  payer: Address,
-  fallback = false,
-) {
-  const {
-    address: L,
-    borrower: B,
-    lender: N,
-    rentPayer: F,
-    terms: t,
-    principalAsset: pt,
-    collateralAsset: ct,
-  } = l;
-  const H = await repaymentPda(L),
-    accounts = [w(L)],
-    owners = new Map<Address, Address>();
-  const leg = async (...keys: Address[]) => {
-    for (const k of keys) {
-      const a = await ata(k);
-      owners.set(k, a);
-      accounts.push(w(a));
-    }
-  };
-  const mint = () => accounts.push(ro(USDC), ro(TOKEN));
-  let data: Uint8Array;
-  check(!fallback || (op === "repay" && pt === 1));
-  switch (op) {
-    case "create":
-    case "fund": {
-      check(t && t.principalAsset === pt && t.collateralAsset === ct);
-      validateTerms(t, B);
-      check((await loanPda(B, t.id))[0] === L);
-      const create = op === "create";
-      check(
-        create
-          ? B === payer && F === payer
-          : party(payer) &&
-              payer !== B &&
-              (t.allowed === SYSTEM || t.allowed === payer),
-        "This wallet cannot sign these terms.",
-      );
-      data = Uint8Array.of(create ? 0 : 3, ...termBytes(t), 0, 0);
-      if (create) {
-        accounts.push(ws(B), ws(F), ro(SYSTEM));
-        if (ct) {
-          await leg(B, L);
-          mint();
-        }
-      } else {
-        accounts.push(ws(payer), w(B), w(REVENUE), ro(SYSTEM));
-        if (pt) {
-          await leg(payer, B, REVENUE);
-          mint();
-        }
-      }
-      break;
-    }
-    case "cancel":
-    case "expire":
-    case "claim": {
-      const who = op === "claim" ? N : B;
-      check(op !== "cancel" || payer === B, "Only the borrower can cancel.");
-      data = Uint8Array.of(op === "claim" ? 5 : op === "cancel" ? 1 : 2);
-      accounts.push(op === "cancel" ? ws(B) : w(who));
-      if (ct) {
-        await leg(L, who);
-        mint();
-      }
-      break;
-    }
-    case "repay":
-      check(payer !== N, "The lender cannot repay this loan.");
-      data = Uint8Array.of(4, Number(fallback));
-      accounts.push(ws(payer), w(N), w(B), ro(SYSTEM));
-      if (pt) {
-        await leg(payer);
-        if (fallback) {
-          accounts.push(w(await ata(N)), ro(H));
-          await leg(H);
-        } else await leg(N);
-      }
-      if (ct) await leg(L, B);
-      if (pt || ct) mint();
-      break;
-    case "sweepSol":
-      data = Uint8Array.of(6, 0);
-      accounts.push(w(RECOVERY));
-      break;
-    case "sweepCollateral":
-    case "sweepPayment": {
-      const payment = op === "sweepPayment";
-      data = Uint8Array.of(6, payment ? 2 : 1);
-      if (payment) accounts.push(ro(H));
-      await leg(payment ? H : L, RECOVERY);
-      mint();
-      break;
-    }
-    case "refund":
-      data = Uint8Array.of(7);
-      accounts.push(w(F));
-      break;
-    case "closeCollateral":
-    case "closePayment": {
-      const payment = op === "closePayment";
-      data = Uint8Array.of(8, payment ? 2 : 1);
-      accounts.push(w(F));
-      if (payment) accounts.push(ro(H));
-      accounts.push(w(await ata(payment ? H : L)), ro(TOKEN));
-      break;
-    }
-    case "deliver":
-      data = Uint8Array.of(9);
-      accounts.push(ro(H));
-      await leg(H, N);
-      mint();
-      break;
-  }
-  const instruction: Instruction = { programAddress: LOAN, accounts, data };
-  return { instruction, owners, H };
+export async function createOffer(l: Target) {
+  check((await loanPda(l.maker, l.id))[0] === l.address);
+  return loanInstruction(
+    [
+      ws(l.maker),
+      w(l.address),
+      w(await ata(l.address)),
+      w(await ata(l.maker)),
+      ro(SYSTEM),
+      ro(TOKEN),
+    ],
+    Uint8Array.of(0, ...u64(l.id), ...termBytes(l.terms)),
+  );
 }
+export const cancelOffer = (l: Target) =>
+  loanInstruction([rs(l.maker), w(l.address)], Uint8Array.of(1));
+export async function acceptOffer(l: Target, taker: Address) {
+  const borrower = l.terms.side === "borrower" ? l.maker : taker;
+  const receives = async (owner: Address) =>
+    w(l.terms.coin === SOL_COIN ? owner : await ata(owner));
+  return loanInstruction(
+    [
+      ws(taker),
+      w(l.address),
+      w(await ata(l.address)),
+      w(await ata(taker)),
+      await receives(borrower),
+      await receives(TREASURY),
+      ro(SYSTEM),
+      ro(TOKEN),
+    ],
+    Uint8Array.of(2, ...termBytes(l.terms)),
+  );
+}
+export async function repayLoan(l: Target, payer: Address) {
+  check(l.borrower, "This loan has no borrower yet.");
+  return loanInstruction(
+    [
+      ws(payer),
+      w(l.address),
+      w(await ata(l.address)),
+      w(await ata(payer)),
+      ro(SYSTEM),
+      ro(TOKEN),
+    ],
+    Uint8Array.of(3, ...termBytes(l.terms), ...bytes(l.borrower)),
+  );
+}
+export function claimLoan(l: Target) {
+  check(l.lender, "This loan has no lender yet.");
+  return loanInstruction([rs(l.lender), w(l.address)], Uint8Array.of(4));
+}
+export async function payOut(l: Target, coin: Asset, to: Address) {
+  return loanInstruction(
+    coin === SOL_COIN
+      ? [w(l.address), w(to)]
+      : [w(l.address), w(await ata(to)), w(await ata(l.address)), ro(TOKEN)],
+    Uint8Array.of(5, coin),
+  );
+}
+export const refundDeposit = (l: Target) =>
+  loanInstruction([w(l.address), w(l.maker)], Uint8Array.of(6));
+
+export const programErrors: Record<number, string> = {
+  101: "The loan program did not accept the request data.",
+  102: "The loan program did not accept one of the accounts.",
+  103: "A signature is missing.",
+  104: "There is no loan at this address.",
+  105: "The loan changed in the meantime. Refresh and look at its new state.",
+  106: "The terms on the network differ from the ones shown. Refresh the loan.",
+  107: "It is too early by the network’s clock. Wait a few seconds and try again.",
+  108: "The amount is too large.",
+  109: "A USDC account that this step needs is missing or belongs to somebody else.",
+};

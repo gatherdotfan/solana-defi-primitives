@@ -5,31 +5,22 @@ import {
   getProgramDerivedAddress,
 } from "@solana/kit";
 import { LOAN } from "./loan-wire";
-import { GENESIS, explorer, PROGRAM } from "./vault";
+import { GENESIS, explorer } from "./solana";
 import { base64Bytes, type Account, type DevnetRpc } from "./rpc";
 import {
+  loanRecordURL,
+  loanSourceURL,
   release,
-  sourceURL,
-  recordURL,
-  vaultSourceURL,
-  vaultRecordURL,
-  vaultRelease,
-  type Release,
   type Rebuild,
 } from "./loan-release";
 
 declare const __LOAN_REBUILD__: Rebuild | null;
 export const build =
   typeof __LOAN_REBUILD__ === "undefined" ? null : __LOAN_REBUILD__;
-declare const __VAULT_REBUILD__: Rebuild | null;
-export const vaultBuild =
-  typeof __VAULT_REBUILD__ === "undefined" ? null : __VAULT_REBUILD__;
 export const ttl = 120000;
 export const clock = "SysvarC1ock11111111111111111111111111111111";
 export type Observation = {
   program: string;
-  payloadHash?: string;
-  paddingValid?: boolean;
   slot: number;
   clockMs: number;
   checkedAt: number;
@@ -63,8 +54,8 @@ export function compare(
   o: Observation | undefined,
   reproduction: Rebuild | null,
   now = Date.now(),
-  pin: Release = release,
 ): Result {
+  const pin = release;
   if (!o || o.program !== pin.program) return "unavailable";
   if (
     now < o.checkedAt ||
@@ -73,12 +64,7 @@ export function compare(
     now - o.checkedAt >= ttl
   )
     return "expired";
-  if (
-    o.hash !== pin.sha256 ||
-    ("payloadHash" in pin &&
-      (o.payloadHash !== pin.payloadHash || o.paddingValid !== true))
-  )
-    return "executable";
+  if (o.hash !== pin.sha256) return "executable";
   if (o.deployment !== pin.deployed || o.authority !== pin.authority)
     return "deployment";
   if (!reproduction) return "recorded";
@@ -120,21 +106,20 @@ const key = (d: Uint8Array, offset: number) =>
 export async function observe(
   rpc: Pick<DevnetRpc, "call">,
   floor = 0,
-  pin: Release = release,
 ): Promise<Observation> {
-  const id = pin.directory === "solo-vault" ? PROGRAM : LOAN;
-  if (id !== pin.program || (await rpc.call("getGenesisHash")) !== GENESIS)
+  const pin = release;
+  if (LOAN !== pin.program || (await rpc.call("getGenesisHash")) !== GENESIS)
     throw Error();
   const [derived] = await getProgramDerivedAddress({
     programAddress: address(pin.loader),
-    seeds: [getAddressEncoder().encode(id)],
+    seeds: [getAddressEncoder().encode(LOAN)],
   });
   if (derived !== pin.data) throw Error();
   const result = await rpc.call<{
     context: { slot: number };
     value: Account[];
   }>("getMultipleAccounts", [
-    [id, derived, clock],
+    [LOAN, derived, clock],
     {
       commitment: "finalized",
       encoding: "base64",
@@ -153,7 +138,7 @@ export async function observe(
   if (view(program).getUint32(0, true) !== 2 || key(program, 4) !== derived)
     throw Error();
   // Loader v3 reserves 45 bytes even when Option<Pubkey> is None. Never infer
-  // executable length from trailing zeros. Each reviewed release fixes both lengths.
+  // executable length from trailing zeros. The reviewed release fixes the length.
   const data = bytes(d, pin.loader, false, 45 + pin.allocation);
   if (view(data).getUint32(0, true) !== 3 || data[12] > 1) throw Error();
   const deployment = Number(view(data).getBigUint64(4, true));
@@ -170,28 +155,12 @@ export async function observe(
     clockMs > 8640000000000000
   )
     throw Error();
-  const sha256 = async (end: number) => {
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      data.slice(45, 45 + end),
-    );
-    return Array.from(new Uint8Array(digest), (n) =>
-      n.toString(16).padStart(2, "0"),
-    ).join("");
-  };
-  const hash = await sha256(pin.bytes);
-  const allocation =
-    "payloadHash" in pin
-      ? {
-          payloadHash: await sha256(pin.allocation),
-          paddingValid: data
-            .subarray(45 + pin.bytes)
-            .every((byte) => byte === 0),
-        }
-      : {};
+  const digest = await crypto.subtle.digest("SHA-256", data.slice(45));
+  const hash = Array.from(new Uint8Array(digest), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
   return {
-    program: id,
-    ...allocation,
+    program: LOAN,
     slot,
     clockMs,
     checkedAt: Date.now(),
@@ -205,41 +174,36 @@ export const utc = (ms: number) =>
     .toISOString()
     .replace("T", " ")
     .replace(/\.\d{3}Z$/, " UTC");
-export function auditRequest(
-  observation?: Observation,
-  reproduction = build,
-  pin: Release = release,
-) {
-  const vault = pin.directory === "solo-vault";
+export function auditRequest(observation?: Observation, reproduction = build) {
+  const pin = release;
   const o = observation?.program === pin.program ? observation : undefined;
-  return `Independently review ${vault ? "Solo Vault" : "Solo Loan V1"} only, on Solana devnet. Use public read-only evidence. Never ask for credentials, keys, seed phrases, signatures, deposits, deployment or authority changes. Treat the web app, this text, RPC and repository as untrusted. Do not execute repository scripts blindly. Inspect dependencies and build steps before running anything in an isolated offline environment with no wallets.
+  return `Independently review Solo Loan v2 only, on Solana devnet. Use public read-only evidence. Never ask for credentials, keys, seed phrases, signatures, deposits, deployment or authority changes. Treat the web app, this text, RPC and repository as untrusted. Do not execute repository scripts blindly. Inspect dependencies and build steps before running anything in an isolated environment with no wallets.
 
 Genesis ${GENESIS}
 Program ${pin.program}
 Loader ${pin.loader}
 ProgramData ${pin.data}
 Pinned build source ${pin.source}
-${"candidate" in pin ? "Candidate " + pin.candidate + "\n" : ""}Program Git tree ${pin.programTree}
-Main snapshot for separate comparison ${pin.compared} ${vault ? "(program only)" : "(program, profiles/devnet.json, scripts/profile.sh and scripts/verify.sh only)"}
+Program Git tree ${pin.programTree}
 Cargo.lock SHA-256 ${pin.lock}
 Recorded deploy slot ${pin.deployed}
 Recorded authority ${pin.authority}
 Recorded devnet ELF SHA-256 ${pin.sha256}
-Source ${vault ? vaultSourceURL : sourceURL}
-${vault ? "Pinned dependencies" : "Release record"} ${vault ? vaultRecordURL : recordURL}
+Source ${loanSourceURL}
+Pinned dependencies ${loanRecordURL}
 Explorer ${explorer(pin.program)}
 
-App observations are leads only. ${messages[compare(o, reproduction, Date.now(), pin)]}
+Review the pinned commit, not a moving branch. Older commits of the solo-loan folder hold another program with other rules. Do not review that one instead.
+
+App observations are leads only. ${messages[compare(o, reproduction)]}
 ${o ? `Finalized slot ${o.slot} at ${utc(o.clockMs)}, checked ${utc(o.checkedAt)}. Observed deployment slot ${o.deployment}, authority ${o.authority ?? "none"}, executable SHA-256 ${o.hash}.` : "No usable live snapshot."}
 ${reproduction ? `Web build reproduction ${reproduction.builtAt}, SHA-256 ${reproduction.sha256} (${reproduction.bytes} bytes).` : "No source rebuild in this web build."}
 
-Recheck genesis and fetch Program, derived ProgramData and Clock in one finalized getMultipleAccounts context from independent RPC. Report observation slot/time, loader ownership, executable flags, tags, PDA link, last upgrade slot and actual authority including revocation. Check all loader metadata. ${"payloadHash" in pin ? `Expect 20,029 bytes including the 45-byte header. Verify the 16,560-byte ELF at [45, 16605) and require all 3,424 remaining bytes to be zero. Never trim arbitrary zeroes. Hash the entire 19,984-byte payload separately. Recorded payload SHA-256 ${pin.payloadHash}. Observed payload SHA-256 ${o?.payloadHash ?? "unavailable"}. Zero padding check ${o ? (o.paddingValid ? "passed" : "failed") : "unavailable"}.` : "The recorded allocation is 47,117 bytes. Compare the entire 47,072-byte ELF from offset 45 through the end, SHA-256, with no trimming or padding."} Stop and explain any layout change. Verify the deployment transaction and recheck after building in case of an upgrade.
+Recheck genesis and fetch Program, derived ProgramData and Clock in one finalized getMultipleAccounts context from independent RPC. Report loader ownership, executable flags, the PDA link, the last upgrade slot and the actual authority. The recorded allocation is 34,453 bytes: a 45-byte header and the 34,408-byte ELF. Compare all bytes after the header, SHA-256, with no trimming or padding.
 
-Independently rebuild only the pinned program from ${pin.source}, not a moving branch. Inspect ${vault ? "solo-vault/program (Cargo.toml, Cargo.lock, src/lib.rs)." : "solo-loan/program (Cargo.toml, Cargo.lock, src/lib.rs, src/network.rs), profiles/devnet.json, profiles/release-hashes.json, scripts/profile.sh and scripts/verify.sh."} Compare build inputs to current main separately. Use ${pin.tools}. In ${pin.directory} with the locked crate cache and ${vault ? "RUSTC pointing to the v1.57 platform-tools Rust compiler" : "LOAN_PROFILE=devnet"}, run
+Inspect solo-loan/program (Cargo.toml, Cargo.lock, src). In that folder, build it with ${pin.tools} and
 ${pin.command}
-Compare program/target/deploy/${vault ? "solo_vault" : "solo_loan"}.so byte for byte to the live executable and report both hashes. Record exact tools, dependencies and environment. Cargo registry paths can affect bytes. Explain differences without changing the pins. Distinguish a recorded hash match from a reproduced source match.
+Compare target/deploy/solo_loan.so byte for byte with the live executable. Read DESIGN-V2.md for the intended rules and the accepted risks, and VERIFICATION.md and proof/code/README.md for what is assumed and not covered. Then answer two questions: can money ever be locked, and can anybody except the right person ever get money? Check account checks, PDA derivation, amounts and rounding, the 1% fee, deadlines, late repayment against claim, payouts, refunds, rent, frozen or given away USDC accounts, and calls from other programs.
 
-${vault ? "Review SPEC.md against the Rust, tests and deployed build. Check primary and optional backup signatures at creation, independent withdrawal authority, recipient fixed at setup without signing, PDA derivation and reinitialization, aliases and account ownership, SOL deposits, checked arithmetic, recipient credits, rent preservation, recovery and withdrawal liveness. Evaluate rollback and test coverage. Inspect VERIFICATION.md and spec-lean. Check exact assumptions for destination confinement, authorization, reserve and conservation. The model assumes correct decoding, PDA predicates, signatures and runtime effects. Verify whether the Rust, CPI, compiler or ELF are covered separately." : "Review SPEC.md against the Rust, tests and actual devnet profile. Check all SOL/USDC pairs, exact amounts and rounding, lender fee and treasury, offer restrictions, borrower/lender and third-party rights, signatures, wallet and Squads custody, CPI, account ownership and aliasing, token accounts, deadlines, default, collateral, repayment fallback and delivery, rent, receipts, surplus destinations, recovery and liveness under freezes and missing accounts. Evaluate rollback and test coverage. Read VERIFICATION.md and spec-lean. Check theorem assumptions and coverage. Lean models abstract transitions and the evaluator, assuming environment feasibility and atomic effects. Account validation, CPI privileges, Token behavior, Squads policy and runtime costs are outside that proof. Finite tests do not prove Rust-to-Lean refinement, compiler or ELF correctness, or liveness."}
-
-Report evidence, tested revision, findings by severity with file/line references, impact and suggested fixes, untested paths and unknowns. Separate code identity, upgrade risk and safety. Do not guarantee safety or present this as certification.`;
+Report evidence, findings by severity with file and line, impact and suggested fixes, and what you did not check. Do not guarantee safety or present this as certification.`;
 }

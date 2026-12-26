@@ -13,7 +13,7 @@ type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 // A provider may expose several accounts, including an address also held
 // by another provider. Only an explicit switch or an update from the active
-// provider may select a signer. Never fall through to a backup on disconnect.
+// provider may select a signer. Never fall through to another one on disconnect.
 export class WalletAccounts {
   private readonly providers = new Map<Wallet, Connection[]>();
   private preferred?: Wallet;

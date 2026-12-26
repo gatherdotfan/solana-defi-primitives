@@ -106,21 +106,15 @@ summary,
 .heading,
 .bar,
 footer,
-.subtotal,
-#view-context,
 .notice,
 .address,
-.switch,
-.wallet-choice,
-.vault-key,
-.welcome {
+.wallet-choice {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 .primary,
-.secondary,
-.switch button {
+.secondary {
   justify-content: center;
   min-height: 46px;
   padding: 10px 19px;
@@ -244,8 +238,7 @@ header {
   background: #e2f7f5;
   color: #006660;
 }
-.pill[data-tone="success"],
-.badge {
+.pill[data-tone="success"] {
   background: #e7f8e9;
   color: #216333;
 }
@@ -271,24 +264,6 @@ header {
 #status {
   flex: 1 1 18rem;
 }
-.intro {
-  text-align: center;
-  padding: 28px 0 56px;
-}
-.intro .eyebrow {
-  justify-content: center;
-}
-.vault-story,
-.loan-preview {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--line);
-  padding-top: 32px;
-}
-.loan-preview {
-  margin-top: 32px;
-}
 .eyebrow {
   display: flex;
   align-items: center;
@@ -297,71 +272,116 @@ header {
   color: #2846c8;
   font-weight: 700;
 }
-#home-title {
-  margin-top: 16px;
-  font-size: clamp(39px, 5vw, 55px);
-  letter-spacing: -0.055em;
-  line-height: 1.04;
+.hero {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: 32px;
+  padding-bottom: 60px;
 }
-#home-title span {
-  color: var(--blue);
-}
-.pitch {
-  color: var(--muted);
-  line-height: 1.6;
-  text-wrap: balance;
-  font-size: 17px;
-  margin-top: 16px;
-  max-width: 47ch;
-}
-.intro .pitch {
-  max-width: 56ch;
-  margin-inline: auto;
-  font-size: 18px;
-  margin-top: 22px;
-}
-.vault-story .actions {
-  margin-top: 28px;
-  flex-wrap: wrap;
-  gap: 12px 18px;
-  color: var(--muted);
-  font-size: 14px;
-}
-.vault-story .primary {
-  min-height: 50px;
-  padding-inline: 22px;
-  font-size: 16px;
-}
-.vault-art {
-  position: relative;
-}
-.vault-art svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-}
-#home-panel img {
+.hero img {
   display: block;
   width: 100%;
   height: auto;
 }
+.hero .actions {
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 30px;
+}
+#home-title {
+  margin-top: 18px;
+  font-size: clamp(39px, 5vw, 50px);
+  letter-spacing: -0.055em;
+  line-height: 1.06;
+}
+#home-title span {
+  display: block;
+  color: var(--blue);
+}
+.pitch {
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1.6;
+  margin-top: 20px;
+  max-width: 44ch;
+}
 #home-panel h2 {
-  font-size: clamp(26px, 3vw, 34px);
-  letter-spacing: -0.04em;
-  line-height: 1.18;
-  text-wrap: balance;
+  font-size: 24px;
+  letter-spacing: -0.035em;
 }
-#home-panel .loan-preview img {
-  width: 90%;
+#home-panel section {
+  border-top: 1px solid var(--line);
+  padding-top: 32px;
 }
-.vault-story h2,
-.loan-preview h2 {
-  margin-top: 14px;
+.steps,
+.facts ul {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
 }
-.loan-preview .text {
-  margin-top: 14px;
-  font-size: 16px;
-  width: fit-content;
+.steps {
+  counter-reset: step;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+.steps li {
+  counter-increment: step;
+  padding: 24px;
+}
+.steps h3 {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0;
+  font-size: 17px;
+}
+.steps h3::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--soft);
+  color: var(--blue);
+  font-size: 15px;
+}
+.steps p {
+  margin-top: 12px;
+  color: var(--muted);
+}
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  margin-top: 48px;
+}
+.facts li {
+  color: var(--muted);
+}
+.facts li + li {
+  margin-top: 16px;
+}
+.facts strong {
+  display: block;
+  color: #161e32;
+}
+.check-program {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 44px;
+  padding: 16px 24px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+.check-program .text {
+  font-size: 15px;
 }
 .loan-bar,
 .loan-bar nav,
@@ -399,12 +419,21 @@ header {
   gap: 10px;
   flex: none;
 }
+#filter-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+#filter-control[hidden] {
+  display: none;
+}
 #sort-control label {
   margin: 0;
   white-space: nowrap;
   font-size: 14px;
 }
-#loan-sort {
+#loan-sort,
+#loan-filter {
   width: auto;
   min-height: 42px;
   font-size: 14px;
@@ -418,7 +447,14 @@ header {
     align-items: stretch;
     margin-bottom: 16px;
   }
-  #loan-sort {
+  #sort-control {
+    flex-wrap: wrap;
+  }
+  #filter-control {
+    flex: 1 1 100%;
+  }
+  #loan-sort,
+  #loan-filter {
     flex: 1;
     font-size: 16px;
     min-height: 44px;
@@ -501,9 +537,6 @@ header {
 }
 #loan-form .asset-input:has(select:focus) {
   outline: none;
-}
-#loan-form .check {
-  margin-top: 10px;
 }
 .help-label {
   display: flex;
@@ -674,13 +707,6 @@ header {
   width: 110px;
   flex-shrink: 0;
 }
-#lender-field {
-  margin-top: 16px;
-}
-#fund-by {
-  min-width: 0;
-  max-width: 100%;
-}
 #loan-details .line {
   flex-wrap: wrap;
 }
@@ -783,9 +809,6 @@ header {
 #loan-actions {
   gap: 16px;
 }
-#expires {
-  white-space: pre-line;
-}
 #loan-form .input-error {
   color: #a32039;
 }
@@ -842,25 +865,16 @@ header {
   margin: 0;
   overflow-wrap: anywhere;
 }
+#maintenance details button {
+  width: 100%;
+}
+#maintenance details button + button {
+  margin-top: 10px;
+}
 .cleanup-group {
   display: grid;
   gap: 10px;
   min-width: 0;
-}
-.cleanup-group .address {
-  margin: 0 0 4px;
-}
-.cleanup-group .secondary {
-  flex-direction: column;
-  gap: 4px;
-  font-size: 15px;
-  padding-inline: 10px;
-}
-.cleanup-group .secondary span {
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 #loan-details .fold summary::after {
   content: "+";
@@ -953,10 +967,7 @@ main {
 }
 .heading,
 .line,
-footer,
-.subtotal,
-#view-context,
-.welcome {
+footer {
   justify-content: space-between;
 }
 .heading {
@@ -979,25 +990,6 @@ dialog {
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: 0 3px 6px #15235b04;
-}
-.welcome {
-  padding: 26px 37px 26px 54px;
-}
-.welcome h2 {
-  font-size: 25px;
-  letter-spacing: -0.035em;
-}
-.welcome p {
-  font-size: 16px;
-  line-height: 1.55;
-  color: var(--muted);
-  margin: 12px 0 26px;
-  max-width: 380px;
-}
-.welcome img {
-  width: 44%;
-  height: auto;
-  max-width: 390px;
 }
 footer {
   padding: 22px 0 36px;
@@ -1024,118 +1016,6 @@ summary::-webkit-details-marker {
 details[open] > summary .down {
   transform: rotate(180deg);
 }
-#lookup {
-  margin-top: 14px;
-}
-#lookup summary {
-  color: var(--muted);
-  width: fit-content;
-  font-size: 14px;
-}
-#lookup summary:hover {
-  color: var(--blue);
-}
-#search {
-  display: grid;
-  grid-template-columns: 190px 1fr auto;
-  align-items: end;
-  gap: 0 18px;
-  padding: 24px;
-  margin-top: 8px;
-}
-#search input,
-#search select,
-#search button {
-  grid-row: 2;
-}
-#search p {
-  grid-column: 1/-1;
-}
-#view-context {
-  margin-bottom: 20px;
-}
-#view-context,
-#view-context > div {
-  min-width: 0;
-}
-#view-label {
-  font-size: 14px;
-}
-.state {
-  display: grid;
-  justify-items: center;
-  gap: 20px;
-  padding: 64px 32px;
-  text-align: center;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.loading::before {
-  content: "";
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 3px solid var(--line);
-  border-top-color: var(--blue);
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.vault-row {
-  display: grid;
-  grid-template-columns: 1.25fr 1.2fr 0.8fr 1fr 16px;
-  align-items: center;
-  gap: 16px;
-  padding: 22px 28px;
-  color: inherit;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-a.vault-row {
-  border-top: 1px solid var(--line);
-}
-a.vault-row:hover,
-.fresh {
-  background: #f4f6ff;
-  text-decoration: none;
-}
-.vault-row:last-child {
-  border-radius: 0 0 18px 18px;
-}
-.column-labels {
-  font-size: 14px;
-  color: var(--muted);
-  padding-block: 15px;
-}
-.glyph {
-  display: inline-grid;
-  place-items: center;
-  background: var(--soft);
-  color: var(--blue);
-  border-radius: 10px;
-  width: 38px;
-  height: 38px;
-}
-.badge {
-  font-size: 12px;
-  padding: 3px 7px;
-}
-.role::before,
-.badge::before,
-#role::before {
-  display: none;
-}
-.quantity {
-  font-size: 18px;
-  letter-spacing: -0.02em;
-}
-.next {
-  font-size: 24px;
-  color: var(--muted);
-}
 code {
   font:
     14px/1.6 ui-monospace,
@@ -1144,9 +1024,6 @@ code {
   overflow-wrap: anywhere;
   user-select: all;
   min-width: 0;
-}
-.role {
-  justify-self: start;
 }
 .layout {
   display: grid;
@@ -1167,8 +1044,7 @@ code {
   position: sticky;
   top: 24px;
 }
-.hint,
-.optional {
+.hint {
   color: var(--muted);
   font-size: 14px;
   line-height: 1.55;
@@ -1214,32 +1090,15 @@ input::placeholder {
   font-size: 19px;
   font-weight: 550;
 }
-/* The SOL suffix and amount input share one focus indicator. */
+/* The coin and the amount input share one focus indicator. */
 .amount:focus-within,
 input:not([type="checkbox"], [type="radio"], .amount input):focus,
 select:focus {
   outline: 2px solid var(--blue);
   outline-offset: -1px;
 }
-.check {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  margin: 0;
-}
-.check input {
-  width: 18px;
-  height: 18px;
-  margin: 2px 0;
-  flex: none;
-  accent-color: var(--blue);
-}
 .fold,
-.divided,
-.subtotal {
+.divided {
   border-top: 1px solid var(--line);
   padding-top: 22px;
 }
@@ -1251,25 +1110,6 @@ select:focus {
 }
 .fold .text {
   margin: 10px 0;
-}
-.costs {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 14px 10px;
-  margin: 22px 0;
-  color: var(--muted);
-  font-size: 14px;
-}
-.costs dd,
-.subtotal strong:last-child {
-  text-align: right;
-  font-weight: 650;
-  color: #161e32;
-  overflow-wrap: anywhere;
-}
-.subtotal {
-  margin-bottom: 12px;
-  padding-top: 16px;
 }
 .address {
   position: relative;
@@ -1299,39 +1139,6 @@ select:focus {
 .addresses dd {
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-#program-link {
-  display: inline-block;
-  margin-top: 18px;
-  font-size: 14px;
-}
-.balance {
-  font-size: 21px;
-  font-weight: 600;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.balance strong {
-  font-size: clamp(30px, 3.8vw, 44px);
-  color: #161e32;
-  letter-spacing: -0.045em;
-}
-.switch {
-  background: #eff2f8;
-  padding: 4px;
-  border-radius: 12px;
-  gap: 4px;
-}
-.switch button {
-  flex: 1;
-  min-height: 42px;
-  padding: 8px;
-  color: var(--muted);
-}
-.switch [aria-pressed="true"] {
-  background: white;
-  box-shadow: 0 1px 5px #25377e22;
-  color: #2343cf;
 }
 .line label {
   margin: 0;
@@ -1430,9 +1237,6 @@ select:focus {
 #loan-details .fold summary {
   flex-wrap: wrap;
 }
-#cleanup-state {
-  font-size: 12px;
-}
 .cleanup-done {
   padding: 14px;
   border-radius: 10px;
@@ -1440,8 +1244,7 @@ select:focus {
   color: #216333;
   font-weight: 650;
 }
-#loan-details [inert] button,
-#operation[inert] button {
+#loan-details [inert] button {
   opacity: 0.55;
 }
 html:has(#notice:not([hidden])) {
@@ -1532,10 +1335,6 @@ html:has(#notice:not([hidden])) {
 #status:empty,
 #wallet-error:empty {
   display: none;
-}
-#created p {
-  margin-top: 4px;
-  font-size: 14px;
 }
 dialog {
   padding: 28px;
@@ -1656,16 +1455,6 @@ dialog h2 {
   .bar {
     width: 92%;
   }
-  .welcome {
-    padding: 32px;
-  }
-  .vault-row {
-    padding-inline: 18px;
-    gap: 10px;
-  }
-  .vault-key {
-    gap: 6px;
-  }
 }
 @media (max-width: 760px) {
   main,
@@ -1695,50 +1484,40 @@ dialog h2 {
   .products::before {
     display: none;
   }
-  .vault-story,
-  .loan-preview {
+  .hero {
     grid-template-columns: 1fr;
-    gap: 24px;
+    gap: 20px;
+    padding-bottom: 32px;
   }
-  .intro {
-    padding: 20px 0 36px;
+  .hero img {
+    max-width: 320px;
+    margin: auto;
+  }
+  .hero .actions {
+    margin-top: 24px;
   }
   #home-title {
-    font-size: clamp(32px, 10.2vw, 52px);
+    font-size: clamp(31px, 9.4vw, 48px);
   }
-  #home-title span {
-    display: block;
-  }
-  .intro .pitch,
   .pitch {
     margin-top: 16px;
     font-size: 16px;
   }
-  .vault-story .actions {
-    margin-top: 20px;
-    gap: 8px 12px;
-  }
-  .vault-story .primary {
-    padding-inline: 15px;
-    font-size: 15px;
-  }
-  .vault-art,
-  .loan-preview img {
-    width: 90%;
-    max-width: 340px;
-    margin: auto;
-  }
-  .loan-preview {
+  .steps,
+  .facts {
+    grid-template-columns: 1fr;
     gap: 12px;
-    margin-top: 20px;
   }
-  #home-panel .loan-preview img {
-    grid-row: 2;
-    max-width: 285px;
+  .steps li {
+    padding: 18px;
   }
-  #home-panel .pill {
-    font-size: 13px;
-    padding: 3px 9px;
+  .facts {
+    gap: 32px;
+    margin-top: 36px;
+  }
+  .check-program {
+    margin-top: 32px;
+    padding: 12px 18px;
   }
   .layout {
     display: flex;
@@ -1749,24 +1528,6 @@ dialog h2 {
   }
   .layout aside {
     position: static;
-  }
-  .welcome {
-    flex-direction: column-reverse;
-    padding: 16px 24px 32px;
-    text-align: center;
-  }
-  .welcome img {
-    width: min(90%, 265px);
-  }
-  .welcome button {
-    margin: auto;
-  }
-  .welcome h2 {
-    font-size: 22px;
-  }
-  .welcome p {
-    font-size: 15px;
-    margin-bottom: 20px;
   }
   .heading {
     margin-bottom: 21px;
@@ -1780,71 +1541,13 @@ dialog h2 {
   h1 {
     font-size: 30px;
   }
-  footer,
-  #view-context {
+  footer {
     align-items: flex-start;
     flex-direction: column;
     gap: 14px;
   }
   footer {
     margin-top: 40px;
-  }
-  #search {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    padding: 18px;
-  }
-  #search select,
-  #search input {
-    margin-bottom: 16px;
-  }
-  .column-labels,
-  .glyph {
-    display: none;
-  }
-  a.vault-row {
-    grid-template-columns: 1fr auto 10px;
-    gap: 10px;
-    padding: 18px;
-  }
-  a.vault-row:nth-child(2) {
-    border-top: 0;
-    border-radius: 18px 18px 0 0;
-  }
-  .quantity {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .vault-key {
-    grid-row: 2;
-    grid-column: 1/3;
-  }
-  .vault-key:before {
-    content: "Vault";
-    font-size: 14px;
-    color: var(--muted);
-    margin-right: 24px;
-  }
-  .role {
-    grid-row: 1;
-    grid-column: 2;
-  }
-  .recipient {
-    grid-column: 1/3;
-    grid-row: 3;
-  }
-  .recipient:before {
-    content: "Recipient";
-    font:
-      14px "DM Sans Variable",
-      sans-serif;
-    color: var(--muted);
-    margin-right: 8px;
-  }
-  .next {
-    grid-column: 3;
-    grid-row: 1/4;
   }
 }
 @media (max-width: 480px) {
@@ -1859,11 +1562,6 @@ dialog h2 {
   }
   .bar {
     gap: 8px;
-  }
-  #new {
-    padding: 10px 12px;
-    font-size: 14px;
-    gap: 5px;
   }
   h1 {
     font-size: 27px;
@@ -2069,106 +1767,6 @@ dialog h2 {
     font-size: 17px;
   }
 }
-#created .actions {
-  margin-left: auto;
-  gap: 20px;
-  flex-wrap: wrap;
-}
-#created .actions a {
-  margin: 0;
-}
-@media (max-width: 480px) {
-  #created .actions {
-    margin-left: 0;
-  }
-}
-.access + .fold {
-  margin-top: -12px;
-}
-@media (min-width: 761px) {
-  .access summary {
-    font-size: 19px;
-    letter-spacing: -0.025em;
-    font-weight: 700;
-  }
-}
-@media (max-width: 760px) {
-  #vault-info > .stack {
-    gap: 16px;
-  }
-  #vault-info .fold {
-    padding-top: 6px;
-  }
-  #vault-info .divided {
-    padding-top: 16px;
-  }
-  .access + .fold {
-    margin-top: -10px;
-  }
-  #vault-info .balance {
-    line-height: 1.3;
-  }
-}
-.index-tools,
-.index-pager,
-#alert-feed > div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.index-tools {
-  margin: 12px 0;
-}
-.index-tools label {
-  font-size: 13px;
-  font-weight: 600;
-  display: grid;
-  gap: 4px;
-  flex: 1 1 124px;
-}
-.index-tools input,
-.index-tools select {
-  width: 100%;
-  height: 42px;
-  padding: 0 10px;
-  border: 1px solid #aeb8cc;
-  background: white;
-  border-radius: 9px;
-  font-weight: 500;
-  min-width: 0;
-  font-size: 16px;
-}
-.index-pager {
-  justify-content: center;
-  color: var(--muted);
-  font-size: 14px;
-}
-.index-pager button,
-#alert-feed button {
-  min-height: 44px;
-}
-.index-alerts {
-  margin: 14px 0;
-  color: var(--blue);
-}
-#alert-feed,
-.index-history {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0;
-  font-size: 14px;
-}
-#alert-feed > div {
-  justify-content: space-between;
-  border-top: 1px solid var(--line);
-}
-.index-history a,
-#alert-feed a {
-  overflow-wrap: anywhere;
-  line-height: 2;
-  color: var(--blue);
-}
 
 #verify-panel > .hint {
   margin: 6px 0 24px;
@@ -2216,72 +1814,72 @@ dialog h2 {
 .evidence-body > p:empty {
   display: none;
 }
-:is(#evidence-status, #vault-evidence-status) {
+#evidence-status {
   font-weight: 650;
 }
-:is(#evidence-status, #vault-evidence-status):is(
+#evidence-status:is(
   [data-state="executable"],
   [data-state="deployment"],
   [data-state="rebuild"]
 ) {
   color: #9e3030;
 }
-:is(#evidence-time, #vault-evidence-time) {
+#evidence-time {
   font-variant-numeric: tabular-nums;
 }
-:is(#evidence-links, #vault-evidence-links),
+#evidence-links,
 .evidence-tools {
   display: flex;
   gap: 4px 18px;
   align-items: center;
   flex-wrap: wrap;
 }
-:is(#evidence-links, #vault-evidence-links) a,
+#evidence-links a,
 .evidence-tools button {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
 }
-:is(#evidence-links, #vault-evidence-links) a {
+#evidence-links a {
   color: var(--blue);
 }
-:is(#evidence-technical, #vault-evidence-technical) {
+#evidence-technical {
   background: white;
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 0 16px;
 }
-:is(#evidence-technical, #vault-evidence-technical)[open] {
+#evidence-technical[open] {
   padding-bottom: 14px;
 }
-:is(#evidence-facts, #vault-evidence-facts) {
+#evidence-facts {
   display: grid;
   grid-template-columns: minmax(160px, 24%) minmax(0, 1fr);
   gap: 10px 16px;
   margin: 6px 0 16px;
 }
-:is(#evidence-facts, #vault-evidence-facts) dt {
+#evidence-facts dt {
   color: var(--muted);
 }
-:is(#evidence-facts, #vault-evidence-facts) dd {
+#evidence-facts dd {
   font:
     13px/1.6 ui-monospace,
     monospace;
   overflow-wrap: anywhere;
   user-select: all;
 }
-:is(#audit-manual, #vault-audit-manual) {
+#audit-manual {
   box-sizing: border-box;
   width: 100%;
   font-size: 16px;
   padding: 10px;
 }
 @media (max-width: 680px) {
-  :is(#evidence-facts, #vault-evidence-facts) {
+  #evidence-facts {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
   }
-  :is(#evidence-facts, #vault-evidence-facts) dt:not(:first-child) {
+  #evidence-facts dt:not(:first-child) {
     margin-top: 8px;
   }
 }

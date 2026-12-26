@@ -1,0 +1,13 @@
+name = "LoanSpec"
+version = "0.1.0"
+defaultTargets = ["Model", "Theorems", "Examples", "Audit"]
+[[lean_lib]]
+name = "Model"
+[[lean_lib]]
+name = "Lemmas"
+[[lean_lib]]
+name = "Theorems"
+[[lean_lib]]
+name = "Examples"
+[[lean_lib]]
+name = "Audit"

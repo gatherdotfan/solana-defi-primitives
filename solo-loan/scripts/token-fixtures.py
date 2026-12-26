@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Resolve locked LiteSVM fixtures and reject any unexpected executable bytes."""
+"""Resolve locked LiteSVM fixtures and the live Token program; reject any unexpected bytes."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import shutil
+import tarfile
+import urllib.request
 
 metadata = json.loads(subprocess.check_output([
     'cargo', 'metadata', '--locked', '--format-version', '1',
@@ -27,3 +30,20 @@ for name, digest in expected.items():
         raise SystemExit(f'Fixture hash mismatch: {name}: {actual}')
     shutil.copyfile(fixture, output / name)
     print(f'{actual}  {output / name}')
+
+# The Token program that mainnet and devnet run (p-token 1.0.0, checked 2026-12-23).
+# LiteSVM ships an older build, so this one comes from a published crate.
+CRATE = 'mollusk-svm-programs-token-0.18.1'
+name, digest = 'p-token-1.0.0.so', '8190d3f7ceb6cb7a7a8d8924bff89f9f611e15ce1f806f2b6237f3311a98f697'
+target = output / name
+if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+    url = f'https://static.crates.io/crates/mollusk-svm-programs-token/{CRATE}.crate'
+    request = urllib.request.Request(url, headers={'User-Agent': 'solo-loan-fixtures'})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        crate = tarfile.open(fileobj=io.BytesIO(response.read()), mode='r:gz')
+    data = crate.extractfile(f'{CRATE}/src/elf/token.so').read()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != digest:
+        raise SystemExit(f'Fixture hash mismatch: {name}: {actual}')
+    target.write_bytes(data)
+print(f'{digest}  {target}')

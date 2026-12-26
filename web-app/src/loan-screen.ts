@@ -1,46 +1,75 @@
-import { activity, archived, loanPages, invitationCount } from "./chain-index";
 import {
   sortLoans,
   phaseLabel,
+  matchesFilter,
   myLoanOrder,
+  offerFilters,
   offerOrder,
   type LoanOrder,
+  type OfferFilter,
 } from "./loan-sort";
-import { address, isAddress, type Address } from "@solana/kit";
-import { explorer, SYSTEM } from "./vault";
+import { address } from "@solana/kit";
 import { DevnetRpc } from "./rpc";
-import { sol, short, type Rows } from "./display";
+import { sol, type Rows } from "./display";
 import {
+  USDC_COIN,
+  endOf,
   LOAN,
-  RECOVERY,
-  REVENUE,
+  SOL_COIN,
+  TREASURY,
   USDC,
   ata,
   check,
+  ended,
   fee,
+  makerLocks,
   money,
-  symbols,
+  opposite,
   units,
-  type Loan,
-  type Op,
-  type Terms,
   type Asset,
+  type Loan,
+  type Target,
+  type Terms,
 } from "./loan-wire";
 import {
   discover,
   eligible,
-  maintenance,
   newLoan,
-  originalTerms,
-  planLoan,
+  outstanding,
+  pays,
+  planSafely,
   readLoan,
-  type Maintenance,
+  closesOnly,
+  roleOf,
+  type Op,
+  type Outstanding,
+  type Payout,
+  type Plan,
 } from "./loan-data";
-import { parseRate, formatRate, repaymentFor } from "./loan-interest";
+import {
+  amount,
+  cost,
+  date,
+  duration,
+  belowFee,
+  feePolicy,
+  rounding,
+  payoutLabel,
+  receiver,
+  termsRows,
+  termsWarnings,
+  withdrawTitle,
+} from "./loan-text";
+import {
+  formatRate,
+  impliedRate,
+  parseRate,
+  repaymentFor,
+} from "./loan-interest";
 import type { LoanClock } from "./loan-clock";
 import type { Route } from "./routes";
 
-export type Plan = Awaited<ReturnType<typeof planLoan>>;
+export type { Plan };
 export type Screen = {
   clock: LoanClock;
   rpc: DevnetRpc;
@@ -51,12 +80,7 @@ export type Screen = {
   rows: (id: string, values: Rows) => void;
   addressLine: (key: string, label: string) => HTMLElement;
   run: (work: () => Promise<void>) => void;
-  review: (
-    plan: Plan,
-    title: string,
-    values: Rows,
-    bps?: bigint,
-  ) => Promise<void>;
+  review: (plan: Plan, title: string, values: Rows) => Promise<void>;
 };
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -78,57 +102,31 @@ function button(label: string, click: () => void, cls = "primary") {
   b.onclick = click;
   return b;
 }
-export function date(t: bigint) {
-  if (t > 8640000000000n || t < -8640000000000n)
-    return t + " seconds since Unix epoch (UTC)";
-  return new Date(Number(t * 1000n))
-    .toISOString()
-    .replace("T", " ")
-    .replace(".000Z", " UTC");
-}
-export function duration(t: bigint) {
-  for (const [seconds, unit] of [
-    [86400n, "day"],
-    [3600n, "hour"],
-    [60n, "minute"],
-    [1n, "second"],
-  ] as const) {
-    if (t % seconds === 0n)
-      return String(t / seconds) + " " + unit + (t === seconds ? "" : "s");
-  }
-  throw Error("Invalid duration");
-}
+
 const titles: Record<Op, string> = {
   create: "Create loan offer",
-  fund: "Fund offer",
+  accept: "Accept offer",
   cancel: "Cancel offer",
-  expire: "Return collateral",
   repay: "Repay loan",
   claim: "Claim collateral",
-  refund: "Refund state rent",
-  deliver: "Deliver pending USDC",
-  closeCollateral: "Close empty collateral account",
-  closePayment: "Close empty repayment account",
-  sweepSol: "Sweep surplus SOL",
-  sweepCollateral: "Sweep surplus collateral USDC",
-  sweepPayment: "Sweep surplus repayment USDC",
+  finish: "Withdraw",
+  payUsdc: "Withdraw USDC",
+  paySol: "Withdraw SOL",
+  refund: "Withdraw deposit",
 };
 const completed: Record<Op, string> = {
   create: "Loan offer created.",
-  fund: "Offer funded.",
+  accept: "Offer accepted. The loan is running.",
   repay: "Repayment confirmed.",
-  cancel: "Offer cancelled. Collateral returned to the borrower.",
-  expire: "Expired offer closed. Collateral returned to the borrower.",
-  claim: "Collateral sent to the lender.",
-  refund: "State rent refunded to the original rent payer.",
-  closePayment: "Empty repayment account closed.",
-  closeCollateral: "Empty collateral account closed.",
-  deliver: "Pending USDC delivered to the lender.",
-  sweepSol: "Surplus SOL sent to the recovery treasury.",
-  sweepPayment: "Surplus USDC sent to the recovery treasury.",
-  sweepCollateral: "Surplus USDC sent to the recovery treasury.",
+  cancel: "Offer cancelled. You can withdraw your funds below.",
+  claim:
+    "Claim confirmed. If the collateral is still listed below, you can withdraw it there.",
+  finish:
+    "Withdrawal confirmed. Anything that still has to wait is listed below.",
+  payUsdc: "USDC withdrawal confirmed.",
+  paySol: "SOL withdrawal confirmed.",
+  refund: "Deposit withdrawal confirmed.",
 };
-
 export function loanConfirmation(title: string) {
   const operation = (Object.keys(titles) as Op[]).find(
     (op) => titles[op] === title,
@@ -138,374 +136,181 @@ export function loanConfirmation(title: string) {
     : "Loan transaction confirmed on devnet.";
 }
 
-function rounding(asset: Asset) {
-  return (
-    "Interest rounds up to the nearest " +
-    (asset ? "0.000001 USDC." : "0.000000001 SOL.")
-  );
-}
-const feePolicy =
-  "The lender pays 1% on top of the principal, separate from your interest. The fee rounds up to the smallest unit.";
-
-function borrowerRows(
-  asset: Asset,
-  principal?: bigint,
-  bps?: bigint,
-  amounts?: ReturnType<typeof repaymentFor>,
-): Rows {
-  return [
-    ["Principal", principal === undefined ? "—" : money(principal, asset)],
-    ["Term interest rate", bps === undefined ? "—" : formatRate(bps)],
-    ["Interest amount", amounts ? money(amounts.interest, asset) : "—"],
-    ["Total repayment", amounts ? money(amounts.repayment, asset) : "—"],
-  ];
-}
-function lenderRows(asset: Asset, principal?: bigint): Rows {
-  return [
-    [
-      "Origination fee · 1%",
-      principal === undefined ? "—" : money(fee(principal), asset),
-    ],
-    [
-      "Lender pays",
-      principal === undefined ? "—" : money(principal + fee(principal), asset),
-    ],
-  ];
-}
-function termsRows(t: Terms, phase: Loan["phase"]): Rows {
-  const funded =
-    phase === "Active" || phase === "Repaid" || phase === "Defaulted";
-  return [
-    ["Principal", money(t.principal, t.principalAsset)],
-    ["Collateral", money(t.collateral, t.collateralAsset)],
-    ["Exact repayment", money(t.repayment, t.principalAsset)],
-    ["Lender fee · 1%", money(fee(t.principal), t.principalAsset)],
-    [
-      funded ? "Lender paid" : "Lender pays",
-      money(t.principal + fee(t.principal), t.principalAsset),
-    ],
-    [
-      phase === "Open" ? "Offer expires" : "Original offer expiry",
-      date(t.deadline),
-    ],
-    ["Time to repay", duration(t.duration)],
-  ];
-}
-function role(l: Loan, w: string) {
-  return w === l.borrower
-    ? "Borrower"
-    : w === l.lender
-      ? "Lender"
-      : l.terms?.allowed === w
-        ? "Invited lender"
-        : "";
-}
 const tones = {
   Open: "open",
   Active: "active",
   Cancelled: "closed",
-  Expired: "closed",
   Repaid: "success",
   Defaulted: "danger",
-  "Offer expired": "warning",
-  "Past due": "danger",
-  "Delivery pending": "warning",
+  Overdue: "danger",
 } as const;
-
 function showPhase(badge: HTMLElement, l: Loan, now: bigint) {
   const label = phaseLabel(l, now);
   badge.textContent = label;
   badge.dataset.tone = tones[label];
 }
-export async function reviewRows(plan: Plan, archive?: Terms, bps?: bigint) {
-  const {
-    op,
-    state: l,
-    rent,
-    stateRent,
-    owners,
-    maintenanceItem: item,
-    fallback,
-    H,
-  } = plan;
-  const t = l.terms ?? archive,
-    results: Rows = [
-      ["Loan", l.address],
-      ["Borrower", l.borrower],
-    ];
-  if (l.lender !== SYSTEM) results.push(["Lender", l.lender]);
-  if (t) {
-    if (op === "fund")
-      results.push([
-        "You pay now",
-        money(t.principal + fee(t.principal), t.principalAsset),
-      ]);
-    if (op === "repay")
-      results.push(["You pay now", money(t.repayment, t.principalAsset)]);
-    if (op === "create") {
-      check(bps !== undefined, "Review the full-term interest rate again.");
-      const amounts = repaymentFor(t.principal, bps);
-      check(
-        amounts.repayment === t.repayment,
-        "Repayment changed. Review again.",
-      );
-      results.unshift(
-        ["You lock now", money(t.collateral, t.collateralAsset)],
-        ...borrowerRows(t.principalAsset, t.principal, bps, amounts),
-        ["Rounding", rounding(t.principalAsset)],
-        ...lenderRows(t.principalAsset, t.principal),
-        ["Fee policy", feePolicy],
-        ["Offer expires", date(t.deadline)],
-        ["Time to repay", duration(t.duration) + " from funding"],
-      );
-    } else if ("phase" in l) results.push(...termsRows(t, l.phase));
-    results.push([
-      "Eligible lender",
-      t.allowed === SYSTEM ? "Any eligible wallet" : t.allowed,
-    ]);
-    if ("maturity" in l && l.maturity)
-      results.push(["Repayment deadline", date(l.maturity)]);
-    else if (l.terms)
-      results.push([
-        "Timing",
-        "The term starts at funding. Repay once before maturity or the lender may claim collateral.",
-      ]);
-  } else results.push(["Original terms", "Unavailable from finalized history"]);
+
+export async function reviewRows(plan: Plan) {
+  const { op, state: l, payer, rent, stateRent } = plan;
+  const { terms: t } = l;
+  const results: Rows = [["Loan", l.address]];
+  if (op === "create") results.push(["Offer made by", l.maker]);
+  if (l.borrower) results.push(["Borrower", l.borrower]);
+  if (l.lender) results.push(["Lender", l.lender]);
+  if (op === "accept")
+    results.push([t.side === "borrower" ? "Lender" : "Borrower", payer]);
+  results.push(...termsRows(t, "phase" in l ? l.phase : undefined));
+  if ("deadline" in l && l.phase === "Active")
+    results.push(["Repayment deadline", date((l as Loan).deadline)]);
   if (op === "create")
     results.push(
+      ["Offer ends", "Only when somebody accepts it or you cancel it"],
+      ["Funds are held at", makerLocks(t).coin ? plan.custody : l.address],
       [
-        "Collateral destination",
-        l.collateralAsset ? await ata(l.address) : l.address,
+        "Receipt",
+        "The loan account stays for ever as a receipt. A part of the deposit stays with it, the rest comes back at the end.",
       ],
-      ["Rent payer", l.rentPayer],
-      ["Receipt", "Part of the state rent stays locked permanently."],
     );
-  if (op === "fund")
+  if (op === "accept") {
+    const borrower = t.side === "borrower" ? l.maker : payer;
     results.push(
-      ["Lender", plan.payer],
       [
-        "Principal goes to",
-        l.principalAsset ? await ata(l.borrower) : l.borrower,
+        "Borrowed funds go to",
+        t.coin === SOL_COIN ? borrower : await ata(borrower),
       ],
-      ["Fee destination", l.principalAsset ? await ata(REVENUE) : REVENUE],
-      [
-        "Fee policy",
-        "Rounded up to the smallest unit. Repayment is not guaranteed.",
-      ],
+      ["Fee goes to", t.coin === SOL_COIN ? TREASURY : await ata(TREASURY)],
     );
-  if (op === "repay") {
-    if (plan.payer !== l.borrower)
-      results.push([
-        "Payment for another wallet",
-        "You pay the full amount. Only the borrower receives the collateral.",
-      ]);
+  }
+  if (op === "create" || op === "accept")
     results.push([
-      "Payment destination",
-      fallback
-        ? await ata(H)
-        : l.principalAsset
-          ? await ata(l.lender)
-          : l.lender,
+      "USDC risk",
+      "The issuer of USDC can freeze any USDC account. If it freezes the one of this loan, the USDC inside is stuck and a loan in USDC cannot be repaid. The lender can still claim SOL collateral at the deadline.",
     ]);
-    if (fallback)
-      results.push(
-        [
-          "Pending delivery",
-          "The lender’s USDC account has a different owner. Payment stays in custody until the lender restores that account. Collateral returns now.",
-        ],
-        ["Only final destination", await ata(l.lender)],
-      );
-  }
-  if (["repay", "claim", "cancel", "expire"].includes(op)) {
-    const dest = op === "claim" ? l.lender : l.borrower;
-    results.push(
-      ["Collateral goes to", l.collateralAsset ? await ata(dest) : dest],
-      ["State rent refund to", l.rentPayer],
-    );
-  }
-  if (item) {
-    results.push(
-      ["Source", item.source],
-      ["Estimated transfer", money(item.amount, item.token ? 1 : 0)],
-      ["Fixed destination", item.destination],
-    );
-    if (op.startsWith("sweep"))
-      results.push(
-        ["Recovery treasury", RECOVERY],
-        [
-          "Surplus",
-          "Only excess at execution goes to the treasury. It cannot be returned to the sender.",
-        ],
-      );
-    if (op.startsWith("close"))
-      results.push([
-        "Rent cap",
-        "Any lamports above current account rent remain in the loan.",
-      ]);
-  }
-  for (const [owner, account] of owners) {
-    const label =
-      owner === l.address
-        ? "Collateral"
-        : owner === H
-          ? "Repayment custody"
-          : owner === l.borrower
-            ? "Borrower"
-            : owner === l.lender
-              ? "Lender"
-              : owner === REVENUE
-                ? "Treasury"
-                : owner === RECOVERY
-                  ? "Recovery"
-                  : "Payer";
-    results.push([label + " USDC account", account]);
-  }
-  results.push(
-    ["Estimated state rent", sol(stateRent)],
-    ["Estimated account rent", sol(rent - stateRent)],
-  );
-  if (owners.size)
+  if (op === "repay" || op === "claim") {
+    const coin = opposite(t.coin);
+    const to = op === "repay" ? l.borrower! : l.lender!;
     results.push([
-      "Token accounts",
-      "You pay rent only for accounts missing at execution. Custody rent goes to the original rent payer when closed.",
+      plan.comfort ? "Collateral goes now to" : "Collateral goes later to",
+      coin === SOL_COIN ? to : await ata(to),
     ]);
+  }
+  for (const p of plan.payouts)
+    results.push(
+      closesOnly(p)
+        ? ["Empty USDC account to close", plan.custody]
+        : [
+            payoutLabel(l as Loan, p, payer) + " · " + money(p.amount, p.coin),
+            p.coin === SOL_COIN ? p.to : await ata(p.to),
+          ],
+    );
+  results.push(["Estimated loan account rent", sol(stateRent)]);
+  if (rent > stateRent)
+    results.push(["Estimated USDC account rent", sol(rent - stateRent)]);
   return results;
 }
+// The SOL that leaves this wallet, without the network fee.
 export function debit(plan: Plan) {
-  const {
-    state: { terms: t },
-    op,
-    rent,
-  } = plan;
-  if (!t) return rent;
-  return (
-    rent +
-    (op === "create" && !t.collateralAsset
-      ? t.collateral
-      : op === "fund" && !t.principalAsset
-        ? t.principal + fee(t.principal)
-        : op === "repay" && !t.principalAsset
-          ? t.repayment
-          : 0n)
-  );
+  const own = pays(plan.op, plan.state.terms);
+  return plan.rent + (own?.coin === SOL_COIN ? own.amount : 0n);
 }
+
+// If a payout in the same transaction made a repay or claim fail once, send
+// the next one alone.
+const sendAlone = new Set<string>();
 async function submit(
   s: Screen,
   op: Op,
-  target: Parameters<typeof planLoan>[3],
-  {
-    item,
-    archive,
-    bps,
-  }: { item?: Maintenance; archive?: Terms; bps?: bigint } = {},
+  target: Loan | Target,
+  agreed = false,
 ) {
-  const plan = await planLoan(s.rpc, op, address(s.wallet), target, item);
+  const key = op + target.address;
+  const plan = await planSafely(
+    s.rpc,
+    op,
+    address(s.wallet),
+    target,
+    sendAlone.has(key),
+  );
   check(s.fresh(), "Page or wallet changed. Review again.");
-  await s.review(plan, titles[op], await reviewRows(plan, archive, bps), bps);
-}
-function localInput(date: Date) {
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
-}
-function expiryLabel(ms: number) {
-  const local = new Date(ms).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  });
-  const utc = date(BigInt(ms) / 1000n).replace(":00 UTC", " UTC");
-  return local.endsWith(" UTC") ? local : local + "\n" + utc;
+  check(
+    op !== "finish" || plan.payouts.some((p) => p.to === s.wallet),
+    "Nothing is left to withdraw here. Refresh the loan.",
+  );
+  // Nobody pays for the USDC account of somebody else without having been told.
+  check(
+    !plan.paysFor || agreed,
+    "The loan changed. Refresh the loan and try again.",
+  );
+  try {
+    await s.review(plan, titles[op], await reviewRows(plan));
+  } catch (error) {
+    if (
+      plan.comfort &&
+      error instanceof Error &&
+      /^(Transaction failed|Simulation failed)/.test(error.message)
+    )
+      sendAlone.add(key);
+    throw error;
+  }
 }
 
 function setup(s: Screen) {
   const form = el<HTMLFormElement>("loan-form");
-  const keepDraft = form.dataset.borrower === "" && !!s.wallet;
-  form.dataset.borrower = s.wallet;
+  const keepDraft = form.dataset.wallet === "" && !!s.wallet;
+  form.dataset.wallet = s.wallet;
   if (!keepDraft) form.reset();
   const submitButton = el<HTMLButtonElement>("review-offer");
   const choice = (name: string) =>
     (form.elements.namedItem(name) as RadioNodeList).value;
-  const syncCustomFields = (name: "term" | "window") => {
-    const group = el<HTMLFieldSetElement>("custom-" + name);
-    group.disabled = group.hidden = choice(name) !== "custom";
-  };
-  const cutoff = field("fund-by");
-  function pickWindow() {
-    if (choice("window") === "custom") return;
-    const time =
-      Math.ceil(Date.now() / 60000) * 60000 +
-      Number(choice("window")) * 86400000;
-    cutoff.value = localInput(new Date(time));
-    cutoff.dataset.time = String(time);
-  }
-  if (!keepDraft) pickWindow();
-  function expiry() {
-    if (choice("window") !== "custom") return Number(cutoff.dataset.time);
-    const ms = Date.parse(cutoff.value);
-    return Number.isFinite(ms) && localInput(new Date(ms)) === cutoff.value
-      ? ms
-      : NaN;
-  }
+  const side = () => choice("side") as Terms["side"];
+  const coin = (id: string): Asset => (field(id).value === "SOL" ? 0 : 1);
   function term() {
-    return choice("term") === "custom"
-      ? BigInt(field("loan-duration").value) *
-          BigInt(field("duration-unit").value)
-      : BigInt(choice("term")) * 86400n;
+    if (choice("term") !== "custom") return BigInt(choice("term")) * 86400n;
+    const value = field("loan-duration").value;
+    return /^[1-9]\d*$/.test(value)
+      ? BigInt(value) * BigInt(field("duration-unit").value)
+      : 0n;
   }
-  function pair(source: string) {
-    const other =
-      source === "principal-asset" ? "collateral-asset" : "principal-asset";
-    const selected = field(source).value;
-    field(other).value = field("same-asset").checked
-      ? selected
-      : selected === "SOL"
-        ? "USDC"
-        : "SOL";
-  }
-  const kind = (id: string): Asset => (field(id).value === "SOL" ? 0 : 1);
   function summary() {
-    const pt = kind("principal-asset"),
-      ct = kind("collateral-asset");
-    const restricted = choice("audience") === "restricted";
-    field("allowed-lender").required = restricted;
-    el("lender-field").hidden = !restricted;
-    el("public-hint").hidden = restricted;
-    syncCustomFields("term");
-    syncCustomFields("window");
-    const ms = expiry();
-    const valid = ms > Date.now();
-    cutoff.setCustomValidity(valid ? "" : "Choose a future date and time.");
+    const lends = side() === "lender";
+    const pt = coin("principal-asset"),
+      ct = opposite(pt);
+    const group = el<HTMLFieldSetElement>("custom-term");
+    group.disabled = group.hidden = choice("term") !== "custom";
+    text("principal-label", lends ? "Amount to lend" : "Amount to borrow");
     text(
-      "expires",
-      valid ? "Expires " + expiryLabel(ms) : "Choose a future date and time.",
+      "collateral-label",
+      lends ? "Collateral to ask for" : "Collateral to lock",
+    );
+    text(
+      "collateral-help",
+      lends
+        ? "The borrower locks this amount when it accepts. You can claim it if the loan is not repaid by the deadline."
+        : "You lock this amount now. It comes back after the loan is repaid, or after you cancel the offer.",
     );
     text("rounding", rounding(pt));
     let principal: bigint | undefined,
-      collateral = "—",
+      collateral: bigint | undefined,
       bps: bigint | undefined,
-      amounts;
+      amounts: ReturnType<typeof repaymentFor> | undefined;
     const rate = field("interest");
-    const amount = field("principal");
+    const size = field("principal");
     const locked = field("collateral");
-    amount.setCustomValidity("");
+    size.setCustomValidity("");
+    locked.setCustomValidity("");
     try {
-      const value = units(amount.value, pt);
+      const value = units(size.value, pt);
       fee(value);
       principal = value;
     } catch (error) {
-      if (amount.value) amount.setCustomValidity((error as Error).message);
+      if (size.value) size.setCustomValidity((error as Error).message);
     }
-    locked.setCustomValidity("");
     try {
-      collateral = money(units(locked.value, ct), ct);
+      collateral = units(locked.value, ct);
     } catch (error) {
       if (locked.value) locked.setCustomValidity((error as Error).message);
     }
-    for (const input of [amount, locked]) {
+    for (const input of [size, locked]) {
       const hint = el(input.id + "-error");
       hint.hidden = !input.validity.customError;
       hint.textContent = hint.hidden ? "" : input.validationMessage;
@@ -524,25 +329,81 @@ function setup(s: Screen) {
     rate.setAttribute("aria-invalid", String(!!problem));
     el("interest-error").hidden = !problem;
     text("interest-error", problem);
+    const loses =
+      lends &&
+      principal !== undefined &&
+      amounts &&
+      amounts.repayment < principal + fee(principal);
+    text(
+      "form-risk",
+      lends
+        ? (loses ? belowFee + " " : "") +
+            "You lock the full amount and the fee now. Repayment is not guaranteed. If unpaid at the deadline, you can claim the collateral."
+        : "Repay in one payment before the deadline to get your collateral back. If you miss it, the lender can claim your collateral.",
+    );
+    const time = term();
+    const span = field("loan-duration");
+    const wrong =
+      group.hidden || !span.value
+        ? ""
+        : !time
+          ? "Enter a whole number, 1 or more."
+          : time > 365n * 86400n
+            ? "Choose at most 365 days."
+            : "";
+    span.setCustomValidity(wrong);
+    span.setAttribute("aria-invalid", String(!!wrong));
+    el("duration-error").hidden = !wrong;
+    text("duration-error", wrong);
+    text(
+      "term-hint",
+      "The time starts when somebody accepts your offer. " +
+        (time && time < 3600n
+          ? "This is very short. The lender can claim the collateral right after it."
+          : ""),
+    );
+    const lock = principal === undefined ? "—" : money(principal, pt);
+    const total =
+      principal === undefined ? "—" : money(principal + fee(principal), pt);
+    const pledge = collateral === undefined ? "—" : money(collateral, ct);
     s.rows("offer-summary", [
-      ["Collateral", collateral],
-      ...borrowerRows(pt, principal, bps, amounts),
+      ["You lock now", lends ? total : pledge],
+      [lends ? "Borrower receives" : "You receive when accepted", lock],
+      ["Collateral", pledge],
+      [
+        "Interest for the full term",
+        bps === undefined
+          ? "—"
+          : formatRate(bps) +
+            (amounts ? " · " + money(amounts.interest, pt) : ""),
+      ],
+      [
+        lends ? "You get back" : "You repay",
+        amounts ? money(amounts.repayment, pt) : "—",
+      ],
     ]);
-    const [origination, funding] = lenderRows(pt, principal);
-    text("origination-amount", origination[1]);
-    text("funding-total", funding[1]);
+    text(
+      "origination-amount",
+      principal === undefined ? "—" : money(fee(principal), pt),
+    );
+    text("funding-label", lends ? "You pay in total" : "Lender pays in total");
+    text("funding-total", total);
     text(
       "mobile-total",
-      amounts ? "You’ll repay " + money(amounts.repayment, pt) : "",
+      amounts
+        ? (lends ? "You’ll get back " : "You’ll repay ") +
+            money(amounts.repayment, pt)
+        : "",
     );
   }
   text("fee-policy", feePolicy);
   form.oninput = (event) => {
-    const target = event.target as HTMLInputElement;
-    if (target.name === "window") pickWindow();
-    if (target.id === "principal-asset" || target.id === "collateral-asset")
-      pair(target.id);
-    if (target.id === "same-asset") pair("principal-asset");
+    const { id, value } = event.target as HTMLInputElement;
+    // The two coins are always different.
+    if (id === "principal-asset" || id === "collateral-asset")
+      field(
+        id === "principal-asset" ? "collateral-asset" : "principal-asset",
+      ).value = value === "SOL" ? "USDC" : "SOL";
     summary();
   };
   summary();
@@ -556,334 +417,426 @@ function setup(s: Screen) {
       return;
     }
     s.run(async () => {
-      const pt = kind("principal-asset"),
-        ct = kind("collateral-asset");
-      const restricted = choice("audience") === "restricted";
-      const allowed = restricted
-        ? field("allowed-lender").value.trim()
-        : SYSTEM;
-      check(
-        isAddress(allowed) && (!restricted || allowed !== SYSTEM),
-        "Enter a valid lender address.",
-      );
+      const pt = coin("principal-asset");
       const principal = units(field("principal").value, pt);
-      const bps = parseRate(field("interest").value);
-      const { repayment } = repaymentFor(principal, bps);
-      const target = await newLoan(s.rpc, address(s.wallet), {
-        principalAsset: pt,
-        collateralAsset: ct,
+      const { repayment } = repaymentFor(
         principal,
-        collateral: units(field("collateral").value, ct),
+        parseRate(field("interest").value),
+      );
+      const target = await newLoan(s.rpc, address(s.wallet), {
+        side: side(),
+        coin: pt,
+        principal,
+        collateral: units(field("collateral").value, opposite(pt)),
         repayment,
         duration: term(),
-        deadline: BigInt(expiry()) / 1000n,
-        allowed,
       });
       check(s.fresh(), "Wallet changed. Review again.");
-      await submit(s, "create", target, { bps });
+      await submit(s, "create", target);
     });
   };
 }
-const orders = new Map<string, LoanOrder>();
-function configureSort(route: Route) {
-  const box = el("sort-control");
-  const select = el<HTMLSelectElement>("loan-sort");
-  const tab = route.page;
-  select.onchange = null;
-  box.onchange = null;
-  box.hidden = tab !== "loans" && tab !== "loanOffers" && tab !== "myLoans";
-  if (box.hidden) return;
-  const options = tab === "myLoans" ? myLoanOrder : offerOrder;
-  select.replaceChildren(
-    ...Object.entries(options).map(([key, label]) => new Option(label, key)),
-  );
-  const key = "loan-sort-" + tab;
-  let saved: string | null | undefined = orders.get(key);
+
+const remembered = new Map<string, string>();
+function remember(key: string, select: HTMLSelectElement, save = false) {
+  if (save) remembered.set(key, select.value);
+  let saved: string | null | undefined = remembered.get(key);
   try {
+    if (save) sessionStorage.setItem(key, select.value);
     saved ??= sessionStorage.getItem(key);
   } catch {
     /* Storage is optional. */
   }
-  if (saved && Object.hasOwn(options, saved)) select.value = saved;
-  box.onchange = () => {
-    orders.set(key, select.value as LoanOrder);
-    try {
-      sessionStorage.setItem(key, select.value);
-    } catch {
-      /* Keep the in-memory preference. */
-    }
-  };
+  if (saved && Array.from(select.options).some((o) => o.value === saved))
+    select.value = saved;
 }
-function list(s: Screen, loans: Loan[], now: bigint, mine: boolean) {
+function configureSort(route: Route) {
+  const box = el("sort-control");
   const sort = el<HTMLSelectElement>("loan-sort");
-  sort.onchange = null;
-  const box = el("loan-list");
-  box.hidden = false;
-  if (!loans.length) {
-    box.classList.add("loan-empty");
-    box.append(
-      node(
-        "h2",
-        mine
-          ? !s.wallet
-            ? "Find your loans"
-            : "No loans for this wallet"
-          : "No public offers right now",
-      ),
-      node(
-        "p",
-        mine
-          ? !s.wallet
-            ? "Connect to see your offers, active loans and receipts."
-            : "Loans you create or fund will appear here."
-          : "Create an offer or refresh to check for new ones.",
-      ),
+  const filter = el<HTMLSelectElement>("loan-filter");
+  const offers = route.page === "loans";
+  sort.onchange = filter.onchange = null;
+  box.hidden = !offers && route.page !== "myLoans";
+  el("filter-control").hidden = !offers;
+  if (box.hidden) return;
+  const fill = (select: HTMLSelectElement, options: Record<string, string>) =>
+    select.replaceChildren(
+      ...Object.entries(options).map(([key, label]) => new Option(label, key)),
     );
-    box.append(
-      mine && !s.wallet
-        ? button("Connect wallet", s.connect)
-        : button("Refresh loans", s.refresh, "secondary"),
-    );
-    return;
-  }
-  watchList(s, loans, now);
-  const rows = new Map<Loan, HTMLAnchorElement>();
-  for (const l of loans) {
-    const row = document.createElement("a");
-    row.href = "/loans/" + l.address;
-    row.dataset.route = "";
-    row.className = "loan-row";
-    const t = l.terms;
-    const cell = (label: string, value: string) => {
-      const span = node("span", "");
-      span.append(node("small", label), node("strong", value));
-      return span;
-    };
-    row.append(
-      cell(
-        mine ? role(l, s.wallet) : "Principal",
-        t ? money(t.principal, t.principalAsset) : "Loan receipt",
-      ),
-      cell(
-        t ? "Collateral" : "Loan",
-        t ? money(t.collateral, t.collateralAsset) : short(l.address),
-      ),
-      cell(
-        t ? "Repayment" : "Assets",
-        t
-          ? money(t.repayment, t.principalAsset)
-          : symbols[l.principalAsset] + " / " + symbols[l.collateralAsset],
-      ),
-    );
-    const end = node("span", "");
-    end.append(
-      node(
-        "small",
-        !t
-          ? "Closed"
-          : l.maturity
-            ? "Repayment due"
-            : t.deadline <= now
-              ? "Expired"
-              : "Offer expires",
-      ),
-      document.createTextNode(date(l.ended || l.maturity || t!.deadline)),
-    );
-    const badge = node("span", "", "pill");
-    showPhase(badge, l, now);
-    if (t)
-      end.append(
-        node(
-          "small",
-          duration(t.duration) +
-            " to repay" +
-            (t.allowed !== SYSTEM ? " · Restricted" : ""),
-        ),
-      );
-    row.append(end, badge);
-    rows.set(l, row);
-  }
-  const reorder = () => {
-    const ordered = sortLoans(loans, now, sort.value as LoanOrder);
-    box.replaceChildren(...ordered.map((loan) => rows.get(loan)!));
-  };
-  sort.onchange = reorder;
-  reorder();
-}
-export function loanMessage(l: Loan, wallet: string, now: bigint) {
-  const t = l.terms,
-    borrower = wallet === l.borrower,
-    lender = wallet === l.lender;
-  if (t && l.phase === "Open") {
-    if (now >= t.deadline)
-      return "The offer expired without funding. Anyone can return the collateral to the borrower.";
-    if (borrower)
-      return (
-        (t.allowed === SYSTEM
-          ? "Your offer is public."
-          : "Share this loan link with your chosen lender.") +
-        " You can cancel before funding to get your collateral back."
-      );
-    if (t.allowed !== SYSTEM && t.allowed !== wallet)
-      return wallet
-        ? "This wallet is neither the borrower nor the invited lender. Switch to the invited wallet to fund this offer."
-        : "Only the invited lender can fund this offer.";
-    return (
-      (t.allowed === wallet
-        ? "You’re invited to fund this offer."
-        : "This offer is public.") +
-      " The lender pays the principal plus a 1% fee rounded up to the smallest unit. Funding starts the repayment period."
-    );
-  }
-  if (t && l.phase === "Active") {
-    const collateral = money(t.collateral, t.collateralAsset);
-    const repayment = money(t.repayment, t.principalAsset);
-    const deadline = date(l.maturity);
-    const other = wallet
-      ? "This wallet is neither the borrower nor the lender. "
-      : "";
-    if (now >= l.maturity) {
-      if (lender)
-        return `Repayment deadline passed. You can now claim ${collateral}. Claiming settles this loan as defaulted.`;
-      return (
-        (borrower ? "" : other) +
-        `The repayment window has closed. The lender can claim ${collateral}. Anyone can submit the transaction. Only the lender receives the collateral.`
-      );
-    }
-    if (lender)
-      return `Waiting for repayment. The borrower must repay ${repayment} by ${deadline}. If unpaid at maturity, you can claim ${collateral}.`;
-    if (borrower)
-      return `Repay ${repayment} before ${deadline} to recover your ${collateral}.`;
-    return (
-      other +
-      (wallet
-        ? `You can pay ${repayment} on the borrower’s behalf before ${deadline}. Only the borrower gets the collateral back.`
-        : `The borrower must repay ${repayment} before ${deadline} to recover ${collateral}.`)
-    );
-  }
-  if (l.pending)
-    return `Repaid. ${money(l.pending, 1)} is held for the lender. Restore the lender’s canonical USDC account, then submit delivery. Funds stay pending until delivery succeeds.`;
-  switch (l.phase) {
-    case "Repaid":
-      return "Repaid in full. The collateral was returned to the borrower.";
-    case "Defaulted":
-      return "Defaulted. The collateral was sent to the lender.";
-    case "Expired":
-      return "Expired without funding. The collateral was returned to the borrower.";
-    case "Cancelled":
-      return "Cancelled by the borrower. The collateral was returned to the borrower.";
-    default:
-      throw Error("Missing loan terms.");
-  }
+  fill(sort, offers ? offerOrder : myLoanOrder);
+  fill(filter, offerFilters);
+  remember("loan-sort-v2-" + route.page, sort);
+  remember("loan-filter-v2", filter);
+  // Keep a choice made before the list is on screen. list() adds the redraw.
+  sort.onchange = () => remember("loan-sort-v2-" + route.page, sort, true);
+  filter.onchange = () => remember("loan-filter-v2", filter, true);
 }
 
-function deadlineOf(l: Loan) {
-  return l.phase === "Open" ? l.terms!.deadline : l.maturity;
+function emptyList(s: Screen, title: string, hint: string, ask: boolean) {
+  const box = el("loan-list");
+  box.classList.add("loan-empty");
+  box.replaceChildren(
+    node("h2", title),
+    node("p", hint),
+    ask
+      ? button("Connect wallet", s.connect)
+      : button("Refresh loans", s.refresh, "secondary"),
+  );
+}
+function waitsFor(l: Loan, wallet: string) {
+  if (!ended(l)) return false;
+  const usdc = endOf(l, USDC_COIN);
+  return (
+    (!!l.solOwed && endOf(l, SOL_COIN).to === wallet) ||
+    (!l.usdcPaid && !!usdc.amount && usdc.to === wallet)
+  );
+}
+export function loanRow(
+  l: Loan,
+  wallet: string,
+  now: bigint,
+  mine: boolean,
+  rent: bigint,
+) {
+  const { terms: t } = l;
+  const row = document.createElement("a");
+  row.href = "/loans/" + l.address;
+  row.dataset.route = "";
+  row.className = "loan-row";
+  const cell = (label: string, value: string) => {
+    const span = node("span", "");
+    span.append(node("small", label), node("strong", value));
+    return span;
+  };
+  const kind = mine
+    ? roleOf(l, wallet).join(" and ") || "Your offer"
+    : t.side === "borrower"
+      ? "Wants to borrow"
+      : "Wants to lend";
+  const rate = impliedRate(t.principal, t.repayment);
+  const end = node("span", "");
+  end.append(
+    node(
+      "small",
+      ended(l)
+        ? "Ended"
+        : l.phase === "Active"
+          ? "Repayment due"
+          : "Time to repay",
+    ),
+    document.createTextNode(
+      ended(l)
+        ? date(l.ended)
+        : l.phase === "Active"
+          ? date(l.deadline)
+          : duration(t.duration),
+    ),
+  );
+  if (mine && waitsFor(l, wallet))
+    end.append(node("small", "Your funds are ready to withdraw"));
+  else if (
+    mine &&
+    ended(l) &&
+    !l.solOwed &&
+    l.maker === wallet &&
+    // Before the USDC payout, the USDC account of the loan still holds a deposit.
+    (l.usdcPaid ? l.balance > rent : !endOf(l, USDC_COIN).amount)
+  )
+    end.append(node("small", "You can withdraw your deposit"));
+  if (l.phase === "Open" && termsWarnings(t).length)
+    end.append(node("small", "Unusual terms. Check them."));
+  const badge = node("span", "", "pill");
+  if (!mine && l.maker === wallet) {
+    badge.textContent = "Your offer";
+    badge.dataset.tone = "active";
+  } else showPhase(badge, l, now);
+  row.append(
+    cell(kind, money(t.principal, t.coin)),
+    cell("Collateral", money(t.collateral, opposite(t.coin))),
+    cell("Repayment" + (rate ? " · " + rate : ""), money(t.repayment, t.coin)),
+    end,
+    badge,
+  );
+  return row;
+}
+function list(
+  s: Screen,
+  { loans, now, rent, complete }: Awaited<ReturnType<typeof discover>>,
+  mine: boolean,
+) {
+  const box = el("loan-list");
+  const sort = el<HTMLSelectElement>("loan-sort");
+  const filter = el<HTMLSelectElement>("loan-filter");
+  box.hidden = false;
+  if (!complete)
+    el("loan-intro").append(
+      " One server did not answer. Some loans can be missing. Refresh to check again.",
+    );
+  watchList(s, loans, now);
+  const rows = new Map(
+    loans.map((l) => [l, loanRow(l, s.wallet, now, mine, rent)] as const),
+  );
+  const draw = () => {
+    const shown = loans.filter(
+      (l) => mine || matchesFilter(l, filter.value as OfferFilter),
+    );
+    box.classList.remove("loan-empty");
+    if (!shown.length) {
+      if (mine)
+        emptyList(
+          s,
+          "No loans for this wallet",
+          "Offers you make and loans you take will appear here.",
+          false,
+        );
+      else
+        emptyList(
+          s,
+          loans.length ? "No matching offers" : "No open offers right now",
+          loans.length
+            ? "Choose another filter to see more offers."
+            : "Create an offer or refresh to check for new ones.",
+          false,
+        );
+      return 0;
+    }
+    box.replaceChildren(
+      ...sortLoans(shown, now, sort.value as LoanOrder).map(
+        (l) => rows.get(l)!,
+      ),
+    );
+    return shown.length;
+  };
+  sort.onchange = () => {
+    remember("loan-sort-v2-" + (mine ? "myLoans" : "loans"), sort, true);
+    draw();
+  };
+  filter.onchange = () => {
+    remember("loan-filter-v2", filter, true);
+    const n = draw();
+    text(
+      "announcement",
+      n
+        ? n + (n === 1 ? " offer" : " offers") + " shown."
+        : "No matching offers.",
+    );
+  };
+  draw();
+}
+
+export function loanMessage(l: Loan, wallet: string, now: bigint) {
+  const { terms: t } = l;
+  const roles = roleOf(l, wallet);
+  const lender = roles.includes("Lender"),
+    borrower = roles.includes("Borrower");
+  const repayment = money(t.repayment, t.coin);
+  const collateral = money(t.collateral, opposite(t.coin));
+  if (l.phase === "Open") {
+    if (l.maker === wallet)
+      return (
+        "Your offer is open. Anyone can accept it until you cancel it. " +
+        "Check it again when the price of SOL moves."
+      );
+    return t.side === "borrower"
+      ? `You can lend to this borrower. You pay ${cost(t)} (the loan and the 1% fee) and get ${repayment} back, or the collateral if unpaid.`
+      : `You can borrow from this lender. You lock ${cost(t)} and receive ${money(t.principal, t.coin)} at once.`;
+  }
+  if (l.phase === "Active") {
+    const deadline = date(l.deadline);
+    if (now >= l.deadline) {
+      if (lender)
+        return `The deadline has passed. You can claim ${collateral} now. Until you do, a late repayment can still end the loan.`;
+      return borrower
+        ? `The deadline has passed. The lender can claim your collateral at any moment. You can still repay ${repayment} until that happens.`
+        : `The deadline has passed. The lender can claim ${collateral}. A late repayment still works until then.`;
+    }
+    if (lender && !borrower)
+      return `Waiting for ${repayment} by ${deadline}. If unpaid, you can claim ${collateral}.`;
+    if (borrower)
+      return `Repay ${repayment} before ${deadline} to get your ${collateral} back.`;
+    return `Anyone can pay ${repayment} for the borrower before ${deadline}. Only the borrower gets the collateral back.`;
+  }
+  if (l.phase === "Repaid" && lender !== borrower)
+    return lender
+      ? `Repaid in full. You get ${repayment}.`
+      : `Repaid in full. You owe nothing, and your ${collateral} collateral is yours again.`;
+  if (l.phase === "Defaulted" && lender !== borrower)
+    return lender
+      ? `Not repaid. You get the collateral, ${collateral}.`
+      : `Not repaid in time. The lender gets your collateral, ${collateral}. You keep the borrowed ${money(t.principal, t.coin)} and owe nothing.`;
+  if (l.phase === "Cancelled" && l.maker === wallet)
+    return `You cancelled this offer. The locked ${amount(makerLocks(t))} and about half of the deposit are yours again.`;
+  const outcome = {
+    Repaid:
+      "Repaid in full. The lender gets the repayment and the borrower gets the collateral.",
+    Defaulted:
+      "Not repaid. The lender gets the collateral and the borrower keeps the borrowed funds.",
+    Cancelled:
+      "Cancelled. The maker of the offer gets the locked funds back, and a part of the deposit.",
+  };
+  return outcome[l.phase as keyof typeof outcome];
 }
 
 function watchList(s: Screen, loans: Loan[], now: bigint) {
-  for (const loan of loans) s.clock.watch(deadlineOf(loan) - now);
+  for (const loan of loans)
+    if (loan.phase === "Active") s.clock.watch(loan.deadline - now);
 }
 
-type Cleanup = Awaited<ReturnType<typeof maintenance>>;
-// Only finalized original terms are immutable. Never cache live state or actions.
-let lastReceipt:
-  | {
-      address: Address;
-      history: NonNullable<Awaited<ReturnType<typeof originalTerms>>>;
-    }
-  | undefined;
-
-async function readInvites(s: Screen, wallet: string, confirmed = false) {
-  // Finalization can lag a successful action. Keep confirmed read-after-write semantics.
-  const indexed = confirmed ? undefined : await invitationCount(wallet);
-  if (indexed) return { ...indexed, loans: undefined };
-  const direct = await discover(s.rpc, address(wallet), true);
+type Snapshot = Awaited<ReturnType<typeof readLoan>>;
+async function readAll(rpc: DevnetRpc, key: string) {
+  const snapshot = await readLoan(rpc, address(key));
   return {
-    ...direct,
-    count: direct.loans.length,
-    expires: undefined,
-    stale: false,
+    ...snapshot,
+    rest: await outstanding(rpc, snapshot.loan, snapshot.custody),
   };
-}
-function inviteLabel(
-  s: Screen,
-  result: Awaited<ReturnType<typeof readInvites>>,
-  watch = true,
-) {
-  text(
-    "offers-link",
-    "Offers for you (" +
-      result.count +
-      ")" +
-      (result.stale ? " · delayed" : ""),
-  );
-  if (!watch) return;
-  if (result.loans) watchList(s, result.loans, result.now);
-  else if (result.expires) s.clock.watch(BigInt(result.expires) - result.now);
 }
 
 // Read the next view before touching any of the displayed financial state.
-export async function refreshLoanDetail(
-  s: Screen,
-  key: string,
-  confirmed = false,
-) {
-  const { rpc, wallet } = s;
-  const [snapshot, invitations] = await Promise.all([
-    readLoan(rpc, address(key)).then(async ({ loan, now }) => ({
-      loan,
-      now,
-      cleanup: await maintenance(rpc, loan),
-    })),
-    wallet ? readInvites(s, wallet, confirmed) : undefined,
-  ]);
+export async function refreshLoanDetail(s: Screen, key: string) {
+  const next = await readAll(s.rpc, key);
   if (!s.fresh()) return;
-  const { loan, now, cleanup } = snapshot;
-  if (invitations) {
-    check(
-      loan.phase === "Open" ||
-        !invitations.loans?.some((item) => item.address === key),
-      "Invitations are still updating.",
-    );
-    inviteLabel(s, invitations);
-  }
   el("loan-progress").hidden = true;
-  await detail(s, loan, now, cleanup);
+  detail(s, next);
 }
 
-async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
-  const { wallet, rpc } = s,
-    t = l.terms;
+// Everybody sees only the funds that wait for their own wallet as something to do.
+// The program lets anyone send a payout, but asking for that would look like a debt.
+function payouts(
+  s: Screen,
+  l: Loan,
+  { items, blocked, createFor, createCost }: Outstanding,
+) {
+  const box = el("maintenance");
+  box.replaceChildren();
+  if (!ended(l)) return;
+  const paid = items.filter((i) => i.op !== "refund" && !closesOnly(i));
+  const mine = paid.filter((i) => i.to === s.wallet);
+  const others = paid.filter((i) => i.to !== s.wallet);
+  const deposit = items.find((i) => i.op === "refund" && i.to === s.wallet);
+  if (!mine.length && !deposit) {
+    if (!others.length && !items.some((i) => i.op === "refund")) {
+      box.append(node("p", "Everything is paid out", "cleanup-done"));
+      return;
+    }
+    const party = roleOf(l, s.wallet).length ? "Your part is done. " : "";
+    const waiting = others.length
+      ? others.map((i) => `${amount(i)} waits for ${receiver(l, i)}.`).join(" ")
+      : "The maker of the offer can still withdraw the deposit.";
+    box.append(node("p", party + waiting, "cleanup-wait"));
+    if (!s.wallet)
+      box.append(
+        node("p", "Is it yours? Connect your wallet to withdraw it.", "hint"),
+        button("Connect wallet", s.connect),
+      );
+    return;
+  }
+  const withdraw = (label: string, op: Op, cls = "primary", agreed = false) =>
+    button(label, () => s.run(() => submit(s, op, l, agreed)), cls);
+  const heading = node("div", "", "line");
+  heading.append(node("h2", "Waiting for you"));
+  box.append(heading);
+  const show = (item: Payout) => {
+    const group = node("div", "", "cleanup-group");
+    const sum = payoutLabel(l, item, s.wallet) + " · " + amount(item);
+    group.append(node("p", sum, "payout"));
+    const reason = blocked[item.op];
+    if (reason)
+      group.append(node("p", reason.replace("The receiver’s", "Your"), "hint"));
+    box.append(group);
+  };
+  for (const item of mine) show(item);
+  if (deposit) show(deposit);
+  const ready = mine.filter((i) => !blocked[i.op]);
+  const later = () =>
+    `Your deposit comes back when ${receiver(l, others[0])} withdraws ${amount(others[0])}.`;
+  // Nobody pays for the missing USDC account of somebody else.
+  const costly = !!createFor && createFor !== s.wallet;
+  if (ready.length) {
+    if (createFor === s.wallet)
+      box.append(
+        node(
+          "p",
+          "You have no USDC account yet. You pay the deposit for it.",
+          "hint",
+        ),
+      );
+    box.append(
+      withdraw(
+        withdrawTitle(
+          l,
+          deposit && !blocked.refund && !costly ? [...ready, deposit] : ready,
+          s.wallet,
+        ),
+        costly ? ready[0].op : "finish",
+      ),
+    );
+    if (costly) {
+      if (deposit && !blocked.refund) box.append(node("p", later(), "hint"));
+      return;
+    }
+    if (items.filter((i) => !blocked[i.op]).length < 2) return;
+    const more = document.createElement("details");
+    more.className = "fold";
+    more.append(node("summary", "Having trouble?"));
+    for (const item of ready)
+      more.append(
+        withdraw(`Withdraw only ${amount(item)}`, item.op, "secondary"),
+      );
+    box.append(more);
+  } else if (deposit && !blocked.refund) {
+    if (!others.length) {
+      box.append(withdraw(titles.refund, "finish"));
+      return;
+    }
+    // Mistaken SOL makes the deposit bigger. Then the account of the other side is worth its cost.
+    const worth = !costly || deposit.amount > createCost;
+    const how = costly
+      ? ` You can also withdraw it now. Then you also pay ${money(createCost, SOL_COIN)} for a USDC account, because ${receiver(l, others[0])} has none.`
+      : " You can also withdraw it now.";
+    box.append(
+      node("p", "Nothing left to pay. " + later() + (worth ? how : ""), "hint"),
+    );
+    if (worth)
+      box.append(withdraw(titles.refund, "finish", "secondary", costly));
+  }
+}
+
+function detail(
+  s: Screen,
+  { loan: l, now, rest }: Snapshot & { rest: Outstanding },
+) {
+  const { wallet } = s,
+    { terms: t } = l;
   el("loan-sync").hidden = true;
   el("loan-details").hidden = false;
   showPhase(el("phase"), l, now);
   text(
     "loan-head",
-    t ? money(t.principal, t.principalAsset) + " principal" : "Loan receipt",
+    l.phase === "Open" || l.phase === "Cancelled"
+      ? t.side === "borrower"
+        ? "Offer to borrow " + money(t.principal, t.coin)
+        : "Offer to lend " + money(t.principal, t.coin)
+      : "Loan of " + money(t.principal, t.coin),
   );
-  const parties: Rows = [["Borrower", l.borrower]];
-  if (l.lender !== SYSTEM) parties.push(["Lender", l.lender]);
-  if (t && l.phase === "Open")
-    parties.push([
-      "Eligible lender",
-      t.allowed === SYSTEM ? "Any eligible wallet" : t.allowed,
-    ]);
-  s.rows("loan-parties", parties);
+  s.rows(
+    "loan-parties",
+    l.phase === "Cancelled"
+      ? [["Offer made by", l.maker]]
+      : [
+          ...((l.borrower ? [["Borrower", l.borrower]] : []) as Rows),
+          ...((l.lender ? [["Lender", l.lender]] : []) as Rows),
+          [
+            "Offer made by",
+            t.side === "borrower" ? "The borrower" : "The lender",
+          ],
+        ],
+  );
   s.rows("loan-technical", [
     ["Loan address", l.address],
     ["Loan ID", String(l.id)],
-    ["Bump", String(l.bump)],
     ["Program", LOAN],
     ["USDC mint", USDC],
-    [
-      "Asset pair",
-      symbols[l.principalAsset] + " / " + symbols[l.collateralAsset],
-    ],
-  ]);
-  s.rows("maintenance-keys", [
-    ["Original rent payer", l.rentPayer],
-    ["Fixed recovery treasury", RECOVERY],
+    ["Fee treasury", TREASURY],
   ]);
   const copy = el("copy-loan");
   copy.textContent = "Copy loan link";
@@ -897,208 +850,60 @@ async function detail(s: Screen, l: Loan, now: bigint, cleanup?: Cleanup) {
       if (s.fresh()) copy.textContent = "Copy the link from your address bar";
     }
   };
-  const times: Rows = l.ended
-    ? [["Closed", date(l.ended)]]
-    : l.maturity
-      ? [
-          [
-            now < l.maturity
-              ? wallet === l.borrower
-                ? "Repay before"
-                : "Repayment due"
-              : "Repayment closed",
-            date(l.maturity),
-          ],
-          ["Funded", date(l.activation)],
-        ]
-      : [];
-  const facts = (terms?: Terms) =>
-    s.rows("loan-facts", [
-      ...times,
-      ...(terms ? termsRows(terms, l.phase).slice(t ? 1 : 0) : []),
-    ]);
+  s.rows("loan-facts", [
+    ...((l.ended ? [["Ended", date(l.ended)]] : []) as Rows),
+    ...((l.deadline ? [["Repayment deadline", date(l.deadline)]] : []) as Rows),
+    ...termsRows(t, l.phase),
+  ]);
   el("loan-facts").classList.toggle("funded", l.phase === "Active");
-  const saved =
-    !t && lastReceipt?.address === l.address ? lastReceipt.history : undefined;
-  facts(t ?? saved?.terms);
-  const archive = el("archive");
-  archive.replaceChildren();
-  const actions = el("loan-actions"),
-    secondary = el("maintenance");
-  actions.replaceChildren(node("h2", role(l, wallet) || "Loan actions"));
-  if (!cleanup)
-    secondary.replaceChildren(node("p", "Checking available actions…", "hint"));
-  const options = wallet ? eligible(l, address(wallet), now) : [];
-  const left = deadlineOf(l) - now;
-  if (t && left > 0n) {
+  text(
+    "archive",
+    ended(l) ? "This receipt stays on the network for ever." : "",
+  );
+  const actions = el("loan-actions");
+  actions.replaceChildren(
+    node(
+      "h2",
+      roleOf(l, wallet)
+        .map((r) => "You are the " + r.toLowerCase())
+        .join(" and ") || (l.maker === wallet ? "Your offer" : "Loan actions"),
+    ),
+  );
+  if (l.phase === "Active" && l.deadline > now) {
     const timer = node("div", "", "loan-countdown");
     const digits = node("strong", "");
     digits.setAttribute("role", "timer");
     digits.setAttribute("aria-live", "off");
-    timer.append(
-      node(
-        "span",
-        l.phase === "Open"
-          ? "Offer closes in"
-          : wallet === l.borrower
-            ? "Time left to repay"
-            : "Time to maturity",
-      ),
-      digits,
-    );
+    timer.append(node("span", "Time left to repay"), digits);
     actions.append(timer);
-    s.clock.watch(left, digits);
+    s.clock.watch(l.deadline - now, digits);
   }
   actions.append(node("p", loanMessage(l, wallet, now), "loan-risk"));
-  if (!wallet && (t || l.pending))
-    actions.append(button("Connect wallet", s.connect));
-  for (const op of options)
+  if (l.phase === "Open")
+    for (const warning of termsWarnings(t))
+      actions.append(node("p", warning, "loan-warning"));
+  if (!wallet && !ended(l)) actions.append(button("Connect wallet", s.connect));
+  for (const op of wallet ? eligible(l, address(wallet), now) : [])
     actions.append(
       button(
-        op === "claim" && wallet !== l.lender
-          ? "Send collateral to lender"
-          : titles[op],
+        op === "accept"
+          ? t.side === "borrower"
+            ? "Lend " + amount({ coin: t.coin, amount: t.principal })
+            : "Borrow " + amount({ coin: t.coin, amount: t.principal })
+          : op === "repay" && l.borrower !== wallet
+            ? "Repay for the borrower"
+            : titles[op],
         () => s.run(() => submit(s, op, l)),
+        op === "cancel" || (op === "repay" && l.borrower !== wallet)
+          ? "secondary"
+          : "primary",
       ),
     );
-  const evidence = activity("loan-history", l.address, s.fresh);
-  const history = saved
-    ? Promise.resolve(saved)
-    : !t
-      ? Promise.resolve(evidence).then(async (page) =>
-          page
-            ? archived(page, l)
-            : await originalTerms(rpc, l).catch(() => undefined),
-        )
-      : undefined;
-  if (history) {
-    archive.textContent = "Looking up original terms…";
-    void history.then((result) => {
-      if (!s.fresh()) return;
-      if (!result) {
-        archive.textContent =
-          "Original terms and funding dates unavailable. This receipt only records the outcome and remaining obligations.";
-        return;
-      }
-      if (!("indexed" in result))
-        lastReceipt = { address: l.address, history: result };
-      facts(result.terms);
-      if (result.terms.allowed !== SYSTEM)
-        s.rows("loan-parties", [
-          ...parties,
-          ["Original permitted lender", result.terms.allowed],
-        ]);
-      const link = document.createElement("a");
-      if (!result.signature) {
-        archive.textContent =
-          "Terms from finalized account data at slot " +
-          ("slot" in result ? result.slot : "unknown") +
-          ". Creation transaction unavailable.";
-        return;
-      }
-      link.href = explorer(result.signature, "tx");
-      link.textContent = "View creation transaction ↗";
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      archive.replaceChildren(
-        "Terms from finalized history. Funding and maturity dates aren’t stored on this receipt. ",
-        link,
-      );
-    });
-  }
-  try {
-    const { items, warnings } = cleanup ?? (await maintenance(rpc, l));
-    if (!s.fresh()) return;
-    secondary.replaceChildren();
-    const remaining = items.filter((item) => item.op !== "deliver");
-    if (!l.terms && !items.length && !warnings.length)
-      secondary.append(node("p", "All cleanup complete", "cleanup-done"));
-    if (remaining.length) {
-      const heading = node("div", "", "line");
-      const count = node(
-        "span",
-        remaining.length + (remaining.length === 1 ? " step" : " steps"),
-        "pill",
-      );
-      count.id = "cleanup-state";
-      count.dataset.tone = "open";
-      heading.append(node("h2", "Loan cleanup"), count);
-      secondary.append(heading);
-    }
-    for (const warning of warnings)
-      secondary.append(node("p", warning, "hint"));
-
-    // Keep repayment delivery with the primary loan action. Group cleanup by
-    // purpose and destination, even if the rent payer is also the treasury.
-    const groups = new Map<string, HTMLElement>();
-    for (const item of items) {
-      const delivery = item.op === "deliver";
-      const amount = money(item.amount, item.token ? 1 : 0);
-      let box = actions;
-      if (delivery) {
-        box.append(
-          node("p", amount + " to the lender’s USDC account", "hint"),
-          s.addressLine(item.destination, "delivery destination"),
-        );
-      } else {
-        const sweep = item.op.startsWith("sweep");
-        const key = (sweep ? "surplus:" : "rent:") + item.destination;
-        if (!groups.has(key)) {
-          const group = node("div", "", "cleanup-group");
-          const destination = sweep
-            ? "Fixed recovery treasury" + (item.token ? " · USDC account" : "")
-            : "Original rent payer";
-          group.append(
-            node(
-              "p",
-              sweep
-                ? "Surplus goes to the recovery treasury. The sender won’t receive a refund."
-                : "Rent returns to the original rent payer.",
-              "hint",
-            ),
-            s.addressLine(item.destination, destination),
-          );
-          groups.set(key, group);
-          secondary.append(group);
-        }
-        box = groups.get(key)!;
-      }
-      if (wallet) {
-        const action = button(
-          titles[item.op],
-          () =>
-            s.run(async () => {
-              const evidence = await history;
-              const result =
-                evidence && "indexed" in evidence
-                  ? await originalTerms(rpc, l).catch(() => undefined)
-                  : evidence;
-              check(s.fresh(), "Page changed.");
-              await submit(s, item.op, l, { item, archive: result?.terms });
-            }),
-          delivery ? "primary" : "secondary",
-        );
-        if (!delivery) action.append(node("span", amount));
-        box.append(action);
-      } else if (!delivery) {
-        box.append(node("p", titles[item.op] + " · " + amount, "hint"));
-      }
-    }
-    if (!wallet && remaining.length && !t && !l.pending)
-      secondary.append(button("Connect wallet", s.connect));
-  } catch {
-    if (s.fresh())
-      secondary.replaceChildren(
-        node(
-          "p",
-          "Couldn’t load maintenance options. Refresh to try again.",
-          "hint",
-        ),
-      );
-  }
+  payouts(s, l, rest);
 }
+
 export const isLoanRoute = (r: Route) =>
-  ["loans", "loan", "myLoans", "loanOffers", "newLoan"].includes(r.page);
+  ["loans", "loan", "myLoans", "newLoan"].includes(r.page);
 // A confirmed signature establishes the submitted terms, not the current
 // loan phase. Recovery after a reload may only have the loan address.
 export type CreationReceipt = { terms?: Terms };
@@ -1108,13 +913,10 @@ function showCreationReceipt(s: Screen, key: string, receipt: CreationReceipt) {
   text("phase", "Confirmed");
   el("phase").dataset.tone = "success";
   el("loan-facts").classList.remove("funded");
-  s.rows("loan-facts", terms ? termsRows(terms, "Open") : []);
-  text(
-    "archive",
-    terms
-      ? "Terms submitted at creation."
-      : "Your offer was confirmed on devnet.",
-  );
+  s.rows("loan-facts", terms ? termsRows(terms) : []);
+  text("archive", "Your offer was confirmed on devnet.");
+  s.rows("loan-parties", []);
+  s.rows("loan-technical", [["Loan address", key]]);
   el("confirmed-address").replaceChildren(s.addressLine(key, "loan address"));
   el("loan-actions").replaceChildren();
   el("maintenance").replaceChildren();
@@ -1131,14 +933,11 @@ export async function showLoans(
 ) {
   const { wallet, rpc, fresh } = s,
     mine = r.page === "myLoans",
-    offers = r.page === "loanOffers",
     create = r.page === "newLoan";
   const progress = el("loan-progress"),
     listBox = el("loan-list");
   if (!keepList) {
-    loanPages.reset();
     configureSort(r);
-    lastReceipt = undefined;
     listBox.replaceChildren();
     listBox.className = "surface";
     listBox.hidden = true;
@@ -1146,7 +945,7 @@ export async function showLoans(
   el("loan-sync").hidden = true;
   el("loan-details").hidden = true;
   el("loan-form").hidden = !create;
-  if (!create) delete el("loan-form").dataset.borrower;
+  if (!create) delete el("loan-form").dataset.wallet;
   el("loan-bar").hidden = create;
   el("loan-intro").hidden = create;
   el("loan-refresh").onclick = s.refresh;
@@ -1155,119 +954,50 @@ export async function showLoans(
     r.page === "loans" ? "page" : "false",
   );
   el("mine-link").setAttribute("aria-current", mine ? "page" : "false");
-  el("offers-link").setAttribute("aria-current", offers ? "page" : "false");
-  if (!keepList)
-    text("offers-link", wallet ? "Offers for you (…)" : "Offers for you");
   el("loan-details")
     .querySelectorAll("details")
     .forEach((d) => (d.open = false));
   text("loan-refresh", keepList ? "Updating…" : "Refresh");
   text(
     "loan-intro",
-    offers
-      ? "Restricted offers addressed to your connected wallet. Funding costs the principal plus a 1% origination fee."
-      : mine
-        ? "Offers, active loans and receipts for your connected wallet."
-        : r.page === "loan"
-          ? "Check the terms and full addresses before signing."
-          : "These offers are waiting for a lender. Funding costs the principal plus a 1% origination fee.",
+    mine
+      ? "Your offers, running loans and receipts."
+      : r.page === "loan"
+        ? "Check the terms and the addresses before you sign."
+        : "Open offers from borrowers and lenders. The first one to accept gets the loan. Offers stay open until they are cancelled.",
   );
   if (receipt && r.page === "loan")
     return showCreationReceipt(s, r.address, receipt);
-  const isList = !create && r.page !== "loan";
-  const invitations = wallet && !isList ? readInvites(s, wallet) : undefined;
-  void invitations
-    ?.then((result) => {
-      if (fresh()) {
-        inviteLabel(s, result, !create);
-      }
-    })
-    .catch(() => {
-      if (fresh()) text("offers-link", "Offers for you (unavailable)");
-    });
   progress.hidden = true;
   if (create) {
     setup(s);
     return;
   }
-  if ((mine || offers) && !wallet) {
+  if (mine && !wallet) {
     text("loan-refresh", "Refresh");
-    listBox.replaceChildren();
-    list(s, [], 0n, true);
+    listBox.hidden = false;
+    emptyList(
+      s,
+      "Find your loans",
+      "Connect to see your offers, running loans and receipts.",
+      true,
+    );
     return;
   }
   progress.hidden = keepList;
   progress.textContent = "Loading from devnet…";
   try {
     if (r.page === "loan") {
-      const { loan, now } = await readLoan(rpc, address(r.address));
+      const next = await readAll(rpc, r.address);
       if (!fresh()) return;
       progress.hidden = true;
-      await detail(s, loan, now);
+      detail(s, next);
     } else {
-      const indexed = await loanPages.loans(
-        wallet || "",
-        offers ? "offers" : mine ? "mine" : "public",
-        fresh,
-        s.refresh,
-      );
-      if (!fresh()) return;
-      const directInvites =
-        !indexed && wallet ? discover(rpc, address(wallet), true) : undefined;
-      if (directInvites && !offers)
-        void directInvites
-          .then((result) => {
-            if (fresh()) {
-              text(
-                "offers-link",
-                "Offers for you (" + result.loans.length + ")",
-              );
-              watchList(s, result.loans, result.now);
-            }
-          })
-          .catch(() => {
-            if (fresh()) text("offers-link", "Offers for you (unavailable)");
-          });
-      const result =
-        indexed ??
-        (offers
-          ? await directInvites!
-          : await discover(rpc, mine ? address(wallet) : undefined));
+      const found = await discover(rpc, mine ? address(wallet) : undefined);
       if (!fresh()) return;
       progress.hidden = true;
-      listBox.replaceChildren();
       listBox.className = "surface";
-      list(s, result.loans, result.now, mine);
-      if (indexed) {
-        loanPages.sort(s.refresh);
-        if (indexed.expires)
-          s.clock.watch(BigInt(indexed.expires) - result.now);
-      }
-      if (wallet && (offers || indexed))
-        text(
-          "offers-link",
-          "Offers for you (" +
-            (indexed?.invitations ?? result.loans.length) +
-            ")",
-        );
-      if (
-        indexed &&
-        !result.loans.length &&
-        Array.from(
-          el("loans-filters").querySelectorAll<HTMLInputElement>(
-            "select,input",
-          ),
-        ).some((e) => e.value)
-      ) {
-        listBox.querySelector("h2")!.textContent = "No matching loans";
-        listBox.querySelector("p")!.textContent =
-          "Try a different filter or deadline.";
-      } else if (offers && !result.loans.length) {
-        el("loan-list").querySelector("h2")!.textContent =
-          "No offers for you right now";
-        el("loan-list").querySelector("p")!.textContent =
-          "Open restricted offers addressed to this wallet will appear here.";
-      }
+      list(s, found, mine);
     }
   } catch (err) {
     if (!fresh()) return;
@@ -1275,7 +1005,11 @@ export async function showLoans(
     progress.replaceChildren(
       node(
         "p",
-        (r.page === "loan" || keepList ? "Checking loan status… " : "") +
+        (r.page === "loan"
+          ? "Could not open this loan. "
+          : keepList
+            ? "Could not update the list. "
+            : "") +
           (err instanceof Error && err.name === "Error"
             ? err.message
             : "Could not verify loan data. Refresh and try again."),

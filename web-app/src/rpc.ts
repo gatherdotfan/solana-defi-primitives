@@ -15,13 +15,7 @@ import {
   type Instruction,
   type Transaction,
 } from "@solana/kit";
-import {
-  GENESIS,
-  PROGRAM,
-  STATE_SIZE,
-  decodeState,
-  deriveVault,
-} from "./vault";
+import { GENESIS } from "./solana";
 
 export type Account = {
   owner: string;
@@ -50,7 +44,7 @@ type PreparedLifetime = {
 };
 const natural = (n: unknown): n is number =>
   Number.isSafeInteger(n) && Number(n) >= 0;
-class BrowsingOnly extends Error {
+export class BrowsingOnly extends Error {
   constructor() {
     super(
       "Browsing only. Independent devnet verification is not configured on this server. Signing is disabled.",
@@ -114,17 +108,6 @@ export class DevnetRpc {
         "The reviewed blockhash could not be verified on devnet. Review again.",
       );
   }
-  async verifyVault(vault: Awaited<ReturnType<DevnetRpc["vault"]>>) {
-    const [, witness] = this.pair();
-    const other = await witness.vault(vault.address);
-    if (
-      other.bytes.length !== vault.bytes.length ||
-      other.bytes.some((b, i) => b !== vault.bytes[i])
-    )
-      throw new Error(
-        "Devnet providers disagree about this vault. Refresh and check its settings again.",
-      );
-  }
   async call<T>(method: string, params: unknown[] = []): Promise<T> {
     try {
       return await this.request<T>(method, params);
@@ -185,7 +168,7 @@ export class DevnetRpc {
     if ((await this.call<string>("getGenesisHash")) !== GENESIS)
       throw new Error("Refusing to transact: RPC is not Solana devnet.");
   }
-  async assertDevnet(expected: Address = PROGRAM) {
+  async assertDevnet(expected: Address) {
     await this.assertNetwork();
     const program = await this.account(expected);
     if (!program?.executable)
@@ -209,69 +192,16 @@ export class DevnetRpc {
       ])
     ).value;
   }
-  async reserve(size = STATE_SIZE) {
+  async reserve(size: number) {
     return safeLamports(
       await this.call<number>("getMinimumBalanceForRentExemption", [size]),
     );
   }
-  async vault(key: Address) {
-    return this.validateVault(key, await this.account(key));
-  }
-  async validateVault(key: Address, account: Account | null) {
-    if (!account || account.owner !== PROGRAM || account.executable)
-      throw new Error("No valid Solo Vault at this address.");
-    const bytes = base64Bytes(account.data[0]);
-    const state = decodeState(bytes);
-    const [canonical, bump] = await deriveVault(state.recipient, state.id);
-    if (canonical !== key || state.bump !== bump)
-      throw new Error("Vault PDA or bump does not match its stored state.");
-    return {
-      ...state,
-      address: key,
-      balance: safeLamports(account.lamports),
-      bytes,
-    };
-  }
-  async myVaults(wallet: Address) {
-    await this.assertDevnet();
-    const groups = await Promise.all(
-      [42, 74, 10].map((offset) =>
-        this.call<{ pubkey: string; account: Account }[]>(
-          "getProgramAccounts",
-          [
-            PROGRAM,
-            {
-              encoding: "base64",
-              commitment: "confirmed",
-              filters: [
-                { dataSize: STATE_SIZE },
-                { memcmp: { offset, bytes: wallet } },
-              ],
-            },
-          ],
-        ),
-      ),
-    );
-    const unique = new Map(groups.flat().map((row) => [row.pubkey, row]));
-    const vaults = await Promise.all(
-      [...unique.values()].map((row) =>
-        this.validateVault(publicAddress(row.pubkey), row.account),
-      ),
-    );
-    if (
-      vaults.some(
-        (v) =>
-          v.primary !== wallet && v.backup !== wallet && v.recipient !== wallet,
-      )
-    )
-      throw new Error("RPC returned a vault unrelated to the selected wallet.");
-    return vaults.sort((a, b) => a.address.localeCompare(b.address));
-  }
   async prepare(
     payer: Address,
     instructions: Instruction[],
-    version: 0 | 1 = 0,
-    program: Address = PROGRAM,
+    version: 0 | 1,
+    program: Address,
   ) {
     // A standalone client may prepare unsigned simulations. The browser always
     // uses the fixed public witness for the lifetime, never a fallback provider.

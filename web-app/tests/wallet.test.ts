@@ -14,23 +14,19 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   blockhash,
   compileTransaction,
-  address,
+  type Address,
 } from "@solana/kit";
 import {
   connect,
-  signWithWallets,
+  signWithWallet,
   transactionVersion,
   watchAccounts,
 } from "../src/wallet";
-import {
-  SYSTEM,
-  createInstruction,
-  deriveVault,
-  transferInstruction,
-} from "../src/vault";
+import { SYSTEM } from "../src/solana";
+import { createAta, createOffer, loanPda, type Target } from "../src/loan-wire";
 
 // Wallet Standard test doubles, not tests of installed vendor extensions.
-async function mockWallet(name: string) {
+async function mockWallet(name: string, change = (wire: Uint8Array) => wire) {
   const signer = await generateKeyPairSigner();
   const account: WalletAccount = {
     address: signer.address,
@@ -85,8 +81,8 @@ async function mockWallet(name: string) {
           );
           return [
             {
-              signedTransaction: new Uint8Array(
-                getTransactionEncoder().encode(signed),
+              signedTransaction: change(
+                new Uint8Array(getTransactionEncoder().encode(signed)),
               ),
             },
           ];
@@ -103,28 +99,28 @@ async function mockWallet(name: string) {
     },
   };
 }
-const recipient = address("9MeEoMizQJytAftynTfpQCg3vueBagN3PPHaVapoS6Kf");
-async function creation(
-  primary: Awaited<ReturnType<typeof connect>>[number],
-  backup?: Awaited<ReturnType<typeof connect>>[number],
-) {
-  const [vault] = await deriveVault(recipient, 10n);
+// A real offer to borrow: the maker opens the USDC account of the loan and locks its side.
+async function offer(maker: Address, payer = maker) {
+  const target: Target = {
+    address: (await loanPda(maker, 10n))[0],
+    id: 10n,
+    maker,
+    terms: {
+      side: "borrower",
+      coin: 1,
+      principal: 1_000_000n,
+      collateral: 10_000_000n,
+      repayment: 1_010_000n,
+      duration: 86400n,
+    },
+  };
   return compileTransaction(
     appendTransactionMessageInstructions(
-      [
-        transferInstruction(primary.address, vault, 1_000_000n),
-        createInstruction(
-          vault,
-          recipient,
-          primary.address,
-          10n,
-          backup?.address,
-        ),
-      ],
+      [await createAta(maker, target.address), await createOffer(target)],
       setTransactionMessageLifetimeUsingBlockhash(
         { blockhash: blockhash(SYSTEM), lastValidBlockHeight: 1n },
         setTransactionMessageFeePayer(
-          primary.address,
+          payer,
           createTransactionMessage({ version: 0 }),
         ),
       ),
@@ -132,34 +128,42 @@ async function creation(
   );
 }
 for (const name of ["Phantom", "Solflare", "Backpack"]) {
-  test(`${name} Wallet Standard flow connects and signs atomic vault creation`, async () => {
+  test(`${name} Wallet Standard flow connects and signs a loan offer`, async () => {
     const mock = await mockWallet(name);
     const connections = await connect(mock.wallet);
     assert.equal(connections.length, 1);
-    assert.equal(transactionVersion(connections), 0);
-    const original = await creation(connections[0]);
-    const signed = await signWithWallets(original, connections);
+    assert.equal(transactionVersion(connections[0]), 0);
+    const original = await offer(connections[0].address);
+    const signed = await signWithWallet(original, connections[0]);
     assertIsFullySignedTransaction(signed);
     assert.deepEqual(signed.messageBytes, original.messageBytes);
     assert.deepEqual(mock.calls, ["connect", "signTransaction"]);
   });
 }
-test("primary and backup wallets both sign the same creation transaction", async () => {
-  const primary = await mockWallet("Phantom"),
-    backup = await mockWallet("Backpack");
-  const a = (await connect(primary.wallet))[0],
-    b = (await connect(backup.wallet))[0];
-  const signed = await signWithWallets(await creation(a, b), [a, b]);
-  assertIsFullySignedTransaction(signed);
-  assert(signed.signatures[a.address]);
-  assert(signed.signatures[b.address]);
+test("a wallet cannot change the message or anything else next to its signature", async () => {
+  const { address: payer } = await generateKeyPairSigner();
+  // The first byte counts the signatures, then come the one of the payer and the own one.
+  for (const [at, error] of [
+    [1, /changed another signature/],
+    [65, /Could not verify the wallet signature/],
+    [200, /changed the transaction message/],
+  ] as const) {
+    const mock = await mockWallet("Phantom", (wire) => {
+      wire[at] ^= 1;
+      return wire;
+    });
+    const [connection] = await connect(mock.wallet);
+    const tx = await offer(connection.address, payer);
+    await assert.rejects(signWithWallet(tx, connection), error);
+    assert.deepEqual(mock.calls, ["connect", "signTransaction"]);
+  }
 });
 test("devnet approval cannot outlive an account's network change", async () => {
   const mock = await mockWallet("Phantom");
   const [connection] = await connect(mock.wallet);
-  const tx = await creation(connection);
+  const tx = await offer(connection.address);
   await assert.rejects(
-    signWithWallets(tx, [connection], async () => {
+    signWithWallet(tx, connection, async () => {
       Object.assign(connection.account, { chains: ["solana:mainnet"] });
     }),
     /no longer supports devnet/,
@@ -167,10 +171,21 @@ test("devnet approval cannot outlive an account's network change", async () => {
   assert.deepEqual(mock.calls, ["connect"]);
 });
 
+test("a signature is not used when the wallet disconnects while signing", async () => {
+  const mock = await mockWallet("Phantom", (wire) => {
+    mock.disconnect();
+    return wire;
+  });
+  const [connection] = await connect(mock.wallet);
+  const tx = await offer(connection.address);
+  await assert.rejects(signWithWallet(tx, connection), /disconnected/);
+  assert.deepEqual(mock.calls, ["connect", "signTransaction"]);
+});
+
 test("wallet disconnect notifies the app and blocks stale signing", async () => {
   const mock = await mockWallet("Solflare");
-  const connected = await connect(mock.wallet);
-  const transaction = await creation(connected[0]);
+  const [connected] = await connect(mock.wallet);
+  const transaction = await offer(connected.address);
   let notified = false;
   const stop = watchAccounts(mock.wallet, (updated) => {
     assert.equal(updated.length, 0);
@@ -179,7 +194,7 @@ test("wallet disconnect notifies the app and blocks stale signing", async () => 
   mock.disconnect();
   assert(notified);
   await assert.rejects(
-    () => signWithWallets(transaction, connected),
+    () => signWithWallet(transaction, connected),
     /disconnected/,
   );
   assert.deepEqual(mock.calls, ["connect"]);
