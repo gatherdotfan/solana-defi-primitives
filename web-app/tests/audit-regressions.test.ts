@@ -27,6 +27,7 @@ import * as loanData from "../src/loan-data";
 import * as routes from "../src/routes";
 import * as display from "../src/display";
 import * as reviewModule from "../src/review";
+import * as termsModule from "../src/terms";
 import * as solana from "../src/solana";
 import * as rpcModule from "../src/rpc";
 import * as walletSessionModule from "../src/wallet-session";
@@ -144,6 +145,7 @@ function ui(
       if (name === "./routes") return routes;
       if (name === "./display") return display;
       if (name === "./review") return reviewModule;
+      if (name === "./terms") return termsModule;
       if (name === "./coordination") return coordinationModule;
       if (name === "./pending") return pendingModule;
       if (name === "./solana") return solana;

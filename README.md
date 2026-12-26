@@ -9,8 +9,8 @@ can be rebuilt and compared with the program on devnet. More primitives will be 
 when they are finished.
 
 **Devnet only. Use test assets. This software is experimental and is not approved
-for production use. No external audit is complete, and the program on devnet can
-still be changed.**
+for production use. It has had no independent outside audit: check it yourself
+before you use it. The program on devnet can still be changed.**
 
 ## What is here
 

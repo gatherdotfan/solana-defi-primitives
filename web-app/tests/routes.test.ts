@@ -10,6 +10,7 @@ test("direct links open their page and reject invalid paths", () => {
   assert.deepEqual(route("/?from=link"), { page: "home" });
   assert.deepEqual(route("/verify"), { page: "verify" });
   assert.deepEqual(route("/verify/"), { page: "verify" });
+  assert.deepEqual(route("/terms"), { page: "terms" });
   assert.deepEqual(route("/loans/new"), { page: "newLoan" });
   // Offers for one wallet no longer exist. Old links open the public list.
   for (const path of ["/loans/offers", "/loans/offers/"])

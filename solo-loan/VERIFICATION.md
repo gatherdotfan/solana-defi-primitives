@@ -1,8 +1,8 @@
 # What was proved and tested
 
 Two questions matter most. Can money ever be locked in a loan? Can anybody except the right person get money?
-The proofs and the tests below look for an answer in different ways. None of them replaces an external audit, and
-no external audit is complete yet.
+The proofs and the tests below look for an answer in different ways. None of them replaces an independent
+outside audit, and there has been none. Check the program yourself before you use it.
 
 | Check | What it covers | How to run it (from `solo-loan`) |
 | --- | --- | --- |
