@@ -261,7 +261,9 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
     newLoan: "Make an offer",
     missing: "Page not found",
   }[route.page];
-  document.title = home ? "Solo Loan · " + title : title + " · Solo Loan";
+  document.title = home
+    ? "DeFi Primitives · " + title
+    : title + " · DeFi Primitives";
   el("page-heading").hidden = home;
   el("page-title").textContent = title;
   el("home-panel").hidden = !home;

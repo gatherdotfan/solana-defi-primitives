@@ -1,7 +1,8 @@
-# Solo Loan web app
+# DeFi Primitives web app
 
-The website for [Solo Loan](../solo-loan/README.md): peer-to-peer loans on Solana,
-SOL against USDC, secured by collateral.
+The website of DeFi Primitives. Its first product is peer-to-peer loans on Solana, SOL
+against USDC, secured by collateral. They use the program
+[Solo Loan](../solo-loan/README.md).
 
 **Devnet only. Use test assets.** The program can still be changed, and no external
 audit is complete. This is not a production-approved service.

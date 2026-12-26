@@ -9,10 +9,10 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='%23304edc'%3E%3Cpath d='M0 9L16 1l16 8-16 8zM0 13l16 8 16-8v10l-16 8-16-8z'/%3E%3C/svg%3E"
     />
-    <title>Solo Loan · Peer-to-peer loans on Solana</title>
+    <title>DeFi Primitives · Peer-to-peer loans on Solana</title>
     <meta
       name="description"
-      content="Peer-to-peer loans on Solana, secured by collateral. Borrow or lend SOL against USDC with another person. Devnet only, with test assets."
+      content="Peer-to-peer loans on Solana, secured by collateral. A minimal, open source loan program that anyone can verify. Devnet only, with test assets."
     />
   </head>
   <body>
@@ -39,7 +39,7 @@
             aria-hidden="true"
           >
             <path d="M0 9L16 1l16 8-16 8zM0 13l16 8 16-8v10l-16 8-16-8z" /></svg
-          >Solo Loan</a
+          >DeFi Primitives</a
         >
         <nav class="products" aria-label="Main">
           <a id="loans-link" href="/loans" data-route>Loans</a>
@@ -128,7 +128,8 @@
             </h1>
             <p class="pitch">
               Borrow or lend SOL against USDC, directly with another person. You
-              choose the amounts and the time to repay.
+              choose the amounts and the time to repay. The program is minimal,
+              secure by design and open source.
             </p>
             <div class="actions">
               <a class="primary" id="browse-offers" href="/loans" data-route>
@@ -168,6 +169,50 @@
               </p>
             </li>
           </ol>
+        </section>
+        <section class="program" aria-labelledby="program-title">
+          <h2 id="program-title">Our loan program</h2>
+          <ul class="steps">
+            <li class="surface">
+              <h3>Minimal</h3>
+              <p>
+                It does one thing: loans between two people. Less code means
+                fewer places for mistakes.
+              </p>
+            </li>
+            <li class="surface">
+              <h3>Secure by design</h3>
+              <p>
+                Mathematical proofs cover its logic, and many random tests cover
+                the finished program. An outside audit is still to come.
+              </p>
+              <a
+                class="text"
+                href="https://github.com/gatherdotfan/solana-defi-primitives/blob/main/solo-loan/VERIFICATION.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                >See the proofs and their limits ↗</a
+              >
+            </li>
+            <li class="surface">
+              <h3>Open source</h3>
+              <p>
+                All code is on GitHub. Anyone can rebuild the program and check
+                that the same one runs on devnet.
+              </p>
+              <a
+                class="text"
+                href="https://github.com/gatherdotfan/solana-defi-primitives"
+                target="_blank"
+                rel="noopener noreferrer"
+                >View on GitHub ↗</a
+              >
+              <a class="text" id="home-verify" href="/verify" data-route>
+                Verify the program
+                <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+              </a>
+            </li>
+          </ul>
         </section>
         <div class="facts">
           <section aria-labelledby="protects-title">
@@ -212,11 +257,10 @@
           </section>
         </div>
         <p class="check-program">
-          Check yourself which program runs on devnet.
-          <a class="text" id="home-verify" href="/verify" data-route>
-            Verify the program
-            <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
-          </a>
+          <span
+            ><strong>Loans are the first of our DeFi primitives.</strong> More
+            small, open source programs will follow.</span
+          >
         </p>
       </section>
       <section id="verify-panel" aria-labelledby="page-title" hidden>

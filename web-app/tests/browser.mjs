@@ -462,6 +462,16 @@ test("home page, navigation, wallet choice and Phantom account changes", async (
     1,
   );
   await expectText(".hero", "Devnet only");
+  assert.equal(await text("#home-link"), "DeFi Primitives");
+  assert.match(await p.title(), /^DeFi Primitives · /);
+  for (const words of [
+    "Minimal",
+    "Secure by design",
+    "An outside audit is still to come.",
+    "Open source",
+    "Loans are the first of our DeFi primitives.",
+  ])
+    await expectText("#home-panel", words);
   assert.equal(await p.locator("main :is(form,input):visible").count(), 0);
   assert(!(await p.isVisible("#loans-panel")));
   await shot("home");

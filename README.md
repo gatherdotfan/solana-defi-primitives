@@ -1,8 +1,12 @@
-# Solo Loan
+# DeFi Primitives
 
-Peer-to-peer loans on Solana: SOL against USDC, between two people, secured by
-collateral. This repository holds one program, Solo Loan, and its web app. More
-programs will be added when they are finished.
+Small, open source programs for finance on Solana. Each one does one thing, and anyone
+can check on GitHub what it does and which code runs on the network.
+
+The first is **Solo Loan**: peer-to-peer loans of SOL against USDC, between two people,
+secured by collateral. It is minimal by design, its logic has mathematical proofs, and it
+can be rebuilt and compared with the program on devnet. More primitives will be added
+when they are finished.
 
 **Devnet only. Use test assets. This software is experimental and is not approved
 for production use. No external audit is complete, and the program on devnet can
