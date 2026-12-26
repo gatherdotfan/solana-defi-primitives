@@ -1,41 +1,55 @@
-# Solana DeFi Primitives
+# Solo Loan
 
-Simple tools for holding assets and arranging collateral-backed loans on Solana.
-Each program has fixed rules for who can move funds and where those funds go.
+Peer-to-peer loans on Solana: SOL against USDC, between two people, secured by
+collateral. This repository holds one program, Solo Loan, and its web app. More
+programs will be added when they are finished.
 
 **Devnet only. Use test assets. This software is experimental and is not approved
-for production use. Deployed upgrade authorities remain enabled.**
+for production use. No external audit is complete, and the program on devnet can
+still be changed.**
 
-## Programs
+## What is here
 
-| Program                                    | What it does                                                                                                                                                                                         |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Solo Vault](solo-vault/README.md)         | Hold SOL in a vault. A primary wallet or an optional backup can withdraw only to the recipient chosen when the vault was created.                                                                    |
-| [Solo SPL Vault](solo-spl-vault/README.md) | Hold supported classic SPL tokens with fixed withdrawal authorities and a fixed recipient token account and owner.                                                                                   |
-| [Solo Loan](solo-loan/README.md)           | Create or fund a collateral-backed loan using SOL and devnet USDC. The borrower repays the agreed amount to recover collateral; after the deadline, unpaid collateral can be claimed for the lender. |
+| Folder                           | What it is                                                                |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| [solo-loan](solo-loan/README.md) | The Solana program in Rust, with its design, proofs, tests and guide      |
+| [web-app](web-app/README.md)     | The website for the loans: a TypeScript client and a small Node.js server |
 
-## Web app
+## How a loan works
 
-The [web app](web-app/README.md) supports Solo Vault and Solo Loan. Connect a
-devnet wallet to manage vaults, browse loan offers and track your loans.
+A borrower or a lender makes an offer with fixed terms and locks its side at once.
+The first person to accept gets the offer, and the time to repay starts. A full
+repayment returns the collateral to the borrower. From the deadline on, the lender
+can claim the collateral of an unpaid loan. There is no price oracle, no liquidation
+and no partial repayment.
 
-The **Verify** page provides source links, deployed-code hash comparisons,
-upgrade-authority information and a copyable request for your own independent
-contract review. A matching hash proves code identity, not that code is safe.
+The [program page](solo-loan/README.md) explains each step. The
+[design](solo-loan/DESIGN-V2.md) has the exact rules and the
+[accepted risks](solo-loan/DESIGN-V2.md#accepted-risks).
 
-## Before using a program
+## Before you use it
 
-Read its README and specification. Loan terms are fixed when an offer is created;
-review amounts, assets, deadlines and destinations before signing. Network fees,
-account rent, token freezes and unavailable destination accounts can affect use.
-Formal models and tests have documented limits and do not prove the entire deployed
-program correct.
+- Terms cannot change after an offer is made. Check amounts, coins, duration and
+  receivers before you sign.
+- Repay, claim and cancel only decide who gets what. Withdrawing the funds
+  is a separate step.
+- Never send SOL or USDC directly to a loan address. That does not repay a loan.
+- Network fees, account deposits and frozen USDC accounts can affect a loan.
+- The proofs and tests have limits. They do not prove that the whole deployed program
+  is correct. See [what was proved and tested](solo-loan/VERIFICATION.md).
 
-## Development
+The **Verify** page of the web app compares the program on devnet with the recorded
+hash. An equal hash shows that the files are the same, not that the code is safe.
 
-Each program directory contains its specification, Rust implementation, tests and
-verification guide. These guides describe supported behavior, test commands and
-known limitations.
+## Where to start
+
+| You want to                              | Read                                             |
+| ---------------------------------------- | ------------------------------------------------ |
+| Run the website on your computer         | [web-app/README.md](web-app/README.md)           |
+| Use loans from your own app or program   | [Developer guide](solo-loan/docs/INTEGRATION.md) |
+| Repeat the proofs and tests              | [VERIFICATION.md](solo-loan/VERIFICATION.md)     |
+| Find the program on devnet               | [DEVNET.md](solo-loan/deployments/DEVNET.md)     |
+| Rebuild the program and compare the hash | [LOAN-EVIDENCE.md](web-app/LOAN-EVIDENCE.md)     |
 
 ## License
 

@@ -1,4 +1,4 @@
-"""Executable model of DESIGN-V2.md, FIFTH draft (refund is its own action). One process, stdlib only.
+"""Executable model of DESIGN-V2.md, written while the design was made (refund is its own action). One process, stdlib only.
 prog(state,call,env)=the program exactly as written. The checker keeps its own history (ghost)
 and derives permission and exact money from that history only.
 ENVIRONMENT = (rent level, mask of wallets with a broken USDC account, U frozen). A failed call

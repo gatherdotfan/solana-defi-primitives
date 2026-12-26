@@ -14,7 +14,7 @@ can still be changed on devnet. It is not approved for production use.
 3. **Repay.** Anyone can repay, once and in full. This also works after the deadline, until the lender claims.
 4. **Claim.** From the deadline on, the lender can claim the collateral of an unpaid loan.
 5. **Pay out.** Repay, claim and cancel only decide who gets what. Separate payouts then send each coin. Anyone
-   can send them, but only to the fixed receivers. A last step returns most of the maker's deposit.
+   can send them, but only to the fixed receivers. A last step returns about half of the maker's storage deposit.
 
 An offer has no expiry date and cannot be reserved for one person. It stays open until somebody accepts it or the
 maker cancels it. The loan account is never closed: it stays on the network as a permanent receipt.

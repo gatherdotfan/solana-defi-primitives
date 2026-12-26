@@ -9,7 +9,7 @@ no external audit is complete yet.
 | Rules, in Lean | The rules of the [design](DESIGN-V2.md), in every order of calls | `proof/spec/check.sh` |
 | Rust source, in Lean | `logic.rs` and `actions.rs`, translated to Lean, follow these rules | `proof/code/check.sh program` |
 | Mistakes against the proofs | 242 planted mistakes in the Rust source | `python3 -B proof/code/mutate.py program` |
-| Compiled program | Ten test files, on three Token programs | `tests/run-all.sh` |
+| Compiled program | Ten test files on the Token program of mainnet and devnet, eight of them also on two others | `tests/run-all.sh` |
 | Developer guide | Every code sample of the guide, unchanged | `tests/guide/run.sh` |
 | Real validator | Whole loans on a validator on your computer | `tests/run-validator.sh loan` |
 | Squads | The same with a Squads multisig | `tests/run-validator.sh squads` |
