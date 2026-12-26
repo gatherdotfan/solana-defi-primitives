@@ -2,7 +2,7 @@
 
 A small Solana program for a loan between two people: SOL against USDC.
 
-**Devnet only. Use test assets.** The program is still being tested, has had no completed external audit, and
+**Devnet only. Use test assets.** The program is still being tested, has had no independent outside audit, and
 can still be changed on devnet. It is not approved for production use.
 
 ## How a loan works

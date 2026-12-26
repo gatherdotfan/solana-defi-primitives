@@ -42,6 +42,7 @@ import {
   storageError,
   checkWritable,
 } from "./pending";
+import { mustAgree, TERMS_KEY, TERMS_VERSION } from "./terms";
 import { withTransactionLock } from "./coordination";
 import { parseRoute, type Route } from "./routes";
 import { short, reviewCosts, type Rows } from "./display";
@@ -255,6 +256,7 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
   const title = {
     home: "Peer-to-peer loans on Solana",
     verify: "Verify",
+    terms: "Terms of Service",
     loans: "Loans",
     myLoans: "My loans",
     loan: "Loan details",
@@ -272,6 +274,11 @@ function renderPage(focus = true, receipt?: CreationReceipt) {
   el("loans-panel").hidden = !loans;
   el("verify-link").setAttribute("aria-current", verify ? "page" : "false");
   el("verify-panel").hidden = !verify;
+  el("terms-panel").hidden = route.page !== "terms";
+  el("terms-link").setAttribute(
+    "aria-current",
+    route.page === "terms" ? "page" : "false",
+  );
   showEvidence(verify);
   el("new-loan").hidden = route.page !== "loans" && route.page !== "myLoans";
   el("back-loans").hidden =
@@ -848,6 +855,10 @@ async function action(work: () => Promise<void>, retry?: () => void) {
   }
 }
 
+// Enter in a form presses its first button, which is Cancel here.
+input("terms-agree").onkeydown = (event) => {
+  if (event.key === "Enter") event.preventDefault();
+};
 async function review(plan: Plan, fee: number, details: Rows) {
   const summary = loanSummary(plan);
   const modal = dialog("review");
@@ -866,6 +877,13 @@ async function review(plan: Plan, fee: number, details: Rows) {
   }
   rows("review-text", display);
   el<HTMLDetailsElement>("review-details").open = false;
+  const storage = recoveryStorage();
+  const ask = mustAgree(storage.getItem(TERMS_KEY), plan.op);
+  // The browser refuses "Continue in wallet" while a required box is empty.
+  const box = input("terms-agree");
+  box.checked = false;
+  box.required = ask;
+  el("terms-box").hidden = !ask;
   modal.returnValue = "cancel";
   status("");
   modal.showModal();
@@ -891,6 +909,11 @@ async function review(plan: Plan, fee: number, details: Rows) {
   );
   if (accepted && rendered !== snapshot())
     throw new Error("Review details changed. Nothing was sent. Review again.");
+  if (accepted && ask) {
+    if (!box.checked)
+      throw new Error("Agree to the terms first. Nothing was sent.");
+    storage.setItem(TERMS_KEY, TERMS_VERSION);
+  }
   return accepted;
 }
 

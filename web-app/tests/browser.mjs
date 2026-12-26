@@ -17,6 +17,7 @@ import {
 } from "@solana/kit";
 import { createAppServer } from "../server/index.mjs";
 import { PENDING_KEY } from "../src/pending.ts";
+import { TERMS_KEY, TERMS_VERSION } from "../src/terms.ts";
 import {
   LOAN,
   TREASURY,
@@ -92,7 +93,7 @@ async function funded() {
   return net;
 }
 
-async function open(t, net) {
+async function open(t, net, agreed = TERMS_VERSION) {
   const errors = [];
   // Every message that a wallet was asked to sign.
   const asked = [];
@@ -144,6 +145,14 @@ async function open(t, net) {
     ["Solflare", partner],
     ["Backpack", recipient],
   ]);
+  // Most journeys start after the terms were accepted. Set them only once.
+  await context.addInitScript(
+    ([key, version]) => {
+      if (version && localStorage.getItem(key) === null)
+        localStorage.setItem(key, version);
+    },
+    [TERMS_KEY, agreed],
+  );
   const p = await context.newPage();
   p.on("pageerror", (error) => errors.push(error.message));
   // Check document identity across every SPA interaction, including Back/Forward.
@@ -467,7 +476,7 @@ test("home page, navigation, wallet choice and Phantom account changes", async (
   for (const words of [
     "Minimal",
     "Secure by design",
-    "An outside audit is still to come.",
+    "It has had no independent outside audit",
     "Open source",
     "Offers stay open.",
     "Loans are the first of our DeFi primitives.",
@@ -3312,5 +3321,113 @@ test("timers only read again, and the network clock decides", async (t) => {
   assert(!(await p.isVisible("#loan-details")));
   assert.equal(await prompts(), 0);
   assert.equal(net.sends, 0);
+  await done();
+});
+
+test("terms: a page, one agreement before the first signature, and again after a change", async (t) => {
+  const net = await funded();
+  const {
+    base,
+    click,
+    confirm,
+    done,
+    expectText,
+    openLoan,
+    p,
+    press,
+    prompts,
+    shot,
+    visible,
+    visit,
+  } = await open(t, net, "");
+  const agreed = () =>
+    p.evaluate((key) => localStorage.getItem(key), TERMS_KEY);
+  await visit(base);
+  await click("#terms-link");
+  await visible("#terms-panel");
+  assert.equal(new URL(p.url()).pathname, "/terms");
+  assert.match(await p.title(), /^Terms of Service · /);
+  await expectText("#terms-panel", "at your own risk");
+  await shot("terms");
+  await p.setViewportSize(mobile);
+  await shot("mobile-terms");
+  await p.setViewportSize(dimensions);
+  await visit(base + "/terms");
+  await visible("#terms-panel");
+
+  // The end of an own offer never needs an agreement, also in a new browser.
+  const endsWithoutBox = async () => {
+    await press("Cancel offer");
+    await visible("#review");
+    assert(!(await p.isVisible("#terms-box")));
+    await click("#review button[value=cancel]");
+    await expectText("#status", "Cancelled.");
+  };
+  const mine = await net.offer(primary, 2n, borrowUsdc);
+  await openLoan(mine.key, primary);
+  await endsWithoutBox();
+
+  // Nothing can be signed before the box is ticked. Cancel always works.
+  const loan = await net.offer(partner, 1n, borrowUsdc);
+  await openLoan(loan.key, primary);
+  await press("Lend 125 USDC");
+  await visible("#terms-box");
+  await shot("review-terms");
+  await p.setViewportSize({ width: 320, height: 568 });
+  await shot("narrow-review-terms");
+  await p.setViewportSize({ width: 320, height: 256 });
+  assert(
+    (await p.locator("#review-body").evaluate((e) => e.clientHeight)) > 100,
+  );
+  await p.setViewportSize(dimensions);
+  await confirm();
+  assert(await p.isVisible("#review"));
+  assert.equal(await prompts(), 0);
+  assert.equal(await agreed(), null);
+  await click("#review button[value=cancel]");
+  await expectText("#status", "Cancelled.");
+  assert.equal(await agreed(), null);
+
+  // Enter on the box does not close the review. A tick is not kept after a cancel.
+  await press("Lend 125 USDC");
+  await visible("#terms-box");
+  await p.locator("#terms-agree").focus();
+  await p.keyboard.press("Space");
+  await p.keyboard.press("Enter");
+  assert(await p.isVisible("#review"));
+  assert(await p.isChecked("#terms-agree"));
+  await click("#review button[value=cancel]");
+  await expectText("#status", "Cancelled.");
+  await press("Lend 125 USDC");
+  await visible("#terms-box");
+  assert(!(await p.isChecked("#terms-agree")));
+  const [tab] = await Promise.all([
+    p.context().waitForEvent("page"),
+    click("#terms-box a"),
+  ]);
+  await tab.locator("#terms-panel").waitFor();
+  await tab.close();
+  assert(await p.isVisible("#review"));
+  assert(!(await p.isChecked("#terms-agree")));
+  await p.check("#terms-agree");
+  await confirm();
+  await expectText('#notice .pill[data-tone="success"]', "Confirmed");
+  assert.equal(await agreed(), TERMS_VERSION);
+  const again = await net.offer(partner, 4n, borrowUsdc);
+  await openLoan(again.key, primary);
+  await press("Lend 125 USDC");
+  await visible("#review");
+  assert(!(await p.isVisible("#terms-box")));
+  await click("#review button[value=cancel]");
+
+  // The terms changed: asked before a new loan, never before the end of an old one.
+  await p.evaluate((key) => localStorage.setItem(key, "2026-01-01"), TERMS_KEY);
+  await openLoan(mine.key, primary);
+  await endsWithoutBox();
+  const next = await net.offer(partner, 3n, borrowUsdc);
+  await openLoan(next.key, primary);
+  await press("Lend 125 USDC");
+  await visible("#terms-box");
+  await click("#review button[value=cancel]");
   await done();
 });

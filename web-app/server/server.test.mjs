@@ -209,6 +209,8 @@ test("only explicit product pages serve the application on direct navigation", a
   for (const path of [
     "/verify",
     "/verify/",
+    "/terms",
+    "/terms/",
     "/loans",
     "/loans/",
     "/loans?wallet=example",
@@ -227,6 +229,7 @@ test("only explicit product pages serve the application on direct navigation", a
   }
   for (const path of [
     "/verify/nope",
+    "/terms/nope",
     "/loans/nope",
     "/loans/new/file",
     "/loans/.env",

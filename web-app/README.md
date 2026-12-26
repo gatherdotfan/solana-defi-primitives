@@ -4,8 +4,8 @@ The website of DeFi Primitives. Its first product is peer-to-peer loans on Solan
 against USDC, secured by collateral. They use the program
 [Solo Loan](../solo-loan/README.md).
 
-**Devnet only. Use test assets.** The program can still be changed, and no external
-audit is complete. This is not a production-approved service.
+**Devnet only. Use test assets.** The program can still be changed, and it has had
+no independent outside audit. This is not a production-approved service.
 
 The app uses the loan program `8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K` on
 devnet. It replaced an earlier program with other rules
@@ -21,6 +21,7 @@ loans of that program.
 | `/loans/new`       | Make an offer to borrow or to lend.                                                                       |
 | `/loans/<address>` | Check the terms, then accept, cancel, repay or claim, and withdraw what is yours.                         |
 | `/verify`          | Compare the deployed program bytes, inspect authority and source, and copy an independent review request. |
+| `/terms`           | Read the Terms of Service.                                                                                |
 
 Squads proposal creation and execution are not available in this interface.
 
