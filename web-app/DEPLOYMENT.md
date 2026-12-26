@@ -34,7 +34,16 @@ the fixed list of Solo Loan v2 accounts. There is no
 redirect following, configurable witness URL or silent provider fallback. Primary
 and witness share RPC budgets. Both providers must report the devnet genesis.
 The reviewed blockhash and the final status of a transaction are checked with both.
-Loan accounts and balances are read through `/rpc` only.
+Before an action on an existing loan is reviewed, and again just before the wallet signs,
+the loan must be the same on both providers, byte for byte. Its USDC account, and the USDC
+accounts of the two sides and the fee wallet that the action uses, must be in the same state on
+both. A payout must not be larger than the witness knows or smaller than what the loan still
+owes, and the clock of the first provider must not be more than a minute ahead. If not, nothing
+is signed. The loan page makes the same comparison. It shows a warning if the providers differ
+or the witness is silent, and it counts down with the later of the two clocks. "My loans" shows
+a warning if the witness knows another state of a loan. Not compared are the wallet balances and
+own USDC account of the visitor, the deposits, the list of open offers, the clock of the lists,
+and a loan in "My loans" that only the first provider returns. Open the loan to compare it.
 
 Loans are always read directly from devnet. There is no database. One
 provider alone can miss some loans, so the browser sends each loan search to both
@@ -49,6 +58,12 @@ The server allows only searches of the program
 `8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K` for open offers or for the loans of
 one wallet. The address is fixed in `server/index.mjs`, `src/loan-wire.ts`,
 `src/loan-release.ts` and `scripts/release-manifest.mjs`. Change them together.
+
+`/rpc` is not a general RPC proxy. It accepts only the methods of this app with exactly the
+parameters that the app sends. It simulates and sends only transactions with one signer that
+consist of Solo Loan calls and, for them, the creation of USDC accounts. Everything else is
+refused and never reaches the provider. The `Origin` check is a browser rule, not a login:
+anybody can still send requests that look like those of the app, within the limits below.
 
 The witness supplies the transaction lifetime. Before signing and sending, the
 client checks the reviewed blockhash against both providers at the issuing slot
@@ -87,11 +102,16 @@ Neither readiness nor health proves a transaction outcome or witness availabilit
 
 The standalone server defaults to 180 RPC calls per viewer/minute, 1,200 total
 per minute and 32 concurrent RPC calls. `RPC_RATE_LIMIT`, `RPC_GLOBAL_RATE_LIMIT`
-and `RPC_MAX_CONCURRENT` configure these process-local bounds.
+and `RPC_MAX_CONCURRENT` configure these process-local bounds. Refused requests count for the
+viewer, not for the shared limits. A request body may have 8 KB. Bodies that are still arriving
+do not count as concurrent RPC calls.
 
 These process-local limits do not provide a fleet-wide hard cap. Account for all
-replicas, rollout overlap and provider quotas. Use edge controls and provider limits
-before public exposure.
+replicas, rollout overlap and provider quotas. Many visitors
+together, or an attacker with many addresses, can still use up the shared limits. Then the
+website is slow or unavailable. The program and its loans go on without it, but a borrower may
+need the website just before a deadline. So before public exposure use edge controls, a provider key that serves only this website, and a hard
+spending limit at the provider.
 
 CSP, framing/MIME protections, local fonts, bounded bodies/responses, exact origins
 and redacted errors protect the served application. Access logs omit wallet
@@ -100,6 +120,19 @@ log retention and alerts outside the application. No third-party analytics are
 installed. Browser storage contains the selected wallet, a pending transaction record,
 the list settings and the accepted version of the terms. It contains no keys and no signed
 transaction bytes.
+
+## Before the website goes public
+
+The server alone cannot stop a flood of requests from many addresses that look like those of
+the app. None of these steps is done yet. All must be done and tested before the first public
+release:
+
+- [ ] Protection against floods at the hosting edge: limits for one address and for all
+      together, and a way to block an attacker.
+- [ ] A provider key that serves only this website and nothing else.
+- [ ] A hard spending limit at the provider, and an alert well before it is reached.
+- [ ] An alert when the server refuses many requests or `/readyz` fails.
+- [ ] A test with many requests from many addresses. A visitor must still be able to repay.
 
 ## Releases
 

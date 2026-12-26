@@ -1169,6 +1169,8 @@ rest elsewhere. A receipt proves only what happened inside this program.
 - [ ] Repayments are sent well before the deadline, claims soon after it.
 - [ ] Before a SOL repayment, `U` and the borrower's USDC account are not frozen and that account was not given
       away, or the payer was warned.
+- [ ] Before a claim or a cancel, the loan was read from two independent servers. These two calls carry no terms,
+      so the program cannot notice that your screen showed a false loan.
 - [ ] No screen tells the user to repay with a plain transfer.
 
 **Payouts**

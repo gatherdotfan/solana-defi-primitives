@@ -36,100 +36,237 @@ function clientIdentity(peers) {
 
 const GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const LOAN = "8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K";
-const METHODS = new Set([
-  "getGenesisHash",
-  "getFeeForMessage",
-  "getAccountInfo",
-  "getMultipleAccounts",
-  "getProgramAccounts",
-  "getMinimumBalanceForRentExemption",
-  "getLatestBlockhash",
-  "isBlockhashValid",
-  "getFirstAvailableBlock",
-  "getEpochInfo",
-  "getBlockHeight",
-  "getSignatureStatuses",
-  "simulateTransaction",
-  "sendTransaction",
-]);
 const key = (v) =>
   typeof v === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
-// The witness has no broadcast, simulation or arbitrary URL API. Its only search
-// is the fixed list of loans, because one server alone can miss some.
-function witnessRead(method, params) {
-  const [first, options] = params;
-  if (method === "getProgramAccounts") return permitted(method, params);
-  if (method === "getGenesisHash" || method === "getFirstAvailableBlock")
-    return params.length === 0;
-  if (
-    method === "getLatestBlockhash" ||
-    method === "getEpochInfo" ||
-    method === "getBlockHeight"
-  )
-    return (
-      params.length === 1 &&
-      ["confirmed", "finalized"].includes(first?.commitment) &&
-      Object.keys(first).length === 1
-    );
-  if (params.length !== 2) return false;
-  if (method === "getSignatureStatuses")
-    return (
-      Array.isArray(first) &&
-      first.length === 1 &&
-      typeof first[0] === "string" &&
-      /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(first[0]) &&
-      options?.searchTransactionHistory === true &&
-      Object.keys(options).length === 1
-    );
-  if (method === "getAccountInfo")
-    return (
-      key(first) &&
-      options?.encoding === "base64" &&
-      options.commitment === "confirmed" &&
-      Object.keys(options).length === 2
-    );
-  if (method === "isBlockhashValid")
-    return (
-      key(first) &&
-      ["confirmed", "finalized"].includes(options?.commitment) &&
-      Number.isSafeInteger(options.minContextSlot) &&
-      options.minContextSlot >= 0 &&
-      Object.keys(options).length === 2
-    );
-  return false;
-}
-function permitted(method, params) {
-  const [id, opts] = params;
-  if (method === "getFeeForMessage")
-    return (
-      params.length === 2 &&
-      typeof id === "string" &&
-      /^[A-Za-z0-9+/=]{1,2048}$/.test(id) &&
-      opts?.commitment === "confirmed" &&
-      Object.keys(opts).length === 1
-    );
-  if (method !== "getProgramAccounts") return true;
-  const f = opts?.filters;
-  if (
-    id !== LOAN ||
-    params.length !== 2 ||
-    opts?.encoding !== "base64" ||
-    opts.commitment !== "confirmed" ||
-    Object.keys(opts).length !== 3 ||
-    !Array.isArray(f) ||
-    f.length !== 2 ||
-    f[0]?.dataSize !== 129
-  )
+const natural = (v) => Number.isSafeInteger(v) && v >= 0;
+// The options must be exactly these: { name: allowed values or test }.
+// A name that ends with "?" may be missing.
+function exactly(options, shape) {
+  if (!options || typeof options !== "object" || Array.isArray(options))
     return false;
-  const m = f[1]?.memcmp;
-  // All open offers (phase 1), or the loans of one wallet.
-  if (m?.offset === 0) return m.bytes === "2";
+  const names = Object.keys(shape).map((name) => name.replace("?", ""));
   return (
-    key(m?.bytes) &&
-    m.bytes !== "11111111111111111111111111111111" &&
-    [47, 79].includes(m.offset)
+    Object.keys(options).every((name) => names.includes(name)) &&
+    Object.entries(shape).every(([name, wanted]) => {
+      const value = options[name.replace("?", "")];
+      if (value === undefined) return name.endsWith("?");
+      return typeof wanted === "function"
+        ? wanted(value)
+        : wanted.includes(value);
+    })
   );
 }
+
+// The largest request of this app has about 1,200 bytes.
+const MAX_BODY = 8192;
+
+const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const keyHex = (text) =>
+  [...text]
+    .reduce((n, c) => n * 58n + BigInt(ALPHABET.indexOf(c)), 0n)
+    .toString(16)
+    .padStart(64, "0");
+const LOAN_KEY = keyHex(LOAN);
+const ATA_KEY = keyHex("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+const USDC_KEY = keyHex("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+// Bytes of call data of the actions 0 to 6 of the loan program.
+const CALL_LENGTHS = [39, 1, 31, 63, 1, 2, 1];
+
+// Only what this app makes: one signer, calls of the loan program, and the
+// creation of USDC accounts for it. So nobody can send anything else through the
+// private provider. The network still checks the content of every call.
+function loanMessage(bytes) {
+  let at = 0;
+  const take = (n) => {
+    if (at + n > bytes.length) throw new Error("Too short");
+    at += n;
+    return bytes.subarray(at - n, at);
+  };
+  const u8 = () => take(1)[0];
+  // Lengths of 128 or more need a second byte. No transaction of this app has them.
+  const short = () => {
+    const n = u8();
+    if (n > 127) throw new Error("Too long");
+    return n;
+  };
+  const version = u8();
+  if (version !== 0x80 && version !== 0x81) return false;
+  // One signature, and that signer pays and is writable.
+  if (u8() !== 1 || u8() !== 0) return false;
+  u8();
+  let keys;
+  const calls = [];
+  const readKeys = (n) =>
+    Array.from({ length: n }, () => Buffer.from(take(32)).toString("hex"));
+  if (version === 0x80) {
+    keys = readKeys(short());
+    take(32); // blockhash
+    for (let n = short(); n > 0; n--)
+      calls.push({
+        program: u8(),
+        accounts: take(short()),
+        data: take(short()),
+      });
+    if (short() !== 0) return false; // no address lookup tables
+  } else {
+    // Priority fee, compute units and loaded data are always set, the heap never.
+    if (Buffer.from(take(4)).readUInt32LE() !== 0b1111) return false;
+    take(32);
+    const count = u8();
+    keys = readKeys(u8());
+    take(16);
+    const heads = Array.from({ length: count }, () => {
+      const h = Buffer.from(take(4));
+      return [h[0], h[1], h.readUInt16LE(2)];
+    });
+    for (const [program, accounts, data] of heads)
+      calls.push({ program, accounts: take(accounts), data: take(data) });
+  }
+  return (
+    at === bytes.length &&
+    new Set(keys).size === keys.length &&
+    calls.every((c) => c.accounts.every((i) => i < keys.length)) &&
+    calls.some((c) => keys[c.program] === LOAN_KEY) &&
+    calls.every(({ program, accounts, data }) =>
+      keys[program] === LOAN_KEY
+        ? data.length === CALL_LENGTHS[data[0]]
+        : keys[program] === ATA_KEY &&
+          data.length === 1 &&
+          data[0] === 1 &&
+          accounts.length === 6 &&
+          keys[accounts[3]] === USDC_KEY,
+    )
+  );
+}
+function loanBytes(text, signed) {
+  // 4096 bytes is the largest transaction of the network.
+  if (typeof text !== "string" || !/^[A-Za-z0-9+/]{1,5464}={0,2}$/.test(text))
+    return false;
+  const wire = Buffer.from(text, "base64");
+  if (wire.toString("base64") !== text) return false;
+  try {
+    if (!signed) return loanMessage(wire);
+    if (wire.length < 65) return false;
+    // Version 1 has its signature at the end, version 0 at the start.
+    if (wire[0] === 0x81) return loanMessage(wire.subarray(0, -64));
+    return (
+      wire[0] === 1 &&
+      wire[65] === 0x80 &&
+      wire.length <= 1232 &&
+      loanMessage(wire.subarray(65))
+    );
+  } catch {
+    return false;
+  }
+}
+
+const base64 = ["base64"];
+const confirmed = ["confirmed"];
+const either = ["confirmed", "finalized"];
+// Every method with exactly the parameters that this app sends.
+const none = (params) => params.length === 0;
+const at = (params) =>
+  params.length === 1 && exactly(params[0], { commitment: either });
+const SHAPES = {
+  getGenesisHash: none,
+  getFirstAvailableBlock: none,
+  getLatestBlockhash: at,
+  getEpochInfo: at,
+  getBlockHeight: at,
+  getAccountInfo: ([id, options, ...rest]) =>
+    !rest.length &&
+    key(id) &&
+    exactly(options, {
+      encoding: base64,
+      commitment: confirmed,
+      "minContextSlot?": natural,
+    }),
+  getMultipleAccounts: ([ids, options, ...rest]) =>
+    !rest.length &&
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= 20 &&
+    ids.every(key) &&
+    exactly(options, {
+      encoding: base64,
+      commitment: either,
+      "minContextSlot?": natural,
+    }),
+  // An empty wallet, a loan and a token account.
+  getMinimumBalanceForRentExemption: (params) =>
+    params.length === 1 && [0, 129, 165].includes(params[0]),
+  isBlockhashValid: ([hash, options, ...rest]) =>
+    !rest.length &&
+    key(hash) &&
+    exactly(options, { commitment: either, minContextSlot: natural }),
+  getSignatureStatuses: ([list, options, ...rest]) =>
+    !rest.length &&
+    Array.isArray(list) &&
+    list.length === 1 &&
+    typeof list[0] === "string" &&
+    /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(list[0]) &&
+    exactly(options, { searchTransactionHistory: [true] }),
+  getProgramAccounts: ([id, options, ...rest]) => {
+    if (
+      rest.length ||
+      id !== LOAN ||
+      !exactly(options, {
+        encoding: base64,
+        commitment: confirmed,
+        filters: (f) => Array.isArray(f) && f.length === 2,
+      })
+    )
+      return false;
+    const [size, match] = options.filters;
+    return (
+      exactly(size, { dataSize: [129] }) &&
+      exactly(match, {
+        // All open offers (phase 1), or the loans of one wallet.
+        memcmp: (m) =>
+          exactly(m, { offset: [0], bytes: ["2"] }) ||
+          (exactly(m, { offset: [47, 79], bytes: key }) &&
+            m.bytes !== "11111111111111111111111111111111"),
+      })
+    );
+  },
+  getFeeForMessage: ([message, options, ...rest]) =>
+    !rest.length &&
+    exactly(options, { commitment: confirmed }) &&
+    loanBytes(message, false),
+  simulateTransaction: ([transaction, options, ...rest]) =>
+    !rest.length &&
+    exactly(options, {
+      encoding: base64,
+      commitment: confirmed,
+      sigVerify: [true, false],
+    }) &&
+    loanBytes(transaction, true),
+  sendTransaction: ([transaction, options, ...rest]) =>
+    !rest.length &&
+    exactly(options, {
+      encoding: base64,
+      skipPreflight: [false],
+      preflightCommitment: confirmed,
+      maxRetries: [3],
+    }) &&
+    loanBytes(transaction, true),
+};
+// The second server never gets a transaction. It confirms one loan at a time.
+const WITNESS = new Set([
+  "getGenesisHash",
+  "getFirstAvailableBlock",
+  "getLatestBlockhash",
+  "getEpochInfo",
+  "getBlockHeight",
+  "getAccountInfo",
+  "getMultipleAccounts",
+  "isBlockhashValid",
+  "getSignatureStatuses",
+  "getProgramAccounts",
+]);
+const witnessRead = (method, params) =>
+  WITNESS.has(method) &&
+  (method !== "getMultipleAccounts" || params[0].length <= 4);
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MIME = {
@@ -341,27 +478,23 @@ export function createAppServer({
           res.setHeader("Retry-After", "60");
           return reply(429, { error: "Rate limit exceeded" });
         }
-        if (!globalAllowed("all") || activeRpc >= maxConcurrentRpc) {
-          res.setHeader("Retry-After", "1");
-          return reply(503, { error: "Service busy; retry shortly" });
-        }
-        activeRpc++;
-        admitted = true;
-        if (Number(req.headers["content-length"] ?? 0) > 65_536)
+        if (Number(req.headers["content-length"] ?? 0) > MAX_BODY)
           return reply(413, { error: "Request too large" });
+        // One fixed buffer. A list of chunks would need far more memory than the
+        // body when somebody sends it in tiny pieces.
+        const store = Buffer.alloc(MAX_BODY);
         let size = 0;
-        const chunks = [];
         for await (const chunk of req) {
-          size += chunk.length;
-          if (size > 65_536) {
+          if (size + chunk.length > MAX_BODY) {
             reply(413, { error: "Request too large" });
             return;
           }
-          chunks.push(chunk);
+          chunk.copy(store, size);
+          size += chunk.length;
         }
         let body;
         try {
-          body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          body = JSON.parse(store.toString("utf8", 0, size));
         } catch {
           return reply(400, { error: "Invalid JSON" });
         }
@@ -369,31 +502,23 @@ export function createAppServer({
           !body ||
           Array.isArray(body) ||
           body.jsonrpc !== "2.0" ||
-          !METHODS.has(body.method) ||
+          typeof body.method !== "string" ||
+          !Object.hasOwn(SHAPES, body.method) ||
           !Array.isArray(body.params) ||
-          !(typeof body.id === "number" || typeof body.id === "string")
+          !natural(body.id)
         )
           return reply(400, { error: "Unsupported RPC request" });
-        // Bound amplification on the one batch account method used by the app.
-        if (
-          body.method === "getMultipleAccounts" &&
-          (!Array.isArray(body.params[0]) || body.params[0].length > 20)
-        )
-          return reply(400, { error: "At most 20 accounts permitted" });
-        if (
-          (verify ||
-            [
-              "isBlockhashValid",
-              "getFirstAvailableBlock",
-              "getEpochInfo",
-            ].includes(body.method)) &&
-          !witnessRead(body.method, body.params)
-        )
+        if (!SHAPES[body.method](body.params))
+          return reply(400, { error: "Unsupported parameters" });
+        if (verify && !witnessRead(body.method, body.params))
           return reply(400, { error: "Unsupported verification request" });
-        if (!permitted(body.method, body.params))
-          return reply(400, {
-            error: "Unsupported discovery or transaction query",
-          });
+        // Refused requests never use up what all visitors share.
+        if (activeRpc >= maxConcurrentRpc || !globalAllowed("all")) {
+          res.setHeader("Retry-After", "1");
+          return reply(503, { error: "Service busy; retry shortly" });
+        }
+        activeRpc++;
+        admitted = true;
         await ready();
         if (disconnected.signal.aborted) return;
         const response = await fetchImpl(verify ? witness : upstream, {

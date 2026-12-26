@@ -516,6 +516,8 @@ export function devnet() {
     fail: {},
     // Loans that one server does not know, by server: rpc or witness.
     missing: { rpc: new Set(), witness: new Set() },
+    // Accounts that the first server shows falsely.
+    lies: new Map(),
     slowSearch: undefined,
     slowClock: 0,
     heldSearches: 0,
@@ -616,7 +618,8 @@ export function devnet() {
           data: [a.data.toString("base64"), "base64"],
         };
       const read = (k) => {
-        if (k !== CLOCK) return json(state.get(k)) ?? null;
+        if (k !== CLOCK)
+          return json((!witness && net.lies.get(k)) || state.get(k)) ?? null;
         const data = Buffer.alloc(40);
         data.writeBigInt64LE(net.now, 32);
         return json({
@@ -636,7 +639,8 @@ export function devnet() {
           result = { value: read(params[0]) };
           break;
         case "getMultipleAccounts":
-          assert(!witness);
+          // The second server only confirms a loan and a few USDC accounts.
+          if (witness) assert(params[0].length <= 4);
           if (params[0][1] === CLOCK) {
             net.loanReads++;
             if (net.fail.clock) return down();

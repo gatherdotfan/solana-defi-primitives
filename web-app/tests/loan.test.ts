@@ -49,6 +49,9 @@ import {
   newLoan,
   outstanding,
   pays,
+  confirmLoan,
+  confirmUsdc,
+  doubt,
   planLoan,
   planSafely,
   programError,
@@ -1190,6 +1193,7 @@ test("each payout can be sent alone and the refund only after both", async () =>
       blocked: {},
       createFor: undefined,
       createCost: 0n,
+      receiver: undefined,
     },
   );
   for (const phase of ["Open", "Active"] as const) {
@@ -1559,7 +1563,7 @@ test("what others do between review and signature is always noticed", async () =
       "finish",
       OTHER,
       (n, k) => {
-        n.accounts.get(k.L)!.lamports += 1;
+        n.accounts.get(k.L)!.lamports -= 1;
       },
       amounts,
     ],
@@ -1598,7 +1602,12 @@ test("what others do between review and signature is always noticed", async () =
   net.accounts.delete(LEND_USDC.U);
   const plan = await planLoan(rpc, "create", MAKER, target(LEND_USDC));
   net.accounts.set(LEND_USDC.L, raw(Buffer.alloc(0), SYSTEM, 1n));
-  await assert.rejects(revalidatePlan(rpc, plan, MAKER), amounts);
+  await revalidatePlan(rpc, plan, MAKER);
+  // The other way round the maker would pay more than was reviewed.
+  const cheap = await planLoan(rpc, "create", MAKER, target(LEND_USDC));
+  assert.equal(cheap.rent, plan.rent - 1n);
+  net.accounts.delete(LEND_USDC.L);
+  await assert.rejects(revalidatePlan(rpc, cheap, MAKER), amounts);
   net.accounts.set(LEND_USDC.L, receipt);
   await assert.rejects(revalidatePlan(rpc, plan, MAKER), /occupied/);
 });
@@ -2153,6 +2162,278 @@ test("every loan request of the app passes the allowlist of the real server", as
   const plan = await planLoan(rpc, "accept", TAKER, loan);
   assert.equal((await simulateLoan(rpc, plan, 0)).simulated.err, null);
   await revalidatePlan(rpc, plan, TAKER);
+});
+
+// ------------------------------------------------------------ the second server
+// Two servers that hold the same loan. The second one stays honest.
+async function pair(k: Kind, phase: Phase, change: Partial<Fields> = {}) {
+  const { net, loan } = await world(k, phase, change);
+  const honest = await world(k, phase, change);
+  net.time = honest.net.time = loan.deadline;
+  return { net, loan, honest: honest.net, rpc: net.rpc(honest.net) };
+}
+const differ = /show different states of this loan\. Nothing was sent/;
+
+test("every action on a loan needs the same loan on both servers", async () => {
+  const cases: [Op, Phase, Address, Kind][] = KINDS.flatMap((k) => [
+    ["cancel", "Open", MAKER, k],
+    ["accept", "Open", TAKER, k],
+    ["repay", "Active", OTHER, k],
+    ["claim", "Active", lenderOf(k), k],
+    ["finish", "Repaid", OTHER, k],
+    ["finish", "Defaulted", OTHER, k],
+    ["finish", "Cancelled", OTHER, k],
+  ]);
+  // Every field that a server could show falsely, one at a time.
+  const offsets = [3, 11, 19, 27, 31, 39, 120];
+  await Promise.all(
+    cases.flatMap(([op, phase, wallet, k]) => [
+      (async () => {
+        const { rpc, loan, honest } = await pair(k, phase);
+        const plan = await planLoan(rpc, op, wallet, loan);
+        await revalidatePlan(rpc, plan, wallet);
+        assert(honest.calls.some((c) => c.method === "getMultipleAccounts"));
+        // The first server keeps its answer, the network has moved on.
+        const real = honest.accounts.get(k.L)!;
+        const data = Buffer.from(real.data[0], "base64");
+        data[19] ^= 1;
+        honest.accounts.set(k.L, raw(data, LOAN_PROGRAM, LOAN_RENT));
+        await assert.rejects(revalidatePlan(rpc, plan, wallet), differ);
+      })(),
+      ...offsets.map(async (at) => {
+        const { rpc, net, honest } = await pair(k, phase);
+        const data = Buffer.from(net.accounts.get(k.L)!.data[0], "base64");
+        data[at] ^= 1;
+        net.accounts.set(k.L, raw(data, LOAN_PROGRAM, LOAN_RENT));
+        const shown = await decodeLoan(k.L, net.account(k.L));
+        net.time = honest.time = shown.deadline;
+        await assert.rejects(planLoan(rpc, op, wallet, shown), differ);
+      }),
+    ]),
+  );
+});
+
+test("the second server may be a moment late, but not missing or silent", async () => {
+  const k = BORROW_SOL;
+  const { rpc, loan, honest } = await pair(k, "Active");
+  const snapshot = await readLoan(rpc, k.L);
+  const real = honest.accounts.get(k.L)!;
+  const answer = honest.answer.bind(honest);
+  for (const late of [0, 1, 2, 3]) {
+    let asked = 0;
+    honest.answer = ((method: string, params: any) => {
+      if (method === "getMultipleAccounts" && asked++ < late)
+        return {
+          context: { slot: 1 },
+          value: [null, null, honest.account(CLOCK)],
+        };
+      return answer(method, params);
+    }) as typeof honest.answer;
+    const check = confirmLoan(rpc, snapshot, 1);
+    if (late < 3) await check;
+    else await assert.rejects(check, differ);
+  }
+  honest.answer = answer;
+  // Another owner, and a USDC account in another state.
+  honest.accounts.set(k.L, { ...real, owner: SYSTEM });
+  await assert.rejects(confirmLoan(rpc, snapshot, 1), differ);
+  honest.accounts.set(k.L, real);
+  honest.accounts.set(k.U, usdc(k.L, 0n, 2));
+  await assert.rejects(confirmLoan(rpc, snapshot, 1), differ);
+  // More USDC or SOL that a stranger sent is no reason to stop.
+  honest.accounts.set(k.U, usdc(k.L, 10n ** 9n));
+  honest.accounts.set(k.L, { ...real, lamports: real.lamports + 5 });
+  await confirmLoan(rpc, snapshot, 1);
+  honest.answer = () => {
+    throw Error("silent");
+  };
+  await assert.rejects(confirmLoan(rpc, snapshot, 1), /silent/);
+  await assert.rejects(planLoan(rpc, "claim", lenderOf(k), loan), /silent/);
+});
+
+test("dust from a stranger does not stop a repayment or a payout", async () => {
+  // The borrower has no USDC account yet, so the payer funds one.
+  const { net, rpc, loan } = await world(LEND_SOL, "Active");
+  net.accounts.delete(TAKER_USDC);
+  const plan = await planLoan(rpc, "repay", OTHER, loan);
+  net.accounts.set(TAKER_USDC, raw(Buffer.alloc(0), SYSTEM, 1n));
+  await revalidatePlan(rpc, plan, OTHER);
+  const ended = await world(LEND_USDC, "Repaid");
+  const payout = await planLoan(ended.rpc, "finish", OTHER, ended.loan);
+  ended.net.accounts.get(LEND_USDC.L)!.lamports += 1;
+  await revalidatePlan(ended.rpc, payout, OTHER);
+});
+
+test("a payout larger than the second server knows is refused", async () => {
+  const cases = KINDS.flatMap((k) => [k.L, k.U].map((at) => ({ k, at })));
+  await Promise.all(
+    cases.map(async ({ k, at }) => {
+      const { rpc, net, honest, loan } = await pair(k, "Repaid");
+      const snapshot = await readLoan(rpc, k.L);
+      await confirmLoan(rpc, snapshot, 1);
+      // Somebody added a little, and only the second server knows it yet.
+      honest.accounts.get(at)!.lamports += 1;
+      await confirmLoan(rpc, snapshot, 1);
+      net.accounts.get(at)!.lamports += 2;
+      await assert.rejects(
+        confirmLoan(rpc, await readLoan(rpc, k.L), 1),
+        differ,
+      );
+      await assert.rejects(planLoan(rpc, "finish", OTHER, loan), differ);
+    }),
+  );
+  // The USDC itself: more than there is, or less than the loan still owes.
+  const { rpc, net, honest } = await pair(LEND_USDC, "Repaid");
+  const { amount } = (await readLoan(rpc, LEND_USDC.L)).custody;
+  const shows = async (n: bigint) => {
+    net.accounts.set(LEND_USDC.U, usdc(LEND_USDC.L, n));
+    return confirmLoan(rpc, await readLoan(rpc, LEND_USDC.L), 1);
+  };
+  await shows(amount);
+  for (const n of [0n, amount - 1n, amount + 1n])
+    await assert.rejects(shows(n), differ);
+  honest.accounts.set(LEND_USDC.U, usdc(LEND_USDC.L, amount + 5n));
+  for (const n of [amount, amount + 5n]) await shows(n);
+  await assert.rejects(shows(amount - 1n), differ);
+});
+
+test("a false clock is noticed, a late one is not used", async () => {
+  const { rpc, net, honest, loan } = await pair(LEND_USDC, "Active");
+  honest.time = NOW;
+  net.time = NOW + 60n;
+  await confirmLoan(rpc, await readLoan(rpc, LEND_USDC.L), 1);
+  net.time = loan.deadline + 1n;
+  const ahead = await readLoan(rpc, LEND_USDC.L);
+  await assert.rejects(confirmLoan(rpc, ahead, 1), differ);
+  assert.match(
+    (await doubt(rpc, ahead, undefined, 1)).doubt!,
+    /Do not rely on this page/,
+  );
+  await assert.rejects(
+    planLoan(rpc, "claim", lenderOf(LEND_USDC), loan),
+    differ,
+  );
+});
+
+test("one server alone cannot hide a loan", async () => {
+  const { rpc, net, honest } = await pair(LEND_USDC, "Active");
+  const real = net.accounts.get(LEND_USDC.L)!;
+  net.accounts.delete(LEND_USDC.L);
+  await assert.rejects(
+    readLoan(rpc, LEND_USDC.L),
+    /different states of this loan\. Do not rely on this page/,
+  );
+  honest.accounts.delete(LEND_USDC.L);
+  await assert.rejects(readLoan(rpc, LEND_USDC.L), /No loan/);
+  honest.answer = () => {
+    throw Error("silent");
+  };
+  await assert.rejects(readLoan(rpc, LEND_USDC.L), /No loan/);
+  net.accounts.set(LEND_USDC.L, real);
+  await readLoan(rpc, LEND_USDC.L);
+});
+
+test("a false state of a USDC account is noticed before every action", async () => {
+  const cases: [Kind, Phase, Op, Address, Address][] = [
+    [LEND_SOL, "Active", "repay", OTHER, TAKER],
+    [LEND_USDC, "Open", "accept", TAKER, TAKER],
+    [LEND_USDC, "Open", "accept", TAKER, FEES],
+    [LEND_USDC, "Repaid", "finish", OTHER, MAKER],
+    [LEND_USDC, "Repaid", "payUsdc", OTHER, MAKER],
+  ];
+  const reason = /different states of a USDC account\. Nothing was sent/;
+  await Promise.all(
+    cases.map(async ([k, phase, op, wallet, owner]) => {
+      const { rpc, net, loan } = await pair(k, phase);
+      await planLoan(rpc, op, wallet, loan);
+      net.accounts.set(await ata(owner), usdc(owner, 0n, 2));
+      await assert.rejects(planLoan(rpc, op, wallet, loan), reason, op + owner);
+    }),
+  );
+  // The page of an ended loan warns as well.
+  const { rpc, net } = await pair(LEND_USDC, "Repaid");
+  net.accounts.set(MAKER_USDC, usdc(MAKER, 0n, 2));
+  const shown = await readLoan(rpc, LEND_USDC.L);
+  const rest = await outstanding(rpc, shown.loan, shown.custody);
+  assert.match(
+    (await doubt(rpc, shown, rest.receiver, 1)).doubt!,
+    /Do not rely on this page/,
+  );
+  // One late answer is no reason to stop.
+  const late = await pair(LEND_USDC, "Repaid");
+  const answer = late.honest.answer.bind(late.honest);
+  for (const page of [false, true]) {
+    let asked = 0;
+    late.honest.answer = ((method: string, params: any) =>
+      method === "getMultipleAccounts" && !asked++
+        ? {
+            context: { slot: 1 },
+            value: params[0].map((k: Address) =>
+              k === CLOCK ? late.honest.account(CLOCK) : null,
+            ),
+          }
+        : answer(method, params)) as typeof answer;
+    if (page) {
+      const loan = await readLoan(late.rpc, LEND_USDC.L);
+      assert.equal(
+        (await doubt(late.rpc, loan, undefined, 1)).doubt,
+        undefined,
+      );
+    } else
+      await confirmUsdc(late.rpc, [MAKER], [{ status: "ok", amount: 0n }], 1);
+    assert.equal(asked, 2);
+  }
+});
+
+test("the loan page says when the second server differs or is silent", async () => {
+  const k = LEND_USDC;
+  const { rpc, net, honest } = await pair(k, "Active");
+  const check = async () =>
+    doubt(rpc, await readLoan(rpc, k.L), undefined, 1, 50);
+  net.time = NOW;
+  honest.time = NOW;
+  assert.deepEqual(await check(), { now: NOW, doubt: undefined });
+  // The later clock counts, whichever server has it.
+  honest.time = NOW + 60n;
+  assert.equal((await check()).now, NOW + 60n);
+  net.time = NOW + 90n;
+  assert.equal((await check()).now, NOW + 90n);
+  // The first server says that the loan was repaid.
+  const real = net.accounts.get(k.L)!;
+  put(net, k, "Repaid");
+  assert.match((await check()).doubt!, /Do not rely on this page/);
+  net.accounts.set(k.L, real);
+  assert.equal((await check()).doubt, undefined);
+  // Silent, slow, or not configured at all.
+  const answer = honest.answer.bind(honest);
+  honest.answer = () => {
+    throw Error("silent");
+  };
+  assert.match((await check()).doubt!, /did not answer/);
+  honest.answer = () => new Promise(() => {}) as never;
+  assert.match((await check()).doubt!, /did not answer/);
+  honest.answer = answer;
+  const { now, ...rest } = await doubt(
+    net.rpc(),
+    await readLoan(net.rpc(), k.L),
+  );
+  assert.deepEqual([now, rest], [NOW + 90n, {}]);
+  honest.answer = () => {
+    throw new BrowsingOnly();
+  };
+  assert.deepEqual(await check(), { now: NOW + 90n });
+});
+
+test("my loans says when the servers know different states", async () => {
+  const { rpc, net } = await pair(LEND_USDC, "Active");
+  assert.equal((await discover(rpc, MAKER)).differ, false);
+  put(net, LEND_USDC, "Repaid");
+  const mine = await discover(rpc, MAKER);
+  assert.deepEqual([mine.complete, mine.differ], [true, true]);
+  net.accounts.delete(LEND_USDC.L);
+  assert.equal((await discover(rpc, MAKER)).differ, true);
+  // An open offer may be gone at any moment. That is no reason for a warning.
+  assert.equal((await discover(rpc)).differ, false);
 });
 
 // ------------------------------------------------------------ simulation and errors

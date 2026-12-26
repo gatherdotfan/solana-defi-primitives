@@ -4,6 +4,16 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  AccountRole,
+  appendTransactionMessageInstructions,
+  compileTransaction,
+  createTransactionMessage,
+  getBase64EncodedWireTransaction,
+  setTransactionMessageConfig,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+} from "@solana/kit";
 import { createAppServer, createRateLimiter } from "./index.mjs";
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 async function fixture(t, options = {}) {
@@ -63,7 +73,11 @@ async function fixture(t, options = {}) {
       request.on("error", reject);
       request.end(init.body);
     });
-  const rpc = (method = "getBlockHeight", headers = {}) =>
+  const rpc = (
+    method = "getBlockHeight",
+    headers = {},
+    params = [{ commitment: "confirmed" }],
+  ) =>
     request("/rpc", {
       method: "POST",
       headers: {
@@ -71,9 +85,9 @@ async function fixture(t, options = {}) {
         "Content-Type": "application/json",
         ...headers,
       },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
-  return { request, rpc, logs, requests };
+  return { request, rpc, logs, requests, address: server.address() };
 }
 test("production headers, static allowlist, caching and no source/key exposure", async (t) => {
   const { request } = await fixture(t);
@@ -454,17 +468,6 @@ test("fee and account requests keep their bounded shapes", async (t) => {
   const f = await fixture(t);
   const post = poster(f, "/rpc");
   const invoke = async (method, params) => (await post(method, params)).status;
-  assert.equal(
-    await invoke("getFeeForMessage", ["AQID", { commitment: "confirmed" }]),
-    200,
-  );
-  assert.equal(
-    await invoke("getFeeForMessage", [
-      "z".repeat(2049),
-      { commitment: "confirmed" },
-    ]),
-    400,
-  );
   // One loan needs at most three accounts, a list is read in groups of 20.
   for (const [count, status] of [
     [20, 200],
@@ -513,7 +516,7 @@ test("the witness never simulates, sends or searches another program", async (t)
   for (const [method, params] of [
     ["sendTransaction", ["AQID", { encoding: "base64" }]],
     ["simulateTransaction", ["AQID", options]],
-    ["getMultipleAccounts", [[someWallet], options]],
+    ["getMultipleAccounts", [Array(5).fill(someWallet), options]],
     ["getMinimumBalanceForRentExemption", [129]],
     ["getFeeForMessage", ["AQID", { commitment: "confirmed" }]],
     [
@@ -532,13 +535,398 @@ test("the witness never simulates, sends or searches another program", async (t)
   ]) {
     const response = await post(method, params);
     assert.equal(response.status, 400, method);
-    assert.match(await response.text(), /Unsupported verification request/);
+    assert.match(await response.text(), /Unsupported/);
   }
   assert.deepEqual(f.requests, []);
+  // A loan and its USDC account, to compare them with the first server.
+  assert.equal(
+    (await post("getMultipleAccounts", [[someWallet, loanProgram], options]))
+      .status,
+    200,
+  );
   assert.equal(
     (await post("getAccountInfo", [loanProgram, options])).status,
     200,
   );
+});
+
+// ---------------------------------------- only the requests of this app
+const USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const lengths = [39, 1, 31, 63, 1, 2, 1];
+const loanCall = (action, length = lengths[action]) => ({
+  programAddress: loanProgram,
+  accounts: [
+    { address: someWallet, role: AccountRole.WRITABLE_SIGNER },
+    { address: vaultProgram, role: AccountRole.WRITABLE },
+  ],
+  data: Uint8Array.from({ length }, (_, i) => (i ? 7 : action)),
+});
+const openUsdc = (mint = USDC, data = [1]) => ({
+  programAddress: ATA_PROGRAM,
+  accounts: [
+    someWallet,
+    vaultProgram,
+    loanProgram,
+    mint,
+    systemProgram,
+    ATA_PROGRAM,
+  ].map((address, i) => ({
+    address,
+    role: i ? AccountRole.READONLY : AccountRole.WRITABLE_SIGNER,
+  })),
+  data: Uint8Array.from(data),
+});
+const transfer = {
+  programAddress: systemProgram,
+  accounts: [
+    { address: someWallet, role: AccountRole.WRITABLE_SIGNER },
+    { address: vaultProgram, role: AccountRole.WRITABLE },
+  ],
+  data: Uint8Array.of(2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
+};
+function wire(version, list, config = {}) {
+  let message = setTransactionMessageLifetimeUsingBlockhash(
+    { blockhash: someWallet, lastValidBlockHeight: 9n },
+    setTransactionMessageFeePayer(
+      someWallet,
+      createTransactionMessage({ version }),
+    ),
+  );
+  if (version === 1)
+    message = setTransactionMessageConfig(
+      {
+        computeUnitLimit: 50_000,
+        loadedAccountsDataSizeLimit: 90_000,
+        priorityFeeLamports: 1000n,
+        ...config,
+      },
+      message,
+    );
+  const compiled = compileTransaction(
+    appendTransactionMessageInstructions(list, message),
+  );
+  return {
+    message: Buffer.from(compiled.messageBytes).toString("base64"),
+    transaction: getBase64EncodedWireTransaction(compiled),
+  };
+}
+const requests = ({ message, transaction }) => [
+  ["getFeeForMessage", [message, { commitment: "confirmed" }]],
+  ...[true, false].map((sigVerify) => [
+    "simulateTransaction",
+    [transaction, { encoding: "base64", commitment: "confirmed", sigVerify }],
+  ]),
+  [
+    "sendTransaction",
+    [
+      transaction,
+      {
+        encoding: "base64",
+        skipPreflight: false,
+        preflightCommitment: "confirmed",
+        maxRetries: 3,
+      },
+    ],
+  ],
+];
+const strict = (t) =>
+  fixture(t, {
+    rpcUrl: "https://devnet.helius-rpc.com/",
+    rateLimit: 10_000,
+    globalRateLimit: 10_000,
+  });
+
+test("only transactions of the loan program reach the private provider", async (t) => {
+  const f = await strict(t);
+  const post = poster(f, "/rpc");
+  const status = async (made) =>
+    Promise.all(requests(made).map(async (r) => (await post(...r)).status));
+  const all = (n) => Array(4).fill(n);
+  for (const version of [0, 1]) {
+    for (const action of lengths.keys()) {
+      const made = wire(version, [openUsdc(), loanCall(action)]);
+      assert.deepEqual(await status(made), all(200), `${version} ${action}`);
+    }
+    // Everything the end of a loan can need, in one transaction.
+    const long = [openUsdc(), loanCall(5), loanCall(5), loanCall(6)];
+    assert.deepEqual(await status(wire(version, long)), all(200));
+  }
+  const sent = f.requests.length;
+  const bad = {
+    transfer: [transfer],
+    "transfer beside a loan call": [loanCall(4), transfer],
+    "transfer before a loan call": [transfer, loanCall(4)],
+    "no loan call": [openUsdc()],
+    nothing: [],
+    "another program": [{ ...transfer, programAddress: USDC }],
+    "another program with the data of a token account call": [
+      loanCall(4),
+      { ...openUsdc(), programAddress: USDC },
+    ],
+    "unknown action": [loanCall(7, 1)],
+    "wrong length": [loanCall(4, 2)],
+    "no data": [loanCall(4, 0)],
+    "another coin": [openUsdc(vaultProgram), loanCall(4)],
+    "other token account call": [openUsdc(USDC, [0]), loanCall(4)],
+    "second signer": [
+      loanCall(4),
+      {
+        ...loanCall(4),
+        accounts: [
+          { address: vaultProgram, role: AccountRole.READONLY_SIGNER },
+        ],
+      },
+    ],
+  };
+  for (const version of [0, 1])
+    for (const [name, list] of Object.entries(bad))
+      assert.deepEqual(await status(wire(version, list)), all(400), name);
+  // The size of the heap is never set by this app.
+  assert.deepEqual(
+    await status(wire(1, [loanCall(4)], { heapSize: 65_536 })),
+    all(400),
+  );
+  // Cut, padded or changed bytes.
+  for (const version of [0, 1]) {
+    const good = wire(version, [openUsdc(), loanCall(4)]);
+    const change = (edit) => ({
+      message: edit(Buffer.from(good.message, "base64")).toString("base64"),
+      transaction: edit(Buffer.from(good.transaction, "base64")).toString(
+        "base64",
+      ),
+    });
+    for (const edit of [
+      (b) => b.subarray(0, -1),
+      (b) => b.subarray(1),
+      (b) => Buffer.concat([b, Buffer.from([0])]),
+      (b) => Buffer.concat([b, Buffer.alloc(64)]),
+      () => Buffer.alloc(0),
+      () => Buffer.from([0x81]),
+      () => Buffer.alloc(2000, 255),
+    ])
+      assert.deepEqual(await status(change(edit)), all(400), String(edit));
+  }
+  // The same key twice, and an account that does not exist. Version 0 starts with
+  // the version, three counts and the number of keys. Then come the keys.
+  const plain = Buffer.from(wire(0, [loanCall(4)]).message, "base64");
+  const fee = async (b) =>
+    (
+      await post("getFeeForMessage", [
+        b.toString("base64"),
+        { commitment: "confirmed" },
+      ])
+    ).status;
+  assert.equal(await fee(plain), 200);
+  const twice = Buffer.from(plain);
+  twice[3]++;
+  twice[4]++;
+  assert.equal(
+    await fee(Buffer.concat([twice.subarray(0, 37), plain.subarray(5)])),
+    400,
+  );
+  const compiled = wire(0, [
+    {
+      ...loanCall(4),
+      accounts: [{ address: USDC, role: AccountRole.READONLY }],
+    },
+  ]);
+  const far = Buffer.from(compiled.message, "base64");
+  // The end is: account count, account, data length, data, no lookup tables.
+  const at = far.length - 1 - loanCall(4).data.length - 2;
+  assert.equal(await fee(far), 200);
+  far[at] = 9;
+  assert.equal(await fee(far), 400);
+  // More than the network takes.
+  const huge = wire(0, Array(20).fill(loanCall(3)));
+  assert(Buffer.from(huge.transaction, "base64").length > 1232);
+  const sends = requests(huge).slice(1);
+  for (const [method, params] of sends)
+    assert.equal((await post(method, params)).status, 400, method);
+  // Only the two good ones above.
+  assert.equal(f.requests.length, sent + 2, "A refused request was sent on");
+});
+
+test("every method takes exactly the parameters of this app", async (t) => {
+  const f = await strict(t);
+  const post = poster(f, "/rpc");
+  const read = { encoding: "base64", commitment: "confirmed" };
+  const good = wire(0, [loanCall(4)]);
+  const hash = "5".repeat(88);
+  const accepted = [
+    ...requests(good),
+    ["getGenesisHash", []],
+    ["getFirstAvailableBlock", []],
+    ...["getLatestBlockhash", "getEpochInfo", "getBlockHeight"].flatMap((m) =>
+      ["confirmed", "finalized"].map((commitment) => [m, [{ commitment }]]),
+    ),
+    ["getAccountInfo", [someWallet, read]],
+    ["getAccountInfo", [someWallet, { ...read, minContextSlot: 5 }]],
+    ["getMultipleAccounts", [[someWallet], read]],
+    [
+      "getMultipleAccounts",
+      [
+        [someWallet, loanProgram, USDC],
+        { encoding: "base64", commitment: "finalized", minContextSlot: 5 },
+      ],
+    ],
+    ...[0, 129, 165].map((n) => ["getMinimumBalanceForRentExemption", [n]]),
+    [
+      "isBlockhashValid",
+      [someWallet, { commitment: "finalized", minContextSlot: 0 }],
+    ],
+    ["getSignatureStatuses", [[hash], { searchTransactionHistory: true }]],
+  ];
+  for (const [method, params] of accepted) {
+    assert.equal((await post(method, params)).status, 200, method);
+    const before = f.requests.length;
+    const last = params.at(-1);
+    const wrong = [
+      [...params, {}],
+      [...params, null],
+    ];
+    if (params.length) wrong.push([], params.slice(0, -1).concat(null));
+    if (params.length === 2) wrong.push([last, params[0]], [null, last]);
+    if (last && typeof last === "object")
+      wrong.push(
+        [...params.slice(0, -1), { ...last, extra: 1 }],
+        [...params.slice(0, -1), [last]],
+        ...Object.keys(last).map((name) => [
+          ...params.slice(0, -1),
+          { ...last, [name]: "other" },
+        ]),
+        ...["skipPreflight", "searchTransactionHistory"]
+          .filter((name) => name in last)
+          .map((name) => [
+            ...params.slice(0, -1),
+            { ...last, [name]: !last[name] },
+          ]),
+      );
+    for (const p of wrong)
+      assert.equal(
+        (await post(method, p)).status,
+        400,
+        method + JSON.stringify(p),
+      );
+    assert.equal(f.requests.length, before, method);
+  }
+  for (const [method, params] of [
+    [
+      "getSignatureStatuses",
+      [[hash, hash], { searchTransactionHistory: true }],
+    ],
+    ["getSignatureStatuses", [[], { searchTransactionHistory: true }]],
+    ["getMultipleAccounts", [[], read]],
+    ["getMultipleAccounts", [["not a key"], read]],
+    [
+      "getAccountInfo",
+      [someWallet, { ...read, dataSlice: { offset: 0, length: 1 } }],
+    ],
+    ["getMinimumBalanceForRentExemption", [10_000_000]],
+    ["constructor", []],
+    ["__proto__", []],
+    ["toString", []],
+  ])
+    assert.equal((await post(method, params)).status, 400, method);
+});
+
+test("refused requests do not use up what all visitors share", async (t) => {
+  const f = await fixture(t, { globalRateLimit: 1, maxConcurrentRpc: 1 });
+  for (let n = 0; n < 20; n++)
+    assert.equal((await f.rpc("sendTransaction")).status, 400);
+  assert.equal((await f.rpc()).status, 200);
+  assert.equal((await f.rpc()).status, 503);
+});
+
+// A request whose body is written by hand.
+function open(t, f, head = {}) {
+  const { port } = f.address;
+  const sent = httpRequest({
+    port,
+    host: "127.0.0.1",
+    path: "/rpc",
+    method: "POST",
+    headers: {
+      Host: "localhost",
+      Origin: "http://localhost",
+      "Content-Type": "application/json",
+      "Transfer-Encoding": "chunked",
+      ...head,
+    },
+  });
+  sent.setNoDelay(true);
+  t.after(() => sent.destroy());
+  const status = new Promise((resolve) => {
+    sent.on("response", (r) => {
+      r.resume();
+      resolve(r.statusCode);
+    });
+    sent.on("error", () => resolve("closed"));
+  });
+  return { sent, status };
+}
+const body = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "getBlockHeight",
+  params: [{ commitment: "confirmed" }],
+});
+
+test("unfinished requests take no place from other visitors", async (t) => {
+  const f = await fixture(t, { maxConcurrentRpc: 1 });
+  const slow = Array.from({ length: 5 }, () => open(t, f));
+  for (const { sent } of slow) sent.write(body.slice(0, 10));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await f.rpc()).status, 200);
+  slow[0].sent.end(body.slice(10));
+  assert.equal(await slow[0].status, 200);
+});
+
+test("a request in tiny pieces works and cannot fill the memory", async (t) => {
+  const f = await fixture(t);
+  const pieces = open(t, f);
+  for (const letter of body) pieces.sent.write(letter);
+  pieces.sent.end();
+  assert.equal(await pieces.status, 200);
+  const endless = open(t, f);
+  for (let n = 0; n < 8193; n++) endless.sent.write(" ");
+  assert([413, "closed"].includes(await endless.status));
+  const exact = (size) =>
+    f.request("/rpc", {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+      },
+      body: body.padEnd(size),
+    });
+  assert.equal((await exact(8192)).status, 200);
+  assert.equal((await exact(8193)).status, 413);
+});
+
+test("a request without a free place does not use the shared budget", async (t) => {
+  let release;
+  let entered;
+  const started = new Promise((resolve) => (entered = resolve));
+  const held = new Promise((resolve) => (release = resolve));
+  const f = await fixture(t, {
+    maxConcurrentRpc: 1,
+    globalRateLimit: 2,
+    fetchImpl: async (_url, req) => {
+      const { id, method } = JSON.parse(req.body);
+      if (method === "getGenesisHash")
+        return Response.json({ jsonrpc: "2.0", id, result: genesis });
+      entered();
+      await held;
+      return Response.json({ jsonrpc: "2.0", id, result: 1 });
+    },
+  });
+  const first = f.rpc();
+  await started;
+  for (let n = 0; n < 5; n++) assert.equal((await f.rpc()).status, 503);
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await f.rpc()).status, 200);
 });
 
 test("target health checks bypass Host only for exact liveness", async (t) => {
@@ -683,7 +1071,8 @@ test("witness uses the pinned second operator, accepts narrowly scoped reads onl
   let reads = 0;
   const f = await fixture(t, {
     rpcUrl: "https://devnet.helius-rpc.com/",
-    globalRateLimit: 5,
+    // Refused requests do not count here.
+    globalRateLimit: 2,
     fetchImpl: async (url, init) => {
       assert.equal(init.redirect, "error");
       const body = JSON.parse(init.body);
@@ -755,7 +1144,7 @@ test("disconnect cancels an RPC read and releases its admission slot", async (t)
       jsonrpc: "2.0",
       id: 2,
       method: "getBlockHeight",
-      params: [],
+      params: [{ commitment: "confirmed" }],
     }),
   });
   await start;
