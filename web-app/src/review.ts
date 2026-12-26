@@ -71,7 +71,14 @@ export function loanSummary(plan: Plan): ReviewSummary {
     const lends = (t.side === "lender") === (op === "create");
     const strange = termsWarnings(t);
     const facts: Rows = [
-      [op === "create" ? "You lock now" : "You pay now", amount(cost)],
+      [
+        !lends
+          ? "Collateral you lock now"
+          : op === "create"
+            ? "You lock now"
+            : "You pay now",
+        amount(cost),
+      ],
       ...((lends
         ? [
             ["Lent to the borrower", principal],
@@ -112,6 +119,9 @@ export function loanSummary(plan: Plan): ReviewSummary {
           lends
             ? "Repayment is not guaranteed. If unpaid at the deadline, you can claim the collateral."
             : "If you miss the deadline, the lender can claim your collateral.",
+          op === "create"
+            ? "About half of the account rent comes back at the end. The rest stays in the receipt for ever."
+            : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -143,7 +153,7 @@ export function loanSummary(plan: Plan): ReviewSummary {
       (other
         ? "You pay the debt of somebody else. Only the borrower gets the collateral. "
         : "") +
-        (comfort
+        (comfort || plan.warnings.length
           ? "This settles the debt. You owe nothing after it."
           : "This settles the debt. You owe nothing after it. The collateral can be withdrawn in a separate step."),
     );
@@ -178,6 +188,10 @@ export function loanSummary(plan: Plan): ReviewSummary {
     ),
     (others
       ? "This also pays the others what is theirs. Those funds come from the loan, not from your wallet. "
-      : "") + "You pay only the SOL costs shown below.",
+      : "") +
+      (plan.paysFor
+        ? `You also pay for a USDC account, because ${plan.paysFor === loan.borrower ? "the borrower" : "the lender"} has none. `
+        : "") +
+      "You pay only the SOL costs shown below.",
   );
 }

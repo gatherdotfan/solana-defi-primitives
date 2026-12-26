@@ -40,8 +40,9 @@ Squads proposal creation and execution are not available in this interface.
   the lender claims the collateral. Only the lender can claim, from the deadline on.
 - Repay, claim and cancel only decide who gets what. **Withdrawing is a separate step.**
   The app shows a withdraw button only to the wallet that the funds belong to. When it
-  can, the app adds the collateral withdrawal to a repay or a claim. The lender
-  always withdraws the repayment in a step of its own.
+  can, the app adds the collateral withdrawal to a repay or a claim. The repayment is
+  never sent together with the repay itself. The lender withdraws it afterwards, or
+  receives it when the borrower withdraws.
 - In the program, a withdrawal is called a payout. Anyone can send one, but only to the
   fixed receiver. So a withdrawal in this app can also pay the other side what is theirs.
 - After both payouts, about half of the maker's storage deposit comes back. The rest stays
@@ -101,7 +102,9 @@ npm run test:browser
 npm run test:loan:devnet-readonly
 ```
 
-The browser suite uses synthetic wallets/RPC and does not send real transactions.
+The browser suite uses synthetic wallets/RPC and does not send real transactions. It
+needs Google Chrome. Set `CHROME_CHANNEL` to use another installed browser, for example
+`msedge`.
 The optional last command performs read-only devnet queries and simulation. It
 requires network access and the app server running at `http://127.0.0.1:4175`, or at
 the local address in `LOAN_WEB_ORIGIN`. Local tests do not establish compatibility with every

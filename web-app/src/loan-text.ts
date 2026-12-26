@@ -3,6 +3,7 @@ import { impliedRate } from "./loan-interest";
 import {
   MAX_DURATION,
   fee,
+  makerLocks,
   money,
   opposite,
   takerLocks,
@@ -51,8 +52,9 @@ export function breakEven(t: Terms) {
   return cents / 100n + "." + String(cents % 100n).padStart(2, "0");
 }
 
-// taken: false for a cancelled offer, where nothing was borrowed and no fee was paid.
-export function termsRows(t: Terms, taken = true): Rows {
+// Nothing is borrowed before somebody accepts, and a cancelled offer never pays a fee.
+export function termsRows(t: Terms, phase?: Loan["phase"]): Rows {
+  const taken = !!phase && phase !== "Open" && phase !== "Cancelled";
   const price = breakEven(t);
   const rate = impliedRate(t.principal, t.repayment);
   return [
@@ -63,7 +65,7 @@ export function termsRows(t: Terms, taken = true): Rows {
       money(t.repayment, t.coin) + (rate ? " · " + rate + " interest" : ""),
     ],
     ["Time to repay", duration(t.duration) + " from the accept"],
-    ...((taken
+    ...((phase !== "Cancelled"
       ? [["Lender pays a 1% fee", money(fee(t.principal), t.coin)]]
       : []) as Rows),
     ...(price
@@ -107,7 +109,9 @@ export function payoutLabel(l: Loan, p: Payout, wallet: string) {
     return p.op === "refund" ? "Deposit of the maker" : "To " + receiver(l, p);
   if (p.op === "refund") return "Your deposit";
   if (l.phase === "Cancelled")
-    return l.terms.side === "borrower" ? "Your collateral" : "Your funds";
+    return l.terms.side === "borrower" && p.coin === makerLocks(l.terms).coin
+      ? "Your collateral"
+      : "Your funds";
   return p.coin !== l.terms.coin
     ? "Your collateral"
     : l.phase === "Repaid"

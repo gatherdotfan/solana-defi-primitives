@@ -1658,7 +1658,7 @@ test("four kinds of new offers with the exact signed message", async (t) => {
       costs: ["0.001 SOL", "0.101 SOL"],
       title: "Offer to borrow",
       facts: [
-        "You lock now\n25 USDC",
+        "Collateral you lock now\n25 USDC",
         "You receive when accepted\n0.1 SOL",
         "You repay once\n0.105 SOL · 5%",
         "7 days from the accept",
@@ -1691,7 +1691,10 @@ test("four kinds of new offers with the exact signed message", async (t) => {
       ],
       costs: ["1.250001 USDC", "126.250002 USDC"],
       title: "Offer to borrow",
-      facts: ["You lock now\n3.000000001 SOL", "14 days from the accept"],
+      facts: [
+        "Collateral you lock now\n3.000000001 SOL",
+        "14 days from the accept",
+      ],
       head: "Offer to borrow 125.000001 USDC",
     },
     {
@@ -2425,7 +2428,7 @@ test("accept offers as lender and as borrower with the exact signed message", as
   await press("Borrow 500 USDC");
   await compact(
     "Borrow from this lender",
-    "You pay now\n5 SOL",
+    "Collateral you lock now\n5 SOL",
     "You receive now\n500 USDC",
     "You repay once\n510 USDC · 2%",
     other,
@@ -2890,7 +2893,10 @@ test("repay, late repay, claim and their payouts with the exact signed messages"
   await expectText("#status", "Claim confirmed.");
   assert.equal(await net.usdcOf(partner), claimed + 240n * COIN);
   // The deposit is not the lender's, so the lender is done.
-  await expectText("#maintenance", "Everything is paid out");
+  await expectText(
+    "#maintenance",
+    "Your part is done. The maker of the offer can still withdraw the deposit.",
+  );
   assert.equal(await p.locator("#maintenance button").count(), 0);
   await switchTo(primary);
   await press("Withdraw deposit");

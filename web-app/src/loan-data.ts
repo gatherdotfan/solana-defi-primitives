@@ -200,8 +200,9 @@ export type Outstanding = {
   items: Payout[];
   // The part that cannot work now, with the reason in simple words.
   blocked: Partial<Record<Op, string>>;
-  // The USDC receiver needs a new USDC account first.
+  // The USDC receiver needs a new USDC account first, at this cost for the sender.
   createFor?: Address;
+  createCost: bigint;
 };
 
 const troubles = {
@@ -222,7 +223,7 @@ export async function outstanding(
 ): Promise<Outstanding> {
   const items: Payout[] = [];
   const blocked: Outstanding["blocked"] = {};
-  if (!ended(l)) return { items, blocked };
+  if (!ended(l)) return { items, blocked, createCost: 0n };
   const usdc = endOf(l, USDC_COIN);
   const sol = endOf(l, SOL_COIN);
   const [rent, empty, accounts] = await Promise.all([
@@ -233,6 +234,7 @@ export async function outstanding(
   check(accounts.length === 2, "Payout status unavailable.");
   const target = tokenState(accounts[0], usdc.to);
   let createFor: Address | undefined;
+  let createCost = 0n;
   // USDC that arrives after the payout can be paid out again, to the same person.
   const open = custody.status !== "missing";
   if (open) {
@@ -248,8 +250,12 @@ export async function outstanding(
         (trouble(custody) ?? "cannot be read") +
         ". The USDC stays inside until that changes.";
     else if (custody.amount && target.status !== "ok") {
-      if (target.status === "missing") createFor = usdc.to;
-      else
+      if (target.status === "missing") {
+        createFor = usdc.to;
+        createCost =
+          (await rpc.reserve(TOKEN_SIZE)) -
+          safeLamports(accounts[0]?.lamports ?? 0);
+      } else
         blocked.payUsdc =
           "The receiver’s USDC account " +
           trouble(target) +
@@ -282,7 +288,7 @@ export async function outstanding(
     blocked.refund ??=
       "The deposit can only be withdrawn after the SOL has left the loan.";
   }
-  return { items, blocked, createFor };
+  return { items, blocked, createFor, createCost };
 }
 
 export async function newLoan(rpc: DevnetRpc, maker: Address, terms: Terms) {
@@ -329,6 +335,8 @@ export async function planLoan(
   const own = await ata(payer);
   let comfort: { coin: Asset; to: Address } | undefined;
   let payouts: Payout[] = [];
+  // The other side, when this wallet would pay for its missing USDC account.
+  let paysFor: Address | undefined;
 
   const token = async (owners: Address[]) => {
     const keys = await Promise.all(owners.map(ata));
@@ -498,6 +506,7 @@ export async function planLoan(
         if (item.op === "payUsdc" && createFor) {
           const [receiver] = await token([createFor]);
           await addAta(createFor, receiver.lamports);
+          if (createFor !== payer) paysFor = createFor;
         }
         instructions.push(
           item.op === "refund"
@@ -517,6 +526,7 @@ export async function planLoan(
     warnings,
     comfort,
     payouts,
+    paysFor,
     alone,
     custody: U,
     own,

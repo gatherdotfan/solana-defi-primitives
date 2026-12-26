@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -85,6 +85,7 @@ import {
   debit,
   loanConfirmation,
   loanMessage,
+  loanRow,
   refreshLoanDetail,
   reviewRows,
   type Screen,
@@ -1188,6 +1189,7 @@ test("each payout can be sent alone and the refund only after both", async () =>
       items: [],
       blocked: {},
       createFor: undefined,
+      createCost: 0n,
     },
   );
   for (const phase of ["Open", "Active"] as const) {
@@ -1633,6 +1635,197 @@ test("a stale answer never touches the page after the wallet or page changed", a
     refreshLoanDetail(screen(true), LEND_USDC.L),
     /document is not defined/,
   );
+});
+
+// Just enough of a page to draw a loan on.
+class Part {
+  children: any[] = [];
+  own = "";
+  dataset = {};
+  classList = { toggle() {}, add() {}, remove() {} };
+  onclick: () => void = () => {};
+  constructor(readonly tag: string) {}
+  append(...parts: any[]) {
+    this.children.push(...parts);
+  }
+  replaceChildren(...parts: any[]) {
+    this.children = parts;
+  }
+  setAttribute() {}
+  set textContent(value: string) {
+    this.own = value;
+    this.children = [];
+  }
+  get textContent(): string {
+    return [this.own, ...this.children.map((c) => c.textContent)].join(" ");
+  }
+  buttons(): Part[] {
+    return this.children.flatMap((c) =>
+      c.tag === "button" ? [c] : (c.buttons?.() ?? []),
+    );
+  }
+}
+function page(t: TestContext, rpc: DevnetRpc, wallet: string) {
+  const parts = new Map<string, Part>();
+  const make = (tag: string) => new Part(tag);
+  Object.assign(globalThis, {
+    document: {
+      createElement: make,
+      createTextNode: (textContent: string) => ({ textContent }),
+      getElementById(id: string) {
+        if (!parts.has(id)) parts.set(id, make("div"));
+        return parts.get(id);
+      },
+    },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "document"));
+  let plan: Plan | undefined;
+  let job: Promise<unknown> | undefined;
+  const screen = {
+    rpc,
+    wallet,
+    fresh: () => true,
+    rows() {},
+    connect() {},
+    clock: { watch() {} },
+    run: (work: () => Promise<unknown>) => (job = work()),
+    review: async (p: Plan) => (plan = p),
+  } as unknown as Screen;
+  return {
+    async draw(key: Address) {
+      parts.clear();
+      await refreshLoanDetail(screen, key);
+      return parts.get("maintenance")!;
+    },
+    async press(part: Part) {
+      plan = undefined;
+      part.onclick();
+      await job;
+      return plan as unknown as Plan;
+    },
+  };
+}
+
+test("every wallet can withdraw its own funds and is never asked for anything else", async (t) => {
+  const changes: [string, (net: Devnet, k: Kind) => void][] = [
+    ["nothing", () => {}],
+    ["the maker has no USDC account", (n) => n.accounts.delete(MAKER_USDC)],
+    ["the taker has no USDC account", (n) => n.accounts.delete(TAKER_USDC)],
+    [
+      "the USDC account of the taker is frozen",
+      (n) => n.accounts.set(TAKER_USDC, usdc(TAKER, 0n, 2)),
+    ],
+    [
+      "mistaken USDC",
+      (n, k) => {
+        const old = n.accounts.get(k.U);
+        const inside = old ? tokenState(old, k.L).amount : 0n;
+        n.accounts.set(k.U, usdc(k.L, inside + 1n));
+      },
+    ],
+    [
+      "mistaken SOL, and the taker has no USDC account",
+      (n, k) => {
+        n.accounts.get(k.L)!.lamports += 1e9;
+        n.accounts.delete(TAKER_USDC);
+      },
+    ],
+  ];
+  const paid = [
+    {},
+    { solOwed: 0n },
+    { usdcPaid: 1 },
+    { solOwed: 0n, usdcPaid: 1 },
+  ];
+  let paidForOther = 0;
+  for (const phase of FINAL)
+    for (const k of KINDS)
+      for (const [change, apply] of changes)
+        for (const sent of paid)
+          for (const wallet of [MAKER, TAKER, OTHER, ""]) {
+            const { net, rpc, read } = await world(k, phase, sent);
+            for (const owner of [MAKER, TAKER])
+              net.accounts.set(owner, raw(Buffer.alloc(0), SYSTEM, 10n ** 9n));
+            apply(net, k);
+            const at = [phase, k.name, change, Object.keys(sent), wallet].join(
+              ", ",
+            );
+            const { draw, press } = page(t, rpc, wallet);
+            const box = await draw(k.L);
+            const words = box.textContent;
+            const { loan, custody } = await readLoan(rpc, k.L);
+            const { items, blocked, createCost } = await outstanding(
+              rpc,
+              loan,
+              custody,
+            );
+            const real = items.filter((i) => i.amount);
+            const mine = real.filter((i) => i.to === wallet);
+            const buttons = box
+              .buttons()
+              .filter((b) => b.textContent.trim() !== "Connect wallet");
+            assert.equal(
+              /Everything is paid out/.test(words),
+              !real.length,
+              at,
+            );
+            if (!mine.length) assert.equal(buttons.length, 0, at);
+            const reached = new Set<Op>();
+            for (const b of buttons) {
+              const label = b.textContent.trim();
+              const plan = await press(b);
+              const own = plan.payouts.filter(
+                (p) => p.to === wallet && p.amount,
+              );
+              assert(own.length, at);
+              for (const p of own) reached.add(p.op);
+              const { title, note } = loanSummary(plan);
+              if (!label.startsWith("Withdraw only"))
+                assert.equal(title, label, at);
+              assert.doesNotMatch(title, /(\b\w+\b).* and \1/, at);
+              // Paying for the account of somebody else is only offered when it is worth it.
+              if (plan.paysFor) {
+                paidForOther++;
+                const deposit = own.find((p) => p.op === "refund")!;
+                assert(deposit.amount > createCost, at);
+                assert.match(words, /you also pay .* for a USDC account/, at);
+                assert.match(note, /You also pay for a USDC account/, at);
+              }
+            }
+            for (const { op } of mine)
+              if (!blocked[op] && !reached.has(op)) {
+                assert.equal(op, "refund", at);
+                assert.match(words, /Your deposit comes back when/, at);
+              }
+            if (!wallet) continue;
+            // The list cannot see mistaken USDC or broken accounts.
+            if (!["nothing", "the maker has no USDC account"].includes(change))
+              continue;
+            const row = loanRow(await read(), wallet, NOW, true, LOAN_RENT);
+            const hint = /Your funds are ready/.test(row.textContent!)
+              ? "funds"
+              : /withdraw your deposit/.test(row.textContent!)
+                ? "deposit"
+                : "";
+            const funds = mine.some((i) => i.op !== "refund");
+            const others = real.some((i) => i.to !== wallet);
+            assert.equal(
+              hint,
+              funds ? "funds" : mine.length && !others ? "deposit" : "",
+              at,
+            );
+          }
+  assert(paidForOther);
+});
+
+test("a wallet does not pay for an account that disappeared after the page was drawn", async (t) => {
+  const { net, rpc } = await world(BORROW_USDC, "Repaid");
+  const { draw, press } = page(t, rpc, MAKER);
+  const [button] = (await draw(BORROW_USDC.L)).buttons();
+  assert.equal(button.textContent.trim(), "Withdraw collateral and deposit");
+  assert.equal((await press(button)).paysFor, undefined);
+  net.accounts.delete(TAKER_USDC);
+  await assert.rejects(press(button), /The loan changed/);
 });
 
 // ------------------------------------------------------------ finding loans
@@ -2278,7 +2471,7 @@ test("dates, durations and the break-even price", () => {
 
 test("terms are listed in words and the harmful ones are pointed out", () => {
   const ok = LEND_USDC.terms;
-  assert.deepEqual(termsRows(ok), [
+  assert.deepEqual(termsRows(ok, "Active"), [
     ["Borrowed", "1000 USDC"],
     ["Collateral", "10 SOL"],
     ["Repay in one payment", "1050 USDC · 5% interest"],
@@ -2286,9 +2479,16 @@ test("terms are listed in words and the harmful ones are pointed out", () => {
     ["Lender pays a 1% fee", "10 USDC"],
     ["Loan equals collateral at", "1 SOL = 100.00 USDC"],
   ]);
+  // Nothing is borrowed before somebody accepts, but the fee is part of the offer.
+  for (const phase of [undefined, "Open"] as const) {
+    const rows = new Map(termsRows(ok, phase));
+    assert.equal(rows.get("Amount"), "1000 USDC");
+    assert.equal(rows.get("Lender pays a 1% fee"), "10 USDC");
+    assert(!rows.has("Borrowed"));
+  }
   // A cancelled offer never became a loan.
   assert.deepEqual(
-    termsRows(ok, false).map(([label]) => label),
+    termsRows(ok, "Cancelled").map(([label]) => label),
     [
       "Amount",
       "Collateral",
@@ -2348,7 +2548,10 @@ test("offer and accept summaries name the debit, the fee and what comes back", a
         );
         assert.match(summary.note, /Repayment is not guaranteed/);
       } else {
-        assert.equal(f.get(first), money(collateral, (1 - coin) as Asset));
+        assert.equal(
+          f.get("Collateral you lock now"),
+          money(collateral, (1 - coin) as Asset),
+        );
         assert.equal(
           f.get(
             plan === create ? "You receive when accepted" : "You receive now",
@@ -2360,6 +2563,10 @@ test("offer and accept summaries name the debit, the fee and what comes back", a
       }
       assert.equal(
         /Anyone can accept this offer/.test(summary.note),
+        plan === create,
+      );
+      assert.equal(
+        /half of the account rent comes back/.test(summary.note),
         plan === create,
       );
     }
@@ -2411,6 +2618,14 @@ test("third-party repayment discloses both parties and the exact debt", async ()
   assert.equal(own.title, "Repay loan");
   assert.equal(new Map(own.facts).get("Collateral returned later"), "10 SOL");
   assert.doesNotMatch(own.note, /somebody else/);
+  assert.match(own.note, /can be withdrawn in a separate step/);
+  // USDC collateral that is stuck cannot be withdrawn in a separate step.
+  const stuck = await world(BORROW_SOL, "Active");
+  stuck.net.accounts.set(MAKER_USDC, usdc(MAKER, 0n, 2));
+  const { note } = loanSummary(
+    await planLoan(stuck.rpc, "repay", MAKER, stuck.loan),
+  );
+  assert.match(note, /stays stuck.*You owe nothing after it\.$/);
 });
 
 test("repayments below the principal are displayed and payable unchanged", async () => {

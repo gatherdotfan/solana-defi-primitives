@@ -159,7 +159,7 @@ export async function reviewRows(plan: Plan) {
   if (l.lender) results.push(["Lender", l.lender]);
   if (op === "accept")
     results.push([t.side === "borrower" ? "Lender" : "Borrower", payer]);
-  results.push(...termsRows(t));
+  results.push(...termsRows(t, "phase" in l ? l.phase : undefined));
   if ("deadline" in l && l.phase === "Active")
     results.push(["Repayment deadline", date((l as Loan).deadline)]);
   if (op === "create")
@@ -217,7 +217,12 @@ export function debit(plan: Plan) {
 // If a payout in the same transaction made a repay or claim fail once, send
 // the next one alone.
 const sendAlone = new Set<string>();
-async function submit(s: Screen, op: Op, target: Loan | Target) {
+async function submit(
+  s: Screen,
+  op: Op,
+  target: Loan | Target,
+  agreed = false,
+) {
   const key = op + target.address;
   const plan = await planSafely(
     s.rpc,
@@ -230,6 +235,11 @@ async function submit(s: Screen, op: Op, target: Loan | Target) {
   check(
     op !== "finish" || plan.payouts.some((p) => p.to === s.wallet),
     "Nothing is left to withdraw here. Refresh the loan.",
+  );
+  // Nobody pays for the USDC account of somebody else without having been told.
+  check(
+    !plan.paysFor || agreed,
+    "The loan changed. Refresh the loan and try again.",
   );
   try {
     await s.review(plan, titles[op], await reviewRows(plan));
@@ -481,7 +491,7 @@ function waitsFor(l: Loan, wallet: string) {
     (!l.usdcPaid && !!usdc.amount && usdc.to === wallet)
   );
 }
-function loanRow(
+export function loanRow(
   l: Loan,
   wallet: string,
   now: bigint,
@@ -528,9 +538,9 @@ function loanRow(
     mine &&
     ended(l) &&
     !l.solOwed &&
-    (l.usdcPaid || !endOf(l, USDC_COIN).amount) &&
     l.maker === wallet &&
-    l.balance > rent
+    // Before the USDC payout, the USDC account of the loan still holds a deposit.
+    (l.usdcPaid ? l.balance > rent : !endOf(l, USDC_COIN).amount)
   )
     end.append(node("small", "You can withdraw your deposit"));
   if (l.phase === "Open" && termsWarnings(t).length)
@@ -694,7 +704,7 @@ export async function refreshLoanDetail(s: Screen, key: string) {
 function payouts(
   s: Screen,
   l: Loan,
-  { items, blocked, createFor }: Outstanding,
+  { items, blocked, createFor, createCost }: Outstanding,
 ) {
   const box = el("maintenance");
   box.replaceChildren();
@@ -704,21 +714,15 @@ function payouts(
   const others = paid.filter((i) => i.to !== s.wallet);
   const deposit = items.find((i) => i.op === "refund" && i.to === s.wallet);
   if (!mine.length && !deposit) {
-    if (!others.length) {
+    if (!others.length && !items.some((i) => i.op === "refund")) {
       box.append(node("p", "Everything is paid out", "cleanup-done"));
       return;
     }
     const party = roleOf(l, s.wallet).length ? "Your part is done. " : "";
-    box.append(
-      node(
-        "p",
-        party +
-          others
-            .map((i) => `${amount(i)} waits for ${receiver(l, i)}.`)
-            .join(" "),
-        "cleanup-wait",
-      ),
-    );
+    const waiting = others.length
+      ? others.map((i) => `${amount(i)} waits for ${receiver(l, i)}.`).join(" ")
+      : "The maker of the offer can still withdraw the deposit.";
+    box.append(node("p", party + waiting, "cleanup-wait"));
     if (!s.wallet)
       box.append(
         node("p", "Is it yours? Connect your wallet to withdraw it.", "hint"),
@@ -726,8 +730,8 @@ function payouts(
       );
     return;
   }
-  const withdraw = (label: string, op: Op, cls = "primary") =>
-    button(label, () => s.run(() => submit(s, op, l)), cls);
+  const withdraw = (label: string, op: Op, cls = "primary", agreed = false) =>
+    button(label, () => s.run(() => submit(s, op, l, agreed)), cls);
   const heading = node("div", "", "line");
   heading.append(node("h2", "Waiting for you"));
   box.append(heading);
@@ -743,6 +747,8 @@ function payouts(
   for (const item of mine) show(item);
   if (deposit) show(deposit);
   const ready = mine.filter((i) => !blocked[i.op]);
+  const later = () =>
+    `Your deposit comes back when ${receiver(l, others[0])} withdraws ${amount(others[0])}.`;
   // Nobody pays for the missing USDC account of somebody else.
   const costly = !!createFor && createFor !== s.wallet;
   if (ready.length) {
@@ -764,7 +770,11 @@ function payouts(
         costly ? ready[0].op : "finish",
       ),
     );
-    if (costly || items.filter((i) => !blocked[i.op]).length < 2) return;
+    if (costly) {
+      if (deposit && !blocked.refund) box.append(node("p", later(), "hint"));
+      return;
+    }
+    if (items.filter((i) => !blocked[i.op]).length < 2) return;
     const more = document.createElement("details");
     more.className = "fold";
     more.append(node("summary", "Having trouble?"));
@@ -778,15 +788,16 @@ function payouts(
       box.append(withdraw(titles.refund, "finish"));
       return;
     }
-    const to = receiver(l, others[0]);
+    // Mistaken SOL makes the deposit bigger. Then the account of the other side is worth its cost.
+    const worth = !costly || deposit.amount > createCost;
+    const how = costly
+      ? ` You can also withdraw it now. Then you also pay ${money(createCost, SOL_COIN)} for a USDC account, because ${receiver(l, others[0])} has none.`
+      : " You can also withdraw it now.";
     box.append(
-      node(
-        "p",
-        `Nothing left to pay. Your deposit comes back when ${to} withdraws ${amount(others[0])}.${costly ? "" : " You can also withdraw it now."}`,
-        "hint",
-      ),
+      node("p", "Nothing left to pay. " + later() + (worth ? how : ""), "hint"),
     );
-    if (!costly) box.append(withdraw(titles.refund, "finish", "secondary"));
+    if (worth)
+      box.append(withdraw(titles.refund, "finish", "secondary", costly));
   }
 }
 
@@ -842,7 +853,7 @@ function detail(
   s.rows("loan-facts", [
     ...((l.ended ? [["Ended", date(l.ended)]] : []) as Rows),
     ...((l.deadline ? [["Repayment deadline", date(l.deadline)]] : []) as Rows),
-    ...termsRows(t, l.phase !== "Cancelled"),
+    ...termsRows(t, l.phase),
   ]);
   el("loan-facts").classList.toggle("funded", l.phase === "Active");
   text(
