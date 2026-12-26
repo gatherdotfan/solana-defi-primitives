@@ -1,0 +1,12 @@
+# Only the crates and features that section 3 of the guide names: does the app code compile with them?
+[package]
+name = "client-new"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+solana-address = { version = "=2.10.0", default-features = false, features = ["copy", "curve25519", "decode"] }
+solana-instruction = "=4.0.0"
+
+[workspace]

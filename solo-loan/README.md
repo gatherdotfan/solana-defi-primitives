@@ -1,53 +1,47 @@
 # Solo Loan
 
-Fixed-term, collateral-backed loans using SOL and USDC.
+A small Solana program for a loan between two people: SOL against USDC.
 
-A borrower creates an offer specifying the amount to borrow, collateral, total
-repayment, funding deadline and repayment period. Offers can be public or reserved
-for a particular lender. Terms cannot be changed after creation.
+**Devnet only. Use test assets.** The program is still being tested, has had no completed external audit, and
+can still be changed on devnet. It is not approved for production use.
 
 ## How a loan works
 
-1. **Create an offer:** the borrower locks collateral.
-2. **Fund:** the lender sends the principal to the borrower and pays a 1%
-   origination fee on top, rounded up to the smallest asset unit. The repayment
-   period starts when funding succeeds.
-3. **Repay:** before maturity, the agreed repayment goes to the lender and the
-   collateral returns to the borrower.
-4. **If unpaid:** at or after maturity, a separate transaction can settle the loan
-   by sending the collateral to the lender.
+1. **Offer.** A borrower or a lender sets the amounts and the duration. The maker's side is locked at once: the
+   collateral of a borrower, or the loan amount and the fee of a lender.
+2. **Accept.** The first person to accept gets the offer. The borrower receives the loan amount and the time
+   starts. The lender pays a fee of 1% of the loan amount on top, rounded up.
+3. **Repay.** Anyone can repay, once and in full. This also works after the deadline, until the lender claims.
+4. **Claim.** From the deadline on, the lender can claim the collateral of an unpaid loan.
+5. **Pay out.** Repay, claim and cancel only decide who gets what. Separate payouts then send each coin. Anyone
+   can send them, but only to the fixed receivers. A last step returns most of the maker's deposit.
 
-Unfunded offers can be cancelled before the funding deadline or expired after it.
-Rent refunds and empty token-account cleanup are separate actions. A permanent
-receipt remains. The web app expresses interest for the full loan term, not as an
-annual rate, and shows the calculated repayment before signing.
+An offer has no expiry date and cannot be reserved for one person. It stays open until somebody accepts it or the
+maker cancels it. The loan account is never closed: it stays on the network as a permanent receipt.
 
-## Supported assets and important limits
+The program has no price oracle, no liquidation, no partial repayment and no extension. The known risks are listed
+in the [design](DESIGN-V2.md#accepted-risks). Never send SOL or USDC directly to a loan address: that does not
+repay a loan.
 
-SOL and USDC are supported as either principal or collateral, including same-asset
-loans. The deployed test program uses devnet USDC. There are no partial repayments,
-extensions, price feeds or automatic liquidations. Settlement requires a submitted
-transaction; reaching a deadline alone does not move funds.
+Other programs and multisigs can borrow and lend too. See the [developer guide](docs/INTEGRATION.md).
 
-Extra deposits do not change loan terms. Supported surplus goes to the fixed
-recovery treasury, not back to its sender. Arbitrary unsupported token mints may be
-unrecoverable. Issuer freezes and unavailable destination accounts can delay
-settlement. Review terms and destinations carefully.
+## What is in this folder
 
-## Status and use
+| Path | What |
+| --- | --- |
+| [DESIGN-V2.md](DESIGN-V2.md) | The rules, account lists, state layout, error codes and accepted risks |
+| [program](program) | The program: `lib.rs` (link to Solana), `actions.rs` (the actions), `logic.rs` (checks and layout) |
+| [docs/INTEGRATION.md](docs/INTEGRATION.md) | The guide for apps and other programs |
+| [VERIFICATION.md](VERIFICATION.md) | What was proved and tested, what was not, and how to repeat it |
+| [proof](proof) | The Lean proofs about the rules (`spec`) and about the Rust source (`code`) |
+| [tests](tests) | The tests of the compiled program |
+| [design-model](design-model) | A small model in Python that tries every order of calls |
+| [deployments/DEVNET.md](deployments/DEVNET.md) | The program on devnet |
 
-Use the Loans pages in the [web app](../web-app/README.md) with devnet test assets.
-The deployment retains upgrade authority and is not approved for production use.
-The Verify page provides the current source/executable comparison and authority
-status. Squads is supported by the program; proposal creation and execution are
-not available in the web app.
+The [web app](../web-app/README.md) uses this program on devnet.
 
-## Technical documentation
+## The previous version
 
-- [Specification and instruction format](SPEC.md)
-- [Verification scope and commands](VERIFICATION.md)
-- [Rust source](program/src/lib.rs)
-- [Network configuration](profiles/devnet.json)
-
-The existing model proofs and finite runtime tests do not establish full
-Rust-to-Lean, compiler or deployed-binary correctness.
+Until December 2026 this folder held another loan program with other rules. Its source is in the
+[history of this repository](https://github.com/gatherdotfan/solana-defi-primitives/tree/399b000/solo-loan). The web
+app no longer opens its loans.
