@@ -1,7 +1,7 @@
 # DeFi Primitives web app
 
-The website of DeFi Primitives. Its first product is peer-to-peer loans on Solana, SOL
-against USDC, secured by collateral. They use the program
+The website of DeFi Primitives. Its first product is peer-to-peer loans on Solana:
+USDC with SOL as collateral, or SOL with USDC as collateral. They use the program
 [Solo Loan](../solo-loan/README.md).
 
 **Devnet only. Use test assets.** The program can still be changed, and it has had
@@ -27,8 +27,8 @@ Squads proposal creation and execution are not available in this interface.
 
 ## How loans work
 
-- A loan is always SOL against devnet USDC. One coin is borrowed and the other is
-  the collateral. Loans with the same coin on both sides are not possible.
+- Either devnet USDC is borrowed with SOL as collateral, or SOL with devnet USDC as
+  collateral. Loans with the same coin on both sides are not possible.
 - A borrower or a lender makes the offer. The maker locks its side at once: the
   borrower locks the collateral, the lender locks the loan amount and the fee.
 - Anyone can accept an open offer, and the first one gets it. An offer cannot be

@@ -1,6 +1,6 @@
 # Solo Loan
 
-A small Solana program for a loan between two people: SOL against USDC.
+A small Solana program for a loan between two people: USDC with SOL as collateral, or SOL with USDC as collateral.
 
 **Devnet only. Use test assets.** The program is still being tested, has had no independent outside audit, and
 can still be changed on devnet. It is not approved for production use.

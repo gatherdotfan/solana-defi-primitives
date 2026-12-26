@@ -20,7 +20,7 @@ Contents
 
 ## 1. What the program does
 
-1. Two parties make one loan: SOL against USDC. One coin is borrowed, the other is the collateral.
+1. Two parties make one loan. Either USDC is borrowed with SOL as collateral, or SOL with USDC as collateral.
 2. A borrower or a lender makes an **offer**. The maker's side is locked at once.
 3. The first one to **accept** gets it. You cannot name a counterparty. Offers do not expire.
 4. At accept, the borrower gets the principal. The collateral stays in the loan.
