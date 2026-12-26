@@ -37,6 +37,7 @@ import {
   newLoan,
   outstanding,
   pays,
+  doubt,
   planSafely,
   readLoan,
   closesOnly,
@@ -561,7 +562,7 @@ export function loanRow(
 }
 function list(
   s: Screen,
-  { loans, now, rent, complete }: Awaited<ReturnType<typeof discover>>,
+  { loans, now, rent, complete, differ }: Awaited<ReturnType<typeof discover>>,
   mine: boolean,
 ) {
   const box = el("loan-list");
@@ -570,7 +571,11 @@ function list(
   box.hidden = false;
   if (!complete)
     el("loan-intro").append(
-      " One server did not answer. Some loans can be missing. Refresh to check again.",
+      " One server did not answer. Some loans can be missing or shown in an old state. Refresh to check again.",
+    );
+  if (differ)
+    el("loan-intro").append(
+      " The two servers do not agree on every loan. Refresh to check again.",
     );
   watchList(s, loans, now);
   const rows = new Map(
@@ -682,13 +687,11 @@ function watchList(s: Screen, loans: Loan[], now: bigint) {
     if (loan.phase === "Active") s.clock.watch(loan.deadline - now);
 }
 
-type Snapshot = Awaited<ReturnType<typeof readLoan>>;
 async function readAll(rpc: DevnetRpc, key: string) {
   const snapshot = await readLoan(rpc, address(key));
-  return {
-    ...snapshot,
-    rest: await outstanding(rpc, snapshot.loan, snapshot.custody),
-  };
+  const rest = await outstanding(rpc, snapshot.loan, snapshot.custody);
+  const second = await doubt(rpc, snapshot, rest.receiver);
+  return { ...snapshot, ...second, rest };
 }
 
 // Read the next view before touching any of the displayed financial state.
@@ -803,7 +806,7 @@ function payouts(
 
 function detail(
   s: Screen,
-  { loan: l, now, rest }: Snapshot & { rest: Outstanding },
+  { loan: l, now, rest, doubt }: Awaited<ReturnType<typeof readAll>>,
 ) {
   const { wallet } = s,
     { terms: t } = l;
@@ -869,6 +872,7 @@ function detail(
         .join(" and ") || (l.maker === wallet ? "Your offer" : "Loan actions"),
     ),
   );
+  if (doubt) actions.append(node("p", doubt, "loan-warning"));
   if (l.phase === "Active" && l.deadline > now) {
     const timer = node("div", "", "loan-countdown");
     const digits = node("strong", "");

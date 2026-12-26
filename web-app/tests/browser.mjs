@@ -2708,6 +2708,67 @@ test("wrong wallet, wallet change and a loan that changes before signing", async
   await done();
 });
 
+test("a first server that shows a false loan gets no signature", async (t) => {
+  const net = await funded();
+  const {
+    base,
+    click,
+    done,
+    expectText,
+    openLoan,
+    p,
+    press,
+    prompts,
+    shot,
+    switchTo,
+    visit,
+  } = await open(t, net);
+  const offer = await net.offer(primary, 1n, borrowSol);
+  const loan = await net.offer(primary, 2n, borrowSol);
+  await loan.accept(partner);
+  net.now += 8n * 86400n;
+  // The page shows other terms than the network has: 0.1 SOL more to repay.
+  const lie = ({ key }) => {
+    const account = net.get(key);
+    const data = Buffer.from(account.data);
+    data.writeBigUInt64LE(data.readBigUInt64LE(19) + SOL / 10n, 19);
+    net.lies.set(key, { ...account, data });
+  };
+  lie(offer);
+  lie(loan);
+  const refused = async (button) => {
+    await press(button);
+    await expectText("#status", "show different states of this loan");
+    assert(!(await p.isVisible("#review")));
+  };
+  await openLoan(offer.key, primary);
+  await expectText("#loan-actions", "Do not rely on this page");
+  await visit(base + "/loans/mine");
+  await expectText("#loan-intro", "The two servers do not agree");
+  await openLoan(offer.key, primary);
+  await refused("Cancel offer");
+  await openLoan(loan.key, partner);
+  await expectText("#loan-actions", "Do not rely on this page");
+  await refused("Claim collateral");
+  await shot("servers-disagree");
+  assert.equal(await prompts(), 0);
+  assert.equal(net.sends, 0);
+
+  // With the true loan the same claim goes on to its review.
+  net.lies.clear();
+  await click("#loan-refresh");
+  await expectText("#loan-refresh", "Refresh");
+  await expectText("#loan-actions", "You can claim 240 USDC now.");
+  assert(
+    !(await p.locator("#loan-actions").innerText()).includes("Do not rely"),
+  );
+  await press("Claim collateral");
+  await expectText("#review-title", "Claim collateral");
+  await click("#review button[value=cancel]");
+  await switchTo(primary);
+  await done();
+});
+
 test("repay, late repay, claim and their payouts with the exact signed messages", async (t) => {
   const net = await funded();
   const {
@@ -3092,7 +3153,6 @@ test("cancel, then payouts together or one at a time, and receipts", async (t) =
     openLoan,
     p,
     press,
-    prompts,
     shot,
     signs,
     switchTo,
@@ -3184,7 +3244,7 @@ test("cancel, then payouts together or one at a time, and receipts", async (t) =
   for (const value of [lender.key, LOAN, USDC, TREASURY, "Loan ID\n2"])
     assert(technical.includes(value), value + " in " + technical);
 
-  // USDC that arrives while the payout is under review needs a new review.
+  // USDC that arrives while the payout is under review is paid out as well.
   const third = await net.offer(primary, 3n, borrowSol);
   await third.cancel();
   await openLoan(third.key, primary);
@@ -3192,16 +3252,24 @@ test("cancel, then payouts together or one at a time, and receipts", async (t) =
   await visible("#review");
   const token = net.get(await ata(third.key)).data;
   token.writeBigUInt64LE(245n * COIN, 64);
-  const asks = await prompts();
-  await confirm();
-  await expectText("#status", "An amount, account or deposit changed.");
-  assert.equal(await prompts(), asks);
-  await press("Refresh details");
-  await expectText("#maintenance", "Your collateral · 245 USDC");
+  const before = await net.usdcOf(primary);
+  await signs(
+    primary,
+    ix.payUsdc(third.key, primary),
+    ix.refund(third.key, primary),
+  );
+  await expectText("#maintenance", "Everything is paid out");
+  assert.equal(await net.usdcOf(primary), before + 245n * COIN);
   // Somebody else sends the payouts first.
+  const fourth = await net.offer(primary, 4n, borrowSol);
+  await fourth.cancel();
+  await openLoan(fourth.key, primary);
   await press("Withdraw collateral and deposit");
   await visible("#review");
-  await net.act(ix.payUsdc(third.key, primary), ix.refund(third.key, primary));
+  await net.act(
+    ix.payUsdc(fourth.key, primary),
+    ix.refund(fourth.key, primary),
+  );
   const sent = net.sends;
   await confirm();
   await expectText("#status", "Nothing is left to withdraw here");

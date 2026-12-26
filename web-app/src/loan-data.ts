@@ -115,6 +115,7 @@ async function search(rpc: DevnetRpc, filters: unknown[]) {
   if (!main.rows && !other.rows) throw main.error;
   return {
     rows: [...(main.rows ?? []), ...(other === main ? [] : (other.rows ?? []))],
+    second: other === main ? [] : (other.rows ?? []),
     // Without a configured second server there is nothing to wait for.
     complete:
       !!main.rows && (!!other.rows || other.error instanceof BrowsingOnly),
@@ -156,7 +157,20 @@ export async function discover(rpc: DevnetRpc, wallet?: Address) {
         : l.phase === "Open"),
   ) as Loan[];
   // rent: what a finished receipt keeps. complete: every server has answered.
-  return { now, loans, rent, complete: found.every((f) => f.complete) };
+  return {
+    now,
+    loans,
+    rent,
+    complete: found.every((f) => f.complete),
+    // The second server knows another state of a loan of this wallet.
+    differ:
+      !!wallet &&
+      found.some((f) =>
+        f.second.some(
+          ([key, a]) => current[keys.indexOf(key)]?.data[0] !== a.data[0],
+        ),
+      ),
+  };
 }
 
 export function unchanged(previous: Target, current: Loan) {
@@ -182,19 +196,152 @@ export async function readLoan(rpc: DevnetRpc, key: Address) {
   const custody = await ata(key);
   const snapshot = await rpc.accounts([key, clock, custody]);
   check(snapshot.length === 3, "Loan status unavailable.");
+  const loan = await decodeLoan(key, snapshot[0]).catch(async (error) => {
+    // One server alone must not be able to hide a loan.
+    const found = await rpc.witness
+      ?.accounts([key])
+      .then(([account]) => decodeLoan(key, account))
+      .catch(() => undefined);
+    throw found ? Error(DISAGREE_PAGE) : error;
+  });
   return {
-    loan: await decodeLoan(key, snapshot[0]),
+    loan,
     now: decodeClock(snapshot[1]),
     custody: {
       ...tokenState(snapshot[2], key),
       lamports: safeLamports(snapshot[2]?.lamports ?? 0),
     },
+    // The bytes as they came, to compare them with the second server.
+    raw: snapshot[0],
   };
+}
+
+// A server that lies could show a false loan. The call of a cancel or a claim
+// names no terms, so the program cannot notice that, and a borrower who believes
+// a false state misses the deadline. So the second server is asked as well.
+type Shown = Awaited<ReturnType<typeof readLoan>>;
+const DISAGREE = "Two devnet servers show different states of ";
+const DISAGREE_PAGE =
+  DISAGREE + "this loan. Do not rely on this page. Refresh in a moment.";
+const NOT_SENT = ". Nothing was sent. Wait a moment, refresh and review again.";
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function secondLoan(witness: DevnetRpc, shown: Shown) {
+  const key = shown.loan.address;
+  const [loan, custody, time] = await witness.accounts([
+    key,
+    await ata(key),
+    clock,
+  ]);
+  const { raw } = shown;
+  const state = tokenState(custody, key);
+  const now = decodeClock(time);
+  // An ended loan pays out all it holds. Anybody can add to that at any time. So a
+  // reason for doubt is only more than the second server knows, or less than what
+  // the loan still owes.
+  const holds = ended(shown.loan);
+  const owed =
+    holds && !shown.loan.usdcPaid ? endOf(shown.loan, USDC_COIN).amount : 0n;
+  return {
+    now,
+    same:
+      !!raw &&
+      !!loan &&
+      raw.owner === loan.owner &&
+      raw.data[0] === loan.data[0] &&
+      state.status === shown.custody.status &&
+      // The second server was asked later, so its clock is not far behind.
+      shown.now <= now + 60n &&
+      (!holds ||
+        (raw.lamports <= loan.lamports &&
+          shown.custody.amount <= state.amount &&
+          (shown.custody.amount >= owed ||
+            shown.custody.amount === state.amount) &&
+          shown.custody.lamports <= safeLamports(custody?.lamports ?? 0))),
+  };
+}
+// Before anything is reviewed or signed both servers must hold the same loan.
+export async function confirmLoan(rpc: DevnetRpc, shown: Shown, pause = 1500) {
+  // A standalone client may plan without a second server. The app never does.
+  if (!rpc.witness) return;
+  // One server can be a moment behind the other.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await wait(pause);
+    if ((await secondLoan(rpc.witness, shown)).same) return;
+  }
+  throw Error(DISAGREE + "this loan" + NOT_SENT);
+}
+async function sameUsdc(
+  witness: DevnetRpc,
+  owners: Address[],
+  shown: TokenState[],
+) {
+  const second = await witness.accounts(await Promise.all(owners.map(ata)));
+  return shown.every(
+    (s, i) => s.status === tokenState(second[i], owners[i]).status,
+  );
+}
+// A false state of a USDC account would hide a warning or show a false one.
+export async function confirmUsdc(
+  rpc: DevnetRpc,
+  owners: Address[],
+  shown: TokenState[],
+  pause = 1500,
+) {
+  if (!rpc.witness) return;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await wait(pause);
+    if (await sameUsdc(rpc.witness, owners, shown)) return;
+  }
+  throw Error(DISAGREE + "a USDC account" + NOT_SENT);
+}
+// For the page. It is shown in any case, but with a warning if the second server
+// differs or is silent. The later clock counts, so that no deadline looks too far.
+export async function doubt(
+  rpc: DevnetRpc,
+  shown: Shown,
+  receiver?: Receiver,
+  pause = 1500,
+  patience = 5000,
+): Promise<{ now: bigint; doubt?: string }> {
+  const { now } = shown;
+  if (!rpc.witness) return { now };
+  const silent = {
+    now,
+    doubt:
+      "The second devnet server did not answer, so this page is not confirmed. Refresh before you rely on this state or a deadline.",
+  };
+  const { witness } = rpc;
+  const compare = async () => {
+    const [second, usdc] = await Promise.all([
+      secondLoan(witness, shown),
+      !receiver || sameUsdc(witness, [receiver.to], [receiver.state]),
+    ]);
+    return { now: second.now, same: second.same && usdc };
+  };
+  const ask = async () => {
+    try {
+      let second = await compare();
+      if (!second.same) {
+        await wait(pause);
+        second = await compare();
+      }
+      return {
+        now: second.now > now ? second.now : now,
+        doubt: second.same ? undefined : DISAGREE_PAGE,
+      };
+    } catch (error) {
+      // Without a configured second server there is nothing to compare.
+      return error instanceof BrowsingOnly ? { now } : silent;
+    }
+  };
+  return Promise.race([ask(), wait(patience).then(() => silent)]);
 }
 export type Custody = Awaited<ReturnType<typeof readLoan>>["custody"];
 export type Payout = { op: Op; coin: Asset; amount: bigint; to: Address };
 // The payout of an empty USDC account only closes it, so that the deposit can follow.
 export const closesOnly = (p: Payout) => p.op === "payUsdc" && !p.amount;
+// Who receives the USDC, and the state of that USDC account.
+type Receiver = { to: Address; state: TokenState };
 export type Outstanding = {
   // Everything that still has to be sent, in the order USDC, SOL, refund.
   items: Payout[];
@@ -203,6 +350,8 @@ export type Outstanding = {
   // The USDC receiver needs a new USDC account first, at this cost for the sender.
   createFor?: Address;
   createCost: bigint;
+  // Only if there is USDC to pay out.
+  receiver?: Receiver;
 };
 
 const troubles = {
@@ -288,7 +437,9 @@ export async function outstanding(
     blocked.refund ??=
       "The deposit can only be withdrawn after the SOL has left the loan.";
   }
-  return { items, blocked, createFor, createCost };
+  const receiver =
+    open && custody.amount ? { to: usdc.to, state: target } : undefined;
+  return { items, blocked, createFor, createCost, receiver };
 }
 
 export async function newLoan(rpc: DevnetRpc, maker: Address, terms: Terms) {
@@ -347,10 +498,12 @@ export async function planLoan(
       mint[44] === 6 && mint[45] === 1,
       "Unexpected devnet USDC mint configuration.",
     );
-    return owners.map((owner, i) => ({
+    const states = owners.map((owner, i) => ({
       ...tokenState(accounts[i + 1], owner),
       lamports: safeLamports(accounts[i + 1]?.lamports ?? 0),
     }));
+    await confirmUsdc(rpc, owners, states);
+    return states;
   };
   const addAta = async (owner: Address, lamports: bigint) => {
     const topUp = (await rpc.reserve(TOKEN_SIZE)) - lamports;
@@ -384,8 +537,10 @@ export async function planLoan(
     instructions.push(await createOffer(target));
   } else {
     check("phase" in target, "Open the loan first.");
-    const { loan, now, custody } = await readLoan(rpc, L);
+    const snapshot = await readLoan(rpc, L);
+    const { loan, now, custody } = snapshot;
     unchanged(target, loan);
+    await confirmLoan(rpc, snapshot);
     state = loan;
     if (op === "cancel" || op === "accept" || op === "repay" || op === "claim")
       check(
@@ -485,11 +640,12 @@ export async function planLoan(
       }
     } else {
       check(ended(loan), "This loan has not ended yet.");
-      const { items, blocked, createFor } = await outstanding(
+      const { items, blocked, createFor, receiver } = await outstanding(
         rpc,
         loan,
         custody,
       );
+      if (receiver) await confirmUsdc(rpc, [receiver.to], [receiver.state]);
       payouts = items.filter(
         (i) => (op === "finish" || i.op === op) && !blocked[i.op],
       );
@@ -535,7 +691,8 @@ export async function planLoan(
 export type Plan = Awaited<ReturnType<typeof planLoan>>;
 
 // Revalidate the exact reviewed plan immediately before requesting a signature.
-// A changed destination, warning or deposit needs new consent.
+// A changed destination or warning, a higher deposit or a smaller payout needs new
+// consent.
 export async function revalidatePlan(
   rpc: DevnetRpc,
   plan: Plan,
@@ -543,12 +700,16 @@ export async function revalidatePlan(
 ) {
   check(payer === plan.payer, "Wallet changed. Review again.");
   const current = await planLoan(rpc, plan.op, payer, plan.state, plan.alone);
-  const amounts = (p: Plan) =>
-    p.payouts.map((i) => [i.op, i.amount, i.to].join()).join(";");
+  // Anybody can send dust to an address. It makes a deposit cheaper or a payout
+  // bigger, and must not stop the action.
   check(
-    current.rent === plan.rent &&
+    current.rent <= plan.rent &&
       current.warnings.join() === plan.warnings.join() &&
-      amounts(current) === amounts(plan),
+      current.payouts.length === plan.payouts.length &&
+      current.payouts.every((now, i) => {
+        const { op, to, amount } = plan.payouts[i];
+        return now.op === op && now.to === to && now.amount >= amount;
+      }),
     "An amount, account or deposit changed. Refresh and review again.",
   );
   check(
