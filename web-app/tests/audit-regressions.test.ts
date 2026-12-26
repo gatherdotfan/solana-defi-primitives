@@ -1,6 +1,5 @@
 import * as evidence from "../src/loan-evidence-panel";
-import * as chainIndex from "../src/chain-index";
-/** Regression tests for the three findings from audit round 1.
+/** Regression tests for sending, recovery and stale answers.
  * No network calls, real wallet extensions, or transactions are sent.
  */
 import assert from "node:assert/strict";
@@ -28,8 +27,7 @@ import * as loanData from "../src/loan-data";
 import * as routes from "../src/routes";
 import * as display from "../src/display";
 import * as reviewModule from "../src/review";
-import * as vaultIdModule from "../src/vault-id";
-import * as vault from "../src/vault";
+import * as solana from "../src/solana";
 import * as rpcModule from "../src/rpc";
 import * as walletSessionModule from "../src/wallet-session";
 import * as walletModule from "../src/wallet";
@@ -75,15 +73,14 @@ class Element {
 function ui(
   mockRpc: Partial<rpcModule.DevnetRpc> = {},
   saved = new Map<string, string>(),
+  screen: Partial<typeof loanScreen> = {},
 ) {
   const elements = new Map<string, Element>();
   const get = (id: string) => {
     if (!elements.has(id))
       elements.set(
         id,
-        new Element(
-          ["wallet", "account", "backup"].includes(id) ? "select" : "div",
-        ),
+        new Element(["wallet", "account"].includes(id) ? "select" : "div"),
       );
     return elements.get(id)!;
   };
@@ -141,8 +138,7 @@ function ui(
       if (name === "./wallet-session") return walletSessionModule;
       if (name === "./loan-clock") return loanClock;
       if (name === "./loan-evidence-panel") return evidence;
-      if (name === "./chain-index") return chainIndex;
-      if (name === "./loan-screen") return loanScreen;
+      if (name === "./loan-screen") return { ...loanScreen, ...screen };
       if (name === "./loan-wire") return loanWire;
       if (name === "./loan-data") return loanData;
       if (name === "./routes") return routes;
@@ -150,8 +146,7 @@ function ui(
       if (name === "./review") return reviewModule;
       if (name === "./coordination") return coordinationModule;
       if (name === "./pending") return pendingModule;
-      if (name === "./vault-id") return vaultIdModule;
-      if (name === "./vault") return vault;
+      if (name === "./solana") return solana;
       if (name === "./rpc")
         return {
           ...rpcModule,
@@ -193,15 +188,15 @@ function ui(
   };
 }
 
-test("SVW-01: an accepted send followed by an RPC polling error preserves the signature", async () => {
+test("an accepted send followed by an RPC polling error preserves the signature", async () => {
   const payer = await generateKeyPairSigner();
   const tx = await signTransaction(
     [payer.keyPair],
     compileTransaction(
       appendTransactionMessageInstructions(
-        [vault.transferInstruction(payer.address, vault.PROGRAM, 1n)],
+        [await loanWire.createAta(payer.address, payer.address)],
         setTransactionMessageLifetimeUsingBlockhash(
-          { blockhash: blockhash(vault.SYSTEM), lastValidBlockHeight: 100n },
+          { blockhash: blockhash(solana.SYSTEM), lastValidBlockHeight: 100n },
           setTransactionMessageFeePayer(
             payer.address,
             createTransactionMessage({ version: 0 }),
@@ -256,59 +251,64 @@ test("SVW-01: an accepted send followed by an RPC polling error preserves the si
     /Storage unavailable/,
   );
   assert.equal(submitted, false);
+  // The last check before the send, and the simulation of the signed transaction.
+  await assert.rejects(
+    rpc.send(tx, 100, undefined, undefined, undefined, () => {
+      throw new Error("Wallet changed");
+    }),
+    /Submission could not be confirmed/,
+  );
+  assert.equal(submitted, false);
+  rpc.simulate = async () => ({ err: "AccountNotFound", logs: [] });
+  await assert.rejects(rpc.send(tx, 100), /Submission could not be confirmed/);
+  assert.equal(submitted, false);
+  // A provider that answers with another signature is not believed.
+  rpc.simulate = async () => ({ err: null, logs: [] });
+  rpc.call = async <T>() => "1".repeat(64) as T;
+  await assert.rejects(rpc.send(tx, 100), (error: Error) => {
+    assert.match(error.message, /Submission could not be confirmed/);
+    assert(error.message.includes(signature));
+    return true;
+  });
 });
 
-test("SVW-02: changing the address while load is pending discards the stale result", async () => {
-  const a = address("9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c");
-  const b = address("TNsrASQzSg5fCPeheYDPfce2fbXT5jjTuAZFqHepQMZ");
-  let complete!: (value: unknown) => void;
-  const app = ui({
-    vault: (() =>
-      new Promise<unknown>((resolve) => {
-        complete = resolve;
-      })) as rpcModule.DevnetRpc["vault"],
-    reserve: async () => 10n,
+const a = address("9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c");
+const b = address("TNsrASQzSg5fCPeheYDPfce2fbXT5jjTuAZFqHepQMZ");
+// Loan reads that the test finishes by hand. Like the real page, a stale one changes nothing.
+function slowLoans() {
+  const finish = new Map<string, () => void>();
+  const app = ui({}, undefined, {
+    refreshLoanDetail: async (s, key) => {
+      await new Promise<void>((resolve) => finish.set(key, resolve));
+      if (s.fresh()) app.get("phase").textContent = "Phase of " + key;
+    },
   });
-  app.run(`route={page:"details",address:"${a}"}`);
-  const loading = app.run("loadVault()");
-  app.run(`invalidate(); route={page:"details",address:"${b}"}`);
-  assert.equal(app.run("loaded"), undefined);
-  complete({
-    address: a,
-    recipient: vault.PROGRAM,
-    primary: vault.SYSTEM,
-    id: 1n,
-    bump: 255,
-    balance: 100n,
-  });
-  await loading;
+  return { app, finish };
+}
+
+test("changing the loan while a read is pending discards the stale result", async () => {
+  const { app, finish } = slowLoans();
+  app.run(`route={page:"loan",address:"${a}"}`);
+  const reading = app.run('refreshDetails("manual")');
+  app.run(`invalidate(); route={page:"loan",address:"${b}"}`);
+  finish.get(a)!();
+  assert.equal(await reading, false);
   assert.equal(app.run("route.address"), b);
-  assert.equal(app.run("loaded"), undefined);
-  assert.equal(app.get("vault-info").hidden, true);
+  assert.equal(app.get("phase").textContent, "");
 });
 
-test("SVW-03: disconnected backup stays selected and blocks creation until explicit removal", () => {
-  const app = ui();
-  app.run(
-    `connections = [{address:'primary', wallet:{name:'Phantom'}}, {address:'backup', wallet:{name:'Backpack'}}]; renderAccounts();`,
-  );
-  app.get("backup").value = "backup";
-  app.get("backup").onchange!();
-  app.run(
-    `connections = connections.filter(c => c.address !== 'backup'); renderAccounts();`,
-  );
-  assert.equal(app.get("backup").value, "backup");
-  assert.match(
-    app.get("backup").selectedOptions[0].textContent,
-    /Disconnected/,
-  );
-  assert.throws(
-    () => app.run("selectedBackup()"),
-    /Reconnect the selected backup/,
-  );
-  app.get("backup").value = "";
-  app.get("backup").onchange!();
-  assert.equal(app.run("selectedBackup()"), undefined);
+test("the newer read wins even when the older one finishes last", async () => {
+  const { app, finish } = slowLoans();
+  app.run(`route={page:"loan",address:"${a}"}`);
+  const old = app.run('refreshDetails("manual")');
+  app.run(`invalidate(); route={page:"loan",address:"${b}"}`);
+  const current = app.run('refreshDetails("manual")');
+  finish.get(b)!();
+  assert.equal(await current, true);
+  finish.get(a)!();
+  assert.equal(await old, false);
+  assert.equal(app.get("phase").textContent, "Phase of " + b);
+  assert.equal(app.get("loan-refresh").textContent, "Refresh");
 });
 
 test("Boundary: a registered provider can self-identify as Phantom; metadata is not authentication", async () => {
@@ -336,19 +336,19 @@ test("Boundary: a registered provider can self-identify as Phantom; metadata is 
   }
 });
 
-test("SVW-01: pending record survives reload, blocks new sends, and clears only its own signature", async () => {
+test("pending record survives reload, blocks new sends, and clears only its own signature", async () => {
   const app = ui();
   const record = {
     signature: "1".repeat(64),
     lastValidBlockHeight: 100,
-    summary: "DEPOSIT 0.001 SOL",
+    summary: "Repay loan",
   };
   app.context.record = record;
   app.run("savePending(localStorage, record); showPending();");
   const reloaded = ui({}, app.saved);
   assert.equal(reloaded.get("check-pending").hidden, false);
   await assert.rejects(
-    () => reloaded.run('transact([], [], "new operation")'),
+    () => reloaded.run('transact({}, {}, "new operation", [], contextVersion)'),
     /previous transaction is unresolved/,
   );
   assert.equal(app.get("check-pending").hidden, false);
@@ -358,7 +358,7 @@ test("SVW-01: pending record survives reload, blocks new sends, and clears only 
     record.signature,
   );
   await assert.rejects(
-    () => app.run('transact([], [], "new operation")'),
+    () => app.run('transact({}, {}, "new operation", [], contextVersion)'),
     /previous transaction is unresolved/,
   );
   app.run('clearPending(localStorage, "different");');
@@ -371,14 +371,14 @@ test("SVW-01: pending record survives reload, blocks new sends, and clears only 
   assert.equal(app.get("check-pending").hidden, true);
 });
 
-test("SVW-01: confirmation, failure and expiry are distinguished, including a history recheck", async () => {
+test("confirmation, failure and expiry are distinguished, including a history recheck", async () => {
   const witness = new rpcModule.DevnetRpc("witness");
   const rpc = new rpcModule.DevnetRpc("primary", witness);
   const ok = { confirmationStatus: "finalized", slot: 100, err: null };
   const failure = { ...ok, err: { InstructionError: [0, "error"] } };
   const set = (p: rpcModule.DevnetRpc, ...statuses: unknown[]) => {
     p.call = async <T>(method: string, params: unknown[] = []) => {
-      if (method === "getGenesisHash") return vault.GENESIS as T;
+      if (method === "getGenesisHash") return solana.GENESIS as T;
       if (method === "getSignatureStatuses") {
         assert.deepEqual(params, [
           ["signature"],
@@ -416,7 +416,7 @@ test("SVW-01: confirmation, failure and expiry are distinguished, including a hi
     assert.equal(
       await rpc.transactionStatus("signature", 100, {
         slot: 80,
-        hash: vault.SYSTEM,
+        hash: solana.SYSTEM,
       }),
       expected,
     );
@@ -431,7 +431,7 @@ test("SVW-01: confirmation, failure and expiry are distinguished, including a hi
     assert.equal(
       await rpc.transactionStatus("signature", 100, {
         slot: 80,
-        hash: vault.SYSTEM,
+        hash: solana.SYSTEM,
       }),
       expected,
     );
@@ -448,7 +448,7 @@ test("SVW-01: confirmation, failure and expiry are distinguished, including a hi
   assert.equal(
     await rpc.transactionStatus("signature", 101, {
       slot: 80,
-      hash: vault.SYSTEM,
+      hash: solana.SYSTEM,
     }),
     "pending",
     "expiry equality",
@@ -458,7 +458,7 @@ test("SVW-01: confirmation, failure and expiry are distinguished, including a hi
   assert.equal(
     await rpc.transactionStatus("signature", 100, {
       slot: 9,
-      hash: vault.SYSTEM,
+      hash: solana.SYSTEM,
     }),
     "pending",
     "history truncated",
@@ -479,7 +479,7 @@ test("agreed finalized slots set a monotonic lower bound on account and balance 
       method: string,
       params: unknown[] = [],
     ) => {
-      if (method === "getGenesisHash") return vault.GENESIS as T;
+      if (method === "getGenesisHash") return solana.GENESIS as T;
       if (method === "getSignatureStatuses")
         return {
           context: { slot: 110 },
@@ -493,123 +493,24 @@ test("agreed finalized slots set a monotonic lower bound on account and balance 
     };
     await rpc.transactionStatus("a", 10);
     if (confirmationStatus === "finalized") expected = 95;
-    await rpc.account(vault.PROGRAM);
-    await rpc.accounts([vault.PROGRAM]);
+    await rpc.account(loanWire.LOAN);
+    await rpc.accounts([loanWire.LOAN]);
   }
 });
 
-test("SVW-02: newer load wins even when the older request completes last", async () => {
-  const a = address("9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c");
-  const b = address("TNsrASQzSg5fCPeheYDPfce2fbXT5jjTuAZFqHepQMZ");
-  const resolvers = new Map<string, (value: unknown) => void>();
-  const app = ui({
-    vault: ((key: string) =>
-      new Promise<unknown>((resolve) =>
-        resolvers.set(key, resolve),
-      )) as rpcModule.DevnetRpc["vault"],
-    reserve: async () => 10n,
-  });
-  const state = (key: string) => ({
-    address: key,
-    recipient: vault.PROGRAM,
-    primary: vault.SYSTEM,
-    id: 1n,
-    bump: 255,
-    balance: 100n,
-  });
-  app.run(`route={page:"details",address:"${a}"}`);
-  const old = app.run("loadVault()");
-  app.run(`invalidate(); route={page:"details",address:"${b}"}`);
-  const current = app.run("loadVault()");
-  resolvers.get(b)!(state(b));
-  await current;
-  resolvers.get(a)!(state(a));
-  await old;
-  assert.equal(app.run("loaded.address"), b);
-  assert.equal(app.get("vault-info").hidden, false);
-});
-
-test("SVW-03: reconnecting the chosen backup restores it without changing the choice", () => {
-  const app = ui();
-  app.run(
-    `connections = [{address:'primary', wallet:{name:'Phantom'}}, {address:'backup', wallet:{name:'Backpack'}}]; renderAccounts();`,
-  );
-  app.get("backup").value = "backup";
-  app.get("backup").onchange!();
-  app.run(`connections = connections.slice(0,1); renderAccounts();`);
-  assert.throws(() => app.run("selectedBackup()"), /Reconnect/);
-  app.run(
-    `connections.push({address:'backup',wallet:{name:'Backpack'}}); renderAccounts();`,
-  );
-  assert.equal(app.run("selectedBackup().address"), "backup");
-  assert.equal(app.get("backup").value, "backup");
-});
-
-test("SVW-01: balance refresh failure preserves the confirmed outcome", async () => {
-  const app = ui({
-    reserve: async () => 10n,
-    vault: async () => {
+test("a failed reading after a confirmed transaction never hides the confirmation", async () => {
+  const app = ui({}, undefined, {
+    refreshLoanDetail: async () => {
       throw new Error("HTTP 503");
     },
   });
-  app.run(
-    'route={page:"details",address:"9ZXhtTro69UnsfRMPCh7YHdGFxW2gCagHsB4ZMp3aA5c"}',
-  );
+  app.run(`route={page:"loan",address:"${a}"}`);
   assert.equal(await app.run('refreshDetails("confirmed")'), false);
   assert.match(app.get("status").textContent, /Transaction confirmed/);
   assert.match(app.get("status").textContent, /Do not repeat/);
 });
 
-test("vault listing discards responses after the lookup wallet changes", async () => {
-  let resolve!: (value: never[]) => void;
-  const app = ui({
-    myVaults: () =>
-      new Promise((r) => {
-        resolve = r;
-      }),
-    reserve: async () => 1n,
-  });
-  app.run(`route={page:"list",wallet:"${vault.PROGRAM}"}`);
-  const pending = app.run("refreshVaultList()");
-  await new Promise((resolve) => setImmediate(resolve)); // Wait for direct fallback to start.
-  app.run('navigate("/vaults")');
-  resolve([]);
-  await pending;
-  assert.equal(app.get("welcome").hidden, false);
-  assert.equal(app.get("results").hidden, true);
-  assert.equal(app.get("vault-list").children.length, 0);
-});
-
-test("confirmed creation opens My vaults for the creating wallet and survives discovery failure", async () => {
-  const app = ui({
-    myVaults: async () => {
-      throw new Error("RPC unavailable");
-    },
-    reserve: async () => 1n,
-  });
-  app.run('history.pushState(null,"","/vaults/new")');
-  await app.run(`showCreatedVault("${vault.PROGRAM}", "${vault.SYSTEM}")`);
-  assert.equal(app.get("list-panel").hidden, false);
-  assert.equal(app.get("create-panel").hidden, true);
-  assert.equal(app.get("manage-panel").hidden, true);
-  assert.equal(app.run("location.pathname"), "/vaults");
-  assert.equal(
-    app.get("view-wallet").children[0].children[0].textContent,
-    vault.PROGRAM,
-  );
-  assert.equal(app.get("created").hidden, false);
-  assert.match(
-    app.get("creation-confirmation").textContent,
-    /Vault created successfully/,
-  );
-  assert.match(app.get("list-status").textContent, /Creation confirmed/);
-  assert.match(
-    app.get("list-status").textContent,
-    /Only the list refresh failed/,
-  );
-});
-
-test("recovered creation returns to its vault without treating a disconnected wallet as active", async () => {
+test("a recovered offer opens its loan without treating a disconnected wallet as active", async () => {
   const saved = new Map<string, string>();
   pendingModule.savePending(
     {
@@ -619,28 +520,20 @@ test("recovered creation returns to its vault without treating a disconnected wa
     {
       signature: "1".repeat(64),
       lastValidBlockHeight: 42,
-      summary:
-        "Review creation\nPrimary: " +
-        vault.PROGRAM +
-        "\nVault: " +
-        vault.SYSTEM,
+      summary: "Create loan offer\nLoan: " + a,
     },
   );
-  const app = ui(
-    {
-      assertNetwork: async () => {},
-      transactionStatus: async () => "confirmed",
-      myVaults: async () => [],
-      reserve: async () => 10n,
-    },
-    saved,
-  );
-  app.run('navigate("/vaults/new")');
+  const opened: unknown[] = [];
+  const app = ui({ transactionStatus: async () => "confirmed" }, saved, {
+    showLoans: async (route) => void opened.push(route),
+    refreshLoanDetail: async (_, key) => void opened.push(key),
+  });
+  app.run('navigate("/loans/new")');
   app.get("check-pending").onclick!();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(app.run("location.pathname"), "/vaults");
-  assert.equal(app.get("created").hidden, false);
+  assert.equal(app.run("location.pathname"), "/loans/" + a);
+  assert.equal(opened.at(-1), a);
   assert.equal(app.run("account()"), "");
-  assert.match(app.get("view-label").textContent, /read only/);
+  assert.match(app.get("status").textContent, /Loan offer created/);
   assert.equal(saved.size, 0);
 });

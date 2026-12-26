@@ -1,8 +1,8 @@
 import type { VerifiedLifetime } from "./rpc";
 import { blockhash, signature as validateSignature } from "@solana/kit";
-import { PROGRAM } from "./vault";
+import { LOAN } from "./loan-wire";
 
-export const PENDING_KEY = `solo-vault:devnet:${PROGRAM}:pending`;
+export const PENDING_KEY = `solo-loan:devnet:${LOAN}:pending`;
 export type PendingTransaction = {
   signature: string;
   lastValidBlockHeight: number;

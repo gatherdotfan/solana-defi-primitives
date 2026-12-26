@@ -101,7 +101,7 @@ test("authorization order never overrides a manual selection", () => {
   assert.equal(accounts.active, undefined);
 });
 
-test("adding a backup or receiving inactive events never changes the active provider", () => {
+test("adding a second wallet or receiving inactive events never changes the active provider", () => {
   const { wallet, account } = fixture();
   const accounts = new WalletAccounts();
   const a = { wallet, account, address: address(key) };

@@ -1,11 +1,8 @@
-import { address } from "@solana/kit";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { IncomingMessage } from "node:http";
-import type { Sql } from "postgres";
-import { indexHandler } from "../scripts/chain/http";
 import { DevnetRpc } from "../src/rpc";
-import { GENESIS, PROGRAM, SYSTEM, transferInstruction } from "../src/vault";
+import { GENESIS, SYSTEM } from "../src/solana";
+import { LOAN, TREASURY, createAta } from "../src/loan-wire";
 import { readPending, savePending } from "../src/pending";
 
 test("both providers must recognize the compiled message lifetime, at or above its issuing slot", async () => {
@@ -40,9 +37,12 @@ test("both providers must recognize the compiled message lifetime, at or above i
       }
       throw Error(method);
     };
-  const prepared = await rpc.prepare(PROGRAM, [
-    transferInstruction(PROGRAM, address(GENESIS), 1n),
-  ]);
+  const prepared = await rpc.prepare(
+    TREASURY,
+    [await createAta(TREASURY, TREASURY)],
+    0,
+    LOAN,
+  );
   await rpc.verifyLifetime(prepared);
   assert.deepEqual(checks.sort(), [0, 1]);
   for (const i of [0, 1]) {
@@ -56,7 +56,7 @@ test("both providers must recognize the compiled message lifetime, at or above i
   genesis = "different";
   await assert.rejects(rpc.verifyLifetime(prepared), /not Solana devnet/);
   await assert.rejects(
-    rpc.verifyLifetime({ ...prepared, lifetime: { slot: 50, hash: PROGRAM } }),
+    rpc.verifyLifetime({ ...prepared, lifetime: { slot: 50, hash: LOAN } }),
     /lifetime changed/,
   );
   for (const single of [
@@ -140,7 +140,7 @@ test("new pending records keep the reviewed hash and slot, malformed metadata ca
   const record = {
     signature: "1".repeat(64),
     lastValidBlockHeight: 100,
-    summary: "Review deposit",
+    summary: "Accept offer",
     lifetime: { slot: 55, hash: SYSTEM },
   };
   savePending(storage, record);
@@ -156,35 +156,6 @@ test("new pending records keep the reviewed hash and slot, malformed metadata ca
   }
 });
 
-test("hook authentication precedes request body and database access, including duplicate metadata", async () => {
-  let touched = false;
-  const db = (() => {
-    touched = true;
-    throw Error("unexpected query");
-  }) as unknown as Sql;
-  const secret = "fixture".repeat(6);
-  const handler = indexHandler(db, { secret, db });
-  const url = new URL("https://example.invalid/hooks/helius");
-  for (const authorization of [
-    undefined,
-    ["x".repeat(secret.length)],
-    [secret, secret],
-  ]) {
-    const req = {
-      method: "POST",
-      headers: {},
-      headersDistinct: { authorization },
-      iterator() {
-        touched = true;
-        throw Error("unexpected body read");
-      },
-    } as unknown as IncomingMessage;
-    assert.equal(handler.authorizeHook?.(req, url), false);
-    assert.deepEqual(await handler(req, url), [403, {}]);
-    assert.equal(touched, false);
-  }
-});
-
 test("preparation distinguishes a disabled verifier from transport failures and wrong genesis", async (t) => {
   const rpc = new DevnetRpc("/rpc", new DevnetRpc("/witness"));
   let reply: () => Response;
@@ -195,7 +166,7 @@ test("preparation distinguishes a disabled verifier from transport failures and 
   const marked = { "X-Solo-Verification": "unconfigured" };
   reply = () => new Response("fixture", { status: 503, headers: marked });
   await assert.rejects(
-    rpc.prepare(PROGRAM, []),
+    rpc.prepare(TREASURY, [], 0, LOAN),
     /Browsing only.*not configured.*Signing is disabled/,
   );
   for (const response of [
@@ -208,7 +179,7 @@ test("preparation distinguishes a disabled verifier from transport failures and 
   ]) {
     reply = response;
     await assert.rejects(
-      rpc.prepare(PROGRAM, []),
+      rpc.prepare(TREASURY, [], 0, LOAN),
       (error: Error) =>
         error.message.includes("unavailable right now") &&
         !/fixture|not configured|Browsing only/.test(error.message),
@@ -219,5 +190,5 @@ test("preparation distinguishes a disabled verifier from transport failures and 
       { jsonrpc: "2.0", id: 1, result: "wrong" },
       { headers: marked },
     );
-  await assert.rejects(rpc.prepare(PROGRAM, []), /not Solana devnet/);
+  await assert.rejects(rpc.prepare(TREASURY, [], 0, LOAN), /not Solana devnet/);
 });

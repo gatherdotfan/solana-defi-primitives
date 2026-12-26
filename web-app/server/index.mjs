@@ -35,10 +35,9 @@ function clientIdentity(peers) {
 }
 
 const GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+const LOAN = "8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K";
 const METHODS = new Set([
   "getGenesisHash",
-  "getSignaturesForAddress",
-  "getTransaction",
   "getFeeForMessage",
   "getAccountInfo",
   "getMultipleAccounts",
@@ -55,9 +54,11 @@ const METHODS = new Set([
 ]);
 const key = (v) =>
   typeof v === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
-// The witness has no broadcast, simulation, discovery or arbitrary URL API.
+// The witness has no broadcast, simulation or arbitrary URL API. Its only search
+// is the fixed list of loans, because one server alone can miss some.
 function witnessRead(method, params) {
   const [first, options] = params;
+  if (method === "getProgramAccounts") return permitted(method, params);
   if (method === "getGenesisHash" || method === "getFirstAvailableBlock")
     return params.length === 0;
   if (
@@ -99,24 +100,6 @@ function witnessRead(method, params) {
 }
 function permitted(method, params) {
   const [id, opts] = params;
-  if (method === "getSignaturesForAddress")
-    return (
-      params.length === 2 &&
-      key(id) &&
-      opts?.limit === 50 &&
-      opts.commitment === "finalized" &&
-      Object.keys(opts).length === 2
-    );
-  if (method === "getTransaction")
-    return (
-      params.length === 2 &&
-      typeof id === "string" &&
-      /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(id) &&
-      opts?.encoding === "json" &&
-      opts.commitment === "finalized" &&
-      opts.maxSupportedTransactionVersion === 1 &&
-      Object.keys(opts).length === 3
-    );
   if (method === "getFeeForMessage")
     return (
       params.length === 2 &&
@@ -128,32 +111,23 @@ function permitted(method, params) {
   if (method !== "getProgramAccounts") return true;
   const f = opts?.filters;
   if (
+    id !== LOAN ||
     params.length !== 2 ||
     opts?.encoding !== "base64" ||
     opts.commitment !== "confirmed" ||
     Object.keys(opts).length !== 3 ||
-    !Array.isArray(f)
+    !Array.isArray(f) ||
+    f.length !== 2 ||
+    f[0]?.dataSize !== 129
   )
     return false;
-  const size = f[0]?.dataSize,
-    m = f[1]?.memcmp;
-  const wallet = f.length === 2 && key(m?.bytes);
-  if (id === "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw")
-    return wallet && size === 115 && [10, 42, 74].includes(m.offset);
-  if (id !== "62DQiA9GMgbBFTztCxdq82szSbdyUzy8skaaABa4fqFV") return false;
-  if (wallet)
-    return (
-      m.bytes !== "11111111111111111111111111111111" &&
-      (([224, 144].includes(size) && [16, 48].includes(m.offset)) ||
-        (size === 224 && m.offset === 160))
-    );
+  const m = f[1]?.memcmp;
+  // All open offers (phase 1), or the loans of one wallet.
+  if (m?.offset === 0) return m.bytes === "2";
   return (
-    f.length === 3 &&
-    size === 224 &&
-    m?.offset === 9 &&
-    m.bytes === "1" &&
-    f[2]?.memcmp?.offset === 160 &&
-    f[2].memcmp.bytes === "11111111111111111111111111111111"
+    key(m?.bytes) &&
+    m.bytes !== "11111111111111111111111111111111" &&
+    [47, 79].includes(m.offset)
   );
 }
 const CSP =
@@ -210,15 +184,12 @@ async function boundedJson(response, limit) {
 }
 
 export function createAppServer({
-  index,
   dist = resolve(import.meta.dirname, "../dist"),
   appOrigin = "http://127.0.0.1:4175",
   rpcUrl = "https://api.devnet.solana.com",
   fetchImpl = fetch,
   log = console.log,
   trustedIngress,
-  hookLimit = 180,
-  maxConcurrentHooks = 3,
   rateLimit = 180,
   maxResponseBytes = 2_000_000,
   maxConcurrentRpc = 32,
@@ -226,8 +197,6 @@ export function createAppServer({
 } = {}) {
   for (const value of [
     rateLimit,
-    hookLimit,
-    maxConcurrentHooks,
     maxResponseBytes,
     maxConcurrentRpc,
     globalRateLimit,
@@ -264,8 +233,6 @@ export function createAppServer({
     upstream.origin === "https://devnet.helius-rpc.com"
       ? new URL("https://api.devnet.solana.com")
       : undefined;
-  const hookAllowed = createRateLimiter({ limit: hookLimit });
-  let hooks = 0;
   const root = resolve(dist);
   let readiness;
   let readyUntil = 0;
@@ -297,9 +264,6 @@ export function createAppServer({
       });
     return readiness;
   }
-  const indexAllowed = createRateLimiter({ limit: rateLimit });
-  const indexGlobal = createRateLimiter({ limit: globalRateLimit });
-  let indexing = 0;
   const rateAllowed = createRateLimiter({ limit: rateLimit });
   const globalAllowed = createRateLimiter({ limit: globalRateLimit });
   let activeRpc = 0;
@@ -353,47 +317,6 @@ export function createAppServer({
         category = "readiness";
         await ready();
         return reply(200, { status: "ready", cluster: "devnet" });
-      }
-      if (
-        url.pathname.startsWith("/api/index/") ||
-        url.pathname === "/hooks/helius"
-      ) {
-        category = "index";
-        if (!index) return reply(503, { error: "Index disabled" });
-        if (
-          url.origin !== appOrigin ||
-          (req.headers.origin && req.headers.origin !== appOrigin) ||
-          (req.headers["sec-fetch-site"] &&
-            !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
-        )
-          return reply(403, { error: "Same-origin requests required" });
-        if (url.pathname === "/hooks/helius") {
-          category = "hook";
-          if (!index.authorizeHook) return reply(404, {});
-          if (!index.authorizeHook(req, url)) return reply(403, {});
-          if (hooks >= maxConcurrentHooks || !hookAllowed("all"))
-            return reply(429, { error: "Hook busy" });
-          hooks++;
-          try {
-            const [code, data] = await index(req, url);
-            return reply(code, data);
-          } catch {
-            return reply(503, { error: "Hook unavailable" });
-          } finally {
-            hooks--;
-          }
-        }
-        if (!indexAllowed(client) || !indexGlobal("all") || indexing >= 12)
-          return reply(429, { error: "Index busy" });
-        indexing++;
-        try {
-          const [code, data] = await index(req, url);
-          return reply(code, data);
-        } catch {
-          return reply(503, { error: "Index unavailable" });
-        } finally {
-          indexing--;
-        }
       }
       const verify = url.pathname === "/witness";
       if (url.pathname === "/rpc" || verify) {
@@ -515,23 +438,25 @@ export function createAppServer({
       }
       if (!["GET", "HEAD"].includes(req.method))
         return reply(405, { error: "Method not allowed" });
-      // Serve built assets only. No SPA catch-all, source files, keys or dotfiles.
+      // Serve built assets only. No source files, keys or dotfiles.
       const pathname = decodeURIComponent(url.pathname);
       const page =
         pathname === "/" ||
-        pathname === "/vaults" ||
-        pathname === "/vaults/" ||
         pathname === "/verify" ||
         pathname === "/verify/" ||
         pathname === "/loans" ||
         pathname === "/loans/" ||
         /^\/loans\/(?:mine|offers|new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(
           pathname,
-        ) ||
-        /^\/vaults\/(?:new|[1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.test(pathname);
-      if (!page && !/^\/(?:assets|wallets)\/[a-zA-Z0-9._/-]+$/.test(pathname))
+        );
+      const asset = /^\/(?:assets|wallets)\/[a-zA-Z0-9._/-]+$/.test(pathname);
+      // A visitor with a wrong address gets the app, which says that the page does
+      // not exist. Everything else gets the plain error.
+      const lost = !page && !asset;
+      if (lost && !req.headers.accept?.includes("text/html"))
         return reply(404, { error: "Not found" });
-      const relative = page ? "index.html" : pathname.slice(1);
+      if (lost) res.statusCode = 404;
+      const relative = asset ? pathname.slice(1) : "index.html";
       if (relative.split("/").some((part) => part.startsWith(".")))
         return reply(404, { error: "Not found" });
       const filename = await realpath(resolve(root, relative)).catch(
@@ -563,7 +488,7 @@ export function createAppServer({
   return server;
 }
 
-export function start(index) {
+function start() {
   const port = Number(process.env.PORT ?? 4175);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Invalid PORT");
@@ -574,7 +499,6 @@ export function start(index) {
       "Hosted mode requires trusted ingress and an isolated origin",
     );
   const server = createAppServer({
-    index,
     trustedIngress,
     appOrigin: process.env.APP_ORIGIN ?? `http://127.0.0.1:${port}`,
     rpcUrl: process.env.RPC_URL ?? "https://api.devnet.solana.com",

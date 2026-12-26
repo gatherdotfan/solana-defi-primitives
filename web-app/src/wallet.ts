@@ -227,15 +227,13 @@ function walletError(error: unknown, step: "connection" | "signature") {
         : "The wallet could not sign. Nothing was sent. Check the selected account and review again.",
   );
 }
-export function transactionVersion(connections: Connection[]): 0 | 1 {
-  const features = connections.map(
-    (c) => c.wallet.features["solana:signTransaction"] as SignFeature,
-  );
-  if (features.every((f) => f.supportedTransactionVersions.includes(1)))
-    return 1;
-  if (features.every((f) => f.supportedTransactionVersions.includes(0)))
-    return 0;
-  throw new Error("All selected wallets must support v0 or v1 transactions.");
+export function transactionVersion({ wallet }: Connection): 0 | 1 {
+  const { supportedTransactionVersions: versions } = wallet.features[
+    "solana:signTransaction"
+  ] as SignFeature;
+  if (versions.includes(1)) return 1;
+  if (versions.includes(0)) return 0;
+  throw new Error("The wallet must support v0 or v1 transactions.");
 }
 export function assertSigner(connection: Connection) {
   const { wallet, address } = connection;
@@ -274,59 +272,60 @@ export function mergeWalletSignature(
     signatures: { ...original.signatures, [signer]: signature },
   };
 }
-export async function signWithWallets(
+export async function signWithWallet(
   transaction: Transaction,
-  connections: Connection[],
-  beforeEachSignature?: () => Promise<void>,
+  connection: Connection,
+  beforeSignature?: () => Promise<void>,
 ): Promise<Transaction> {
-  let signed = transaction;
   const encoder = getTransactionEncoder();
-  for (const connection of connections) {
-    await beforeEachSignature?.();
-    const account = assertSigner(connection);
-    const wire = new Uint8Array(encoder.encode(signed));
-    let response: Uint8Array;
-    let returned: Transaction;
-    try {
-      const outputs = await (
-        connection.wallet.features["solana:signTransaction"] as SignFeature
-      ).signTransaction({
-        account,
-        chain: "solana:devnet",
-        transaction: wire,
-      });
-      if (outputs.length !== 1) throw new Error();
-      // Detach from provider-owned memory before checking or awaiting anything.
-      response = new Uint8Array(outputs[0].signedTransaction);
-      returned = getTransactionDecoder().decode(response);
-    } catch (error) {
-      throw walletError(error, "signature");
-    }
-    signed = mergeWalletSignature(signed, returned, connection.address);
-    // Re-encode our original transaction with only the requested signature
-    // inserted. This also covers signer ordering and prior approvals.
-    const expected = encoder.encode(signed);
-    if (
-      expected.length !== response.length ||
-      expected.some((b, i) => b !== response[i])
-    )
-      throw new Error(
-        "Wallet changed another signature or transaction data. Nothing was sent.",
-      );
-    const verified = await getPublicKeyFromAddress(connection.address)
-      .then((key) =>
-        verifySignature(
-          key,
-          signed.signatures[connection.address]!,
-          signed.messageBytes,
-        ),
-      )
-      .catch(() => false);
-    if (!verified)
-      throw new Error(
-        "Could not verify the wallet signature for the reviewed transaction. Nothing was sent.",
-      );
-    assertSigner(connection);
+  await beforeSignature?.();
+  const account = assertSigner(connection);
+  const wire = new Uint8Array(encoder.encode(transaction));
+  let response: Uint8Array;
+  let returned: Transaction;
+  try {
+    const outputs = await (
+      connection.wallet.features["solana:signTransaction"] as SignFeature
+    ).signTransaction({
+      account,
+      chain: "solana:devnet",
+      transaction: wire,
+    });
+    if (outputs.length !== 1) throw new Error();
+    // Detach from provider-owned memory before checking or awaiting anything.
+    response = new Uint8Array(outputs[0].signedTransaction);
+    returned = getTransactionDecoder().decode(response);
+  } catch (error) {
+    throw walletError(error, "signature");
   }
+  const signed = mergeWalletSignature(
+    transaction,
+    returned,
+    connection.address,
+  );
+  // Re-encode our original transaction with only the requested signature
+  // inserted. The answer must hold nothing else.
+  const expected = encoder.encode(signed);
+  if (
+    expected.length !== response.length ||
+    expected.some((b, i) => b !== response[i])
+  )
+    throw new Error(
+      "Wallet changed another signature or transaction data. Nothing was sent.",
+    );
+  const verified = await getPublicKeyFromAddress(connection.address)
+    .then((key) =>
+      verifySignature(
+        key,
+        signed.signatures[connection.address]!,
+        signed.messageBytes,
+      ),
+    )
+    .catch(() => false);
+  if (!verified)
+    throw new Error(
+      "Could not verify the wallet signature for the reviewed transaction. Nothing was sent.",
+    );
+  assertSigner(connection);
   return signed;
 }

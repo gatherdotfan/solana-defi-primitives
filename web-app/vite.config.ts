@@ -1,7 +1,6 @@
 import { defineConfig, type ViteDevServer } from "vite";
 import { fileURLToPath } from "node:url";
 
-import { vaultRelease } from "./src/loan-release.ts";
 import { rebuild } from "./scripts/rebuild-loan.ts";
 
 // Vite has no independent verification transport. Match the production
@@ -24,16 +23,8 @@ export default defineConfig(({ mode, command }) => ({
     },
   ],
   define: {
-    __VAULT_REBUILD__: JSON.stringify(
-      command === "build" && mode === "program-evidence"
-        ? rebuild(vaultRelease)
-        : null,
-    ),
     __LOAN_REBUILD__: JSON.stringify(
-      command === "build" &&
-        ["program-evidence", "loan-evidence"].includes(mode)
-        ? rebuild()
-        : null,
+      command === "build" && mode === "program-evidence" ? rebuild() : null,
     ),
   },
   server: {

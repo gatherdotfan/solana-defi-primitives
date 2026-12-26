@@ -27,10 +27,25 @@ transaction resolution require a server-only HTTPS endpoint on
 private environment configuration, never a `VITE_*` variable or a tracked file.
 
 The server fixes `/witness` to `https://api.devnet.solana.com`. It permits only a
-bounded subset of read methods, with no simulation or broadcast. There is no
+bounded subset of read methods, with no simulation or broadcast. Its only search is
+the fixed list of Solo Loan v2 accounts. There is no
 redirect following, configurable witness URL or silent provider fallback. Primary
 and witness share RPC budgets. Both providers must report the devnet genesis;
 reviewed blockhash validity and required account/terminal evidence are corroborated.
+
+Loans are always read directly from devnet. There is no database. One
+provider alone can miss some loans, so the browser sends each loan search to both
+`/rpc` and `/witness` and joins the addresses they return. It then reads the loan
+accounts themselves through `/rpc`. When there are more than 100 open offers, the list
+shows the search result as it is, and only the loan page reads the live account. If one
+search fails, or `/witness` needs more than 2.5 seconds longer, the list uses the other
+answer and says that some loans can be missing. Without a Helius `RPC_URL`, `/witness` is off and only `/rpc`
+is searched.
+
+The server allows only searches of the program
+`8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K` for open offers or for the loans of
+one wallet. The address is fixed in `server/index.mjs`, `src/loan-wire.ts` and
+`scripts/release-manifest.mjs`. Change them together.
 
 The witness supplies the transaction lifetime. Before signing and sending, the
 client checks the reviewed blockhash against both providers at the issuing slot
@@ -43,7 +58,7 @@ requires finalized heights, adequate reported history coverage, invalid blockhas
 and repeated absent history on both sources. Conflicting/unavailable evidence
 leaves the record pending; legacy records without corroborated lifetime metadata
 do not auto-expire. Do not clear storage or resend merely because an RPC timed out.
-Provider agreement cannot eliminate correlated faults or historical-index gaps.
+Provider agreement cannot eliminate correlated faults or gaps in provider history.
 
 ## Hosted ingress
 
@@ -69,15 +84,11 @@ Neither readiness nor health proves a transaction outcome or witness availabilit
 
 The standalone server defaults to 180 RPC calls per viewer/minute, 1,200 total
 per minute and 32 concurrent RPC calls. `RPC_RATE_LIMIT`, `RPC_GLOBAL_RATE_LIMIT`
-and `RPC_MAX_CONCURRENT` configure these process-local bounds. The index has
-separate read quotas and 12 concurrent reads. Webhook authentication precedes
-body/database access; its separate budget is 180/minute with three concurrent
-requests. Configure the provider's expected delivery volume accordingly.
+and `RPC_MAX_CONCURRENT` configure these process-local bounds.
 
 These process-local limits do not provide a fleet-wide hard cap. Account for all
-replicas, rollout overlap, index workers and provider quotas. Use edge controls
-and provider limits before public exposure. The optional index and webhook setup
-is documented in [CHAIN-INDEX.md](CHAIN-INDEX.md).
+replicas, rollout overlap and provider quotas. Use edge controls and provider limits
+before public exposure.
 
 CSP, framing/MIME protections, local fonts, bounded bodies/responses, exact origins
 and redacted errors protect the served application. Access logs omit wallet
@@ -90,6 +101,5 @@ or signed transaction bytes.
 
 Run required CI and follow [RELEASE-PROTECTION.md](RELEASE-PROTECTION.md). Package
 and deploy only the approved build; keep the prior approved artifact for rollback.
-The current CI artifact is the standalone server and browser bundle. The optional
-index runtime requires its own reviewed packaging. Contract upgrades are separate
+The CI artifact is the standalone server and browser bundle. Contract upgrades are separate
 from web releases. No cloud deployment is authorized by these instructions.

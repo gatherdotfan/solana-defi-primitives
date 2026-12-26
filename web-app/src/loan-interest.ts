@@ -1,4 +1,4 @@
-import { MAX_U64 } from "./vault";
+import { MAX_U64 } from "./solana";
 import { check } from "./loan-wire";
 
 // The rate is a creation input only. Loan instructions store the exact total.
@@ -27,4 +27,16 @@ export function repaymentFor(principal: bigint, bps: bigint) {
     "Total repayment is too large. Reduce the amount or interest rate.",
   );
   return { interest, repayment };
+}
+
+// Offers made outside this app can hold any amounts. Two decimals, for display only.
+export function impliedRate(principal: bigint, repayment: bigint) {
+  if (!principal) return undefined;
+  const difference = repayment - principal;
+  const size = difference < 0n ? -difference : difference;
+  const bps = (size * 10000n + principal / 2n) / principal;
+  const exact = bps * principal === size * 10000n;
+  return (
+    (exact ? "" : "≈ ") + (difference < 0n && bps ? "−" : "") + formatRate(bps)
+  );
 }

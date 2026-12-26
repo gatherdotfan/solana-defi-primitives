@@ -37,7 +37,7 @@ const manifest = {
   workflowRun: process.env.GITHUB_RUN_ID ?? null,
   workflowAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
   cluster: "devnet",
-  program: "GfwsbvZxLU4Jyyw7StcFBzTAvMh7ztPdn9VkYZE4xLgw",
+  program: "8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K",
   files: hashes,
 };
 await mkdir(resolve(root, "artifacts"), { recursive: true });

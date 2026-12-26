@@ -1,10 +1,24 @@
 import { sol, type Rows } from "./display";
-import { SYSTEM } from "./vault";
-import { check, fee, money, RECOVERY } from "./loan-wire";
-import { formatRate, repaymentFor } from "./loan-interest";
-import { date, duration, type Plan } from "./loan-screen";
+import {
+  check,
+  fee,
+  makerLocks,
+  money,
+  opposite,
+  type Loan,
+} from "./loan-wire";
+import { impliedRate } from "./loan-interest";
+import { closesOnly, pays, type Plan } from "./loan-data";
+import {
+  amount,
+  date,
+  duration,
+  payoutLabel,
+  termsWarnings,
+  withdrawTitle,
+} from "./loan-text";
 
-export type ReviewSummary = {
+type ReviewSummary = {
   title: string;
   facts: Rows;
   note: string;
@@ -37,143 +51,133 @@ export function solCosts(
   return costs;
 }
 
-export function loanSummary(plan: Plan, bps?: bigint): ReviewSummary {
-  const { op, state: loan, payer, rent, maintenanceItem: item } = plan;
-  const { terms: t, borrower, lender } = loan;
+export function loanSummary(plan: Plan): ReviewSummary {
+  const { op, state: l, payer, rent, comfort, payouts } = plan;
+  const { terms: t } = l;
+  const principal = money(t.principal, t.coin);
+  const collateral = money(t.collateral, opposite(t.coin));
+  const repayment = money(t.repayment, t.coin);
+  const rate = impliedRate(t.principal, t.repayment);
+  const cost = pays(op, t);
   const summary = (title: string, facts: Rows, note: string) => ({
     title,
     facts,
-    note,
+    note: [...plan.warnings, note].join(" "),
     rent,
   });
-  if (item) {
-    const amount = money(item.amount, item.token ? 1 : 0);
-    if (op === "deliver")
-      return summary(
-        "Deliver pending USDC",
-        [
-          ["From custody", amount],
-          ["Lender", lender],
-        ],
-        "The pending repayment goes to the lender’s USDC account. You pay only the SOL costs.",
-      );
-    if (op.startsWith("sweep"))
-      return summary(
-        "Recover surplus",
-        [
-          ["Estimated surplus", amount],
-          ["Fixed recovery treasury", RECOVERY],
-        ],
-        "Only excess funds go to the treasury. The sender receives no refund. You pay only the SOL costs.",
-      );
-    check(
-      op === "refund" || op === "closeCollateral" || op === "closePayment",
-      "Unexpected rent transfer.",
-    );
-    const title =
-      op === "refund"
-        ? "Refund loan rent"
-        : op === "closeCollateral"
-          ? "Close empty collateral account"
-          : "Close empty repayment account";
-    return summary(
-      title,
-      [
-        ["Rent returned", amount],
-        ["Original rent payer", item.destination],
-      ],
-      "The original payer receives the rent. You pay only the SOL costs.",
-    );
-  }
-  check(t, "Missing loan terms.");
-  const principal = money(t.principal, t.principalAsset);
-  const collateral = money(t.collateral, t.collateralAsset);
-  const repayment = money(t.repayment, t.principalAsset);
-  if (op === "create") {
-    check(bps !== undefined, "Missing interest rate.");
-    const { interest, repayment: total } = repaymentFor(t.principal, bps);
-    check(total === t.repayment, "Repayment changed. Review again.");
+  if (op === "create" || op === "accept") {
+    check(cost);
+    // The person who reviews is the maker for a new offer, and the other side for an accept.
+    const lends = (t.side === "lender") === (op === "create");
+    const strange = termsWarnings(t);
     const facts: Rows = [
-      ["Lock now", collateral],
-      ["Receive if funded", principal],
+      [op === "create" ? "You lock now" : "You pay now", amount(cost)],
+      ...((lends
+        ? [
+            ["Lent to the borrower", principal],
+            ["Includes 1% fee", money(fee(t.principal), t.coin)],
+            ["You get back", repayment + (rate ? " · " + rate : "")],
+            ["Or, if unpaid", collateral],
+          ]
+        : [
+            [
+              op === "create" ? "You receive when accepted" : "You receive now",
+              principal,
+            ],
+            ["You repay once", repayment + (rate ? " · " + rate : "")],
+          ]) as Rows),
       [
-        "Full-term interest",
-        formatRate(bps) + " · " + money(interest, t.principalAsset),
+        "Time to repay",
+        duration(t.duration) +
+          (op === "create" ? " from the accept" : " from now"),
       ],
-      ["Repay once", repayment],
-      ["Repay within", duration(t.duration) + " of funding"],
-      ["Fund before", date(t.deadline)],
-      ["Lender pays", money(t.principal + fee(t.principal), t.principalAsset)],
-      ["Includes 1% fee", money(fee(t.principal), t.principalAsset)],
     ];
-    if (t.allowed !== SYSTEM)
-      facts.push(["Only this lender can fund", t.allowed]);
+    if (op === "accept")
+      facts.push([t.side === "borrower" ? "Borrower" : "Lender", l.maker]);
     return {
-      title:
-        t.allowed === SYSTEM
-          ? "Create public offer"
-          : "Create restricted offer",
-      facts,
-      note: "Collateral at risk if unpaid",
-      collateralRisk: true,
-      rent,
+      ...summary(
+        op === "create"
+          ? lends
+            ? "Offer to lend"
+            : "Offer to borrow"
+          : lends
+            ? "Lend to this borrower"
+            : "Borrow from this lender",
+        facts,
+        [
+          ...strange,
+          op === "create"
+            ? "Anyone can accept this offer at any time until you cancel it, also after the price has moved."
+            : "",
+          lends
+            ? "Repayment is not guaranteed. If unpaid at the deadline, you can claim the collateral."
+            : "If you miss the deadline, the lender can claim your collateral.",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ),
+      collateralRisk: !lends,
     };
   }
-  if (op === "fund")
+  if (op === "cancel")
     return summary(
-      "Fund loan",
-      [
-        [
-          "You pay now",
-          money(t.principal + fee(t.principal), t.principalAsset),
-        ],
-        ["Principal to borrower", principal],
-        ["Origination fee · 1%", money(fee(t.principal), t.principalAsset)],
-        ["Repayment due", repayment],
-        ["Collateral", collateral],
-        ["Term from funding", duration(t.duration)],
-        ["Fund before", date(t.deadline)],
-        ["Borrower", borrower],
-      ],
-      "Repayment is not guaranteed. If unpaid at maturity, you can claim the collateral.",
+      "Cancel offer",
+      [["You get back", amount(makerLocks(t))]],
+      "This closes the offer. After that, you withdraw your funds in a second step.",
     );
   if (op === "repay") {
-    check("maturity" in loan, "Missing repayment deadline.");
-    const thirdParty = payer !== borrower;
-    const facts: Rows = [
-      ["You pay now", repayment],
-      ["Repay before", date(loan.maturity)],
-      ["Collateral released", collateral],
-      ["Lender", lender],
-    ];
-    if (thirdParty) facts.push(["Borrower you’re paying for", borrower]);
-    const release = thirdParty
-      ? "You pay the borrower’s debt. Only the borrower gets the collateral."
-      : "Your collateral returns to your wallet.";
+    check("deadline" in l && l.borrower && l.lender);
+    const other = payer !== l.borrower;
     return summary(
-      thirdParty ? "Repay for another wallet" : "Repay loan",
-      facts,
-      (plan.fallback
-        ? "Pending delivery. USDC stays in custody until the lender restores their USDC account. "
-        : "") + release,
+      other ? "Repay for another wallet" : "Repay loan",
+      [
+        ["You pay now", repayment],
+        ["Deadline", date(l.deadline)],
+        [
+          comfort ? "Collateral returned now" : "Collateral returned later",
+          collateral,
+        ],
+        [other ? "Collateral goes to the borrower" : "Borrower", l.borrower],
+        ["Lender", l.lender],
+      ],
+      (other
+        ? "You pay the debt of somebody else. Only the borrower gets the collateral. "
+        : "") +
+        (comfort
+          ? "This settles the debt. You owe nothing after it."
+          : "This settles the debt. You owe nothing after it. The collateral can be withdrawn in a separate step."),
     );
   }
-  if (op === "claim")
+  if (op === "claim") {
+    check(l.lender);
     return summary(
-      payer === lender ? "Claim collateral" : "Send collateral to lender",
+      "Claim collateral",
       [
-        ["Collateral to lender", collateral],
-        ["Lender", lender],
+        [
+          comfort ? "You receive now" : "Yours to withdraw after this",
+          collateral,
+        ],
+        ["Lender", l.lender],
       ],
-      "This permanently settles the loan as defaulted. Only the lender receives the collateral. You pay only the SOL costs.",
+      "This ends the loan as defaulted. It cannot be undone, and the borrower can no longer repay.",
     );
-  check(op === "cancel" || op === "expire", "Missing transfer details.");
+  }
+  check("phase" in l);
+  const loan = l as Loan;
+  const others = payouts.some((p) => p.to !== payer && !closesOnly(p));
   return summary(
-    op === "cancel" ? "Cancel offer" : "Close expired offer",
-    [
-      ["Return collateral", collateral],
-      ["Borrower", borrower],
-    ],
-    "The offer closes and the collateral returns to the borrower. You pay only the SOL costs.",
+    withdrawTitle(loan, payouts, payer),
+    payouts.flatMap(
+      (p): Rows =>
+        closesOnly(p)
+          ? [["Close the empty USDC account", "Needed for the deposit"]]
+          : [
+              [payoutLabel(loan, p, payer), money(p.amount, p.coin)],
+              ["Goes to", p.to],
+            ],
+    ),
+    (others
+      ? "This also pays the others what is theirs. Those funds come from the loan, not from your wallet. "
+      : "") + "You pay only the SOL costs shown below.",
   );
 }

@@ -15,8 +15,8 @@ export class LoanClock {
   private display?: { element: HTMLElement; seconds: bigint; start: number };
   constructor(private readonly recheck: () => void) {}
 
-  // Wake at the earliest deadline, even when an invitation expires before
-  // the loan currently displayed. Only the visible timer ticks every second.
+  // Wake at the earliest deadline, even when another loan in the list
+  // has an earlier one than the loan displayed. Only the visible timer ticks every second.
   watch(seconds: bigint, display?: HTMLElement) {
     if (this.stopped || seconds <= 0n) return;
     const start = performance.now();
