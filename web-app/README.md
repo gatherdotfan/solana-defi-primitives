@@ -52,6 +52,9 @@ Squads proposal creation and execution are not available in this interface.
 
 Never send SOL or USDC directly to a loan address. That does not repay the loan.
 
+Before the first offer or accept in a browser, the app asks the user to agree to the Terms of
+Service. It asks again after the terms change. Withdraw, repay, claim and cancel never ask for it.
+
 ## Run locally
 
 Use Node.js 24 LTS (minimum 22.12) and npm:
@@ -63,8 +66,8 @@ npm run check
 npm start
 ```
 
-Open `http://127.0.0.1:4175` in a browser with a compatible Wallet Standard wallet.
-Public-only RPC configuration and `npm run dev` support browsing but cannot prepare
+The website is not hosted yet. Open `http://127.0.0.1:4175` in a browser with a
+compatible Wallet Standard wallet. Public-only RPC configuration and `npm run dev` support browsing but cannot prepare
 a signing flow. To enable signing, configure a server-only Helius devnet `RPC_URL`
 through your private environment. The built server uses fixed public Solana devnet
 as an independent witness. Both providers must be available and agree on the
@@ -126,7 +129,8 @@ by the production server.
 ## Where the loans come from
 
 There is no database. The app searches devnet through both configured providers, joins
-the two results, and then reads each loan account through the main one.
+the two results, and then reads each loan account through the main one. With more than 100 open offers, the list
+shows the search results, and only the page of a loan reads the live account.
 
 ## Hosting and releases
 

@@ -25,13 +25,16 @@ The browser communicates only through same-origin routes.
 transaction resolution require a server-only HTTPS endpoint on
 `devnet.helius-rpc.com`, using the standard HTTPS port. Supply the API key through
 private environment configuration, never a `VITE_*` variable or a tracked file.
+The server does not read `.env` files by itself. To use a private copy of `.env.example`,
+start it with `node --env-file=.env server/index.mjs`.
 
 The server fixes `/witness` to `https://api.devnet.solana.com`. It permits only a
 bounded subset of read methods, with no simulation or broadcast. Its only search is
 the fixed list of Solo Loan v2 accounts. There is no
 redirect following, configurable witness URL or silent provider fallback. Primary
-and witness share RPC budgets. Both providers must report the devnet genesis;
-reviewed blockhash validity and required account/terminal evidence are corroborated.
+and witness share RPC budgets. Both providers must report the devnet genesis.
+The reviewed blockhash and the final status of a transaction are checked with both.
+Loan accounts and balances are read through `/rpc` only.
 
 Loans are always read directly from devnet. There is no database. One
 provider alone can miss some loans, so the browser sends each loan search to both
@@ -44,8 +47,8 @@ is searched.
 
 The server allows only searches of the program
 `8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K` for open offers or for the loans of
-one wallet. The address is fixed in `server/index.mjs`, `src/loan-wire.ts` and
-`scripts/release-manifest.mjs`. Change them together.
+one wallet. The address is fixed in `server/index.mjs`, `src/loan-wire.ts`,
+`src/loan-release.ts` and `scripts/release-manifest.mjs`. Change them together.
 
 The witness supplies the transaction lifetime. Before signing and sending, the
 client checks the reviewed blockhash against both providers at the issuing slot
@@ -94,8 +97,9 @@ CSP, framing/MIME protections, local fonts, bounded bodies/responses, exact orig
 and redacted errors protect the served application. Access logs omit wallet
 addresses, signatures, raw IPs, RPC bodies, provider URLs and credentials. Configure
 log retention and alerts outside the application. No third-party analytics are
-installed. Browser storage contains public selection/pending metadata, not keys
-or signed transaction bytes.
+installed. Browser storage contains the selected wallet, a pending transaction record,
+the list settings and the accepted version of the terms. It contains no keys and no signed
+transaction bytes.
 
 ## Releases
 

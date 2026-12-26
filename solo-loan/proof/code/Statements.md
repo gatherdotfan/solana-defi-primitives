@@ -188,7 +188,7 @@ theorem accept_phase (N : Solana J c w) (hd : number d.val 0 1 = 2) (e : actions
 
 ## How they are proved
 
-Build one file: `check.sh PROGRAM_FOLDER Module` (at most one Lean at a time). The base is compiled in `artifacts/v2-code`. The full check deletes compiled files
+Build one file: `check.sh PROGRAM_FOLDER Module` (at most one Lean at a time). The base is compiled in `artifacts/code`. The full check deletes compiled files
 first: while others work, run it with `OUT=` a folder of your own. A file should need seconds. `check.sh PROGRAM_FOLDER` builds all, refuses an outdated extraction, forbidden words and any axiom except `propext`, `Classical.choice`,
 `Quot.sound`. A new file must be added to the list in `check.sh`.
 
