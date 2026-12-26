@@ -1007,6 +1007,8 @@ test("the offer list keeps the most funds locked of each kind", () => {
     { pubkey: "x", account: { data: ["AQ==", "base64"] } },
     { pubkey: "x", account: { data: [7, "base64"] } },
     offer(0, 0, 2n ** 60n, (d) => (d[0] = 2)),
+    offer(2, 0, 2n ** 60n),
+    offer(0, 2, 2n ** 60n),
   ];
   // Each offer counts once, also when a provider sends it twice.
   const list = topOffers([...junk, ...strange, ...real, ...real]);
@@ -1093,6 +1095,62 @@ test("a long reading gives visitors the last list in the meantime", async (t) =>
   release();
   // The waiting answer, or a newer one.
   assert((await locked()) >= 2);
+});
+
+test("a long list stays when the next reading fails, a short one does not", async (t) => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const refused = () => new Response("", { status: 429 });
+  const row = offer(0, 0, 5);
+  // How long the first (good) and the second (failed) reading take.
+  for (const [first, second, status] of [
+    [0, 0, 429],
+    [0, 900, 200],
+    [900, 0, 200],
+  ]) {
+    const turns = [
+      (id) => wait(first).then(() => page(id, [row])),
+      () => wait(second).then(refused),
+      (id) => page(id, []),
+    ];
+    const f = await market(t, (id) => turns.shift()(id), {
+      offerCacheMs: 0,
+      offerPatienceMs: 450,
+    });
+    const search = () => poster(f, "/rpc")("getProgramAccounts", allOpen);
+    assert.deepEqual((await (await search()).json()).result, [row]);
+    await wait(2);
+    const during = await search();
+    assert.equal(during.status, status);
+    if (status === 200) assert.deepEqual((await during.json()).result, [row]);
+    // After the failure the last list is still there, and a new reading replaces it.
+    await wait(second + 10);
+    assert.deepEqual((await (await search()).json()).result, []);
+    assert.equal(turns.length, 0);
+  }
+});
+
+test("a large list at the public server is not read again at once", async (t) => {
+  const many = Array.from({ length: 5000 }, () => offer(0, 0, 1));
+  for (const [result, status] of [
+    [many, 200],
+    ["x".repeat(16_000_001), 503],
+  ]) {
+    let asked = 0;
+    const f = await market(
+      t,
+      (id) => {
+        asked++;
+        return Response.json({ jsonrpc: "2.0", id, result });
+      },
+      { offerCacheMs: 0 },
+    );
+    const search = () => poster(f, "/witness")("getProgramAccounts", allOpen);
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await search()).status, status);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(asked, 1);
+  }
 });
 
 test("a broken page is a failure, never a short list", async (t) => {

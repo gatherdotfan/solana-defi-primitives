@@ -298,6 +298,7 @@ export function topOffers(rows) {
     const data = Buffer.from(text, "base64");
     // Only open offers, and each one once.
     if (data.length !== 129 || data[0] !== 1 || seen.has(row.pubkey)) continue;
+    if (data[1] > 1 || data[2] > 1) continue; // there are only four kinds
     seen.add(row.pubkey);
     // A borrower locks the collateral, a lender the principal and 1%.
     const locked = data.readBigUInt64LE(data[1] ? 3 : 11);
@@ -346,7 +347,7 @@ async function boundedJson(response, limit) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.length;
-      if (bytes > limit) throw new Error("Response too large");
+      if (bytes > limit) throw new RangeError("Response too large");
       parts.push(value);
     }
   } finally {
@@ -367,7 +368,7 @@ export function createAppServer({
   maxConcurrentRpc = 32,
   globalRateLimit = 1200,
   offerCacheMs = 2000,
-  offerPatienceMs = 3000,
+  offerPatienceMs = 2000, // less than the browser waits, see src/loan-data.ts
 } = {}) {
   for (const value of [
     rateLimit,
@@ -467,8 +468,17 @@ export function createAppServer({
         { id: 1, method: "getProgramAccounts", params: [program, options] },
         AbortSignal.timeout(20_000),
         OFFER_BYTES,
-      );
-      return "result" in answer ? { result: topOffers(answer.result) } : answer;
+      ).catch((error) => ({
+        status: 503,
+        rest: error instanceof RangeError ? OFFER_BYTES / 1000 : 0,
+      }));
+      if (!("result" in answer)) return answer;
+      // The public server allows 100 MB in 30 seconds, and payments need it too. So
+      // rest one second for each MB. An offer has about 400 bytes.
+      return {
+        result: topOffers(answer.result),
+        rest: Math.min(answer.result.length * 0.4, OFFER_BYTES / 1000),
+      };
     }
     // Helius gives the same search in pages, so the memory needed does not grow
     // with the number of offers.
@@ -504,24 +514,37 @@ export function createAppServer({
   }
   // One reading for all visitors at each provider. Its answer is used again for a
   // moment, also when it failed. If a very long list takes longer, visitors get the
-  // last one in the meantime.
+  // last one in the meantime, and keep it if the new reading fails.
   const offerLists = new Map();
   const later = (ms, value) =>
     new Promise((resolve) => setTimeout(() => resolve(value()), ms).unref());
   function offers(verify, params) {
-    if (!offerLists.has(verify)) offerLists.set(verify, { until: 0, read: 0 });
+    if (!offerLists.has(verify))
+      offerLists.set(verify, { until: 0, read: 0, took: 0 });
     const list = offerLists.get(verify);
     const start = Date.now();
     if (!list.running && start >= list.until)
       list.running = readOffers(verify, params)
         .catch(() => ({ status: 503 }))
         .then((answer) => {
+          const now = Date.now();
+          const took = now - start;
+          const rest = Math.max(offerCacheMs, answer.rest ?? 0);
           list.running = undefined;
-          list.answer = answer;
-          list.read = Date.now();
+          if (
+            !answer.result &&
+            list.answer?.result &&
+            now - list.read < 600_000 &&
+            Math.max(took, list.took) > offerPatienceMs
+          ) {
+            list.until = now + rest;
+            return list.answer;
+          }
           // After a long reading, rest for about as long.
-          list.until =
-            list.read + Math.max(offerCacheMs, list.read - start - 5000);
+          list.until = now + Math.max(rest, took - 5000);
+          list.answer = answer;
+          list.read = now;
+          list.took = took;
           return answer;
         });
     if (!list.running) return list.answer;

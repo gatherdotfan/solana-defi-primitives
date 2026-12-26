@@ -59,11 +59,14 @@ Anybody can open junk offers. So the server answers the search for open offers f
 list for all visitors: of each of the four kinds (borrower or lender, SOL or USDC) the 100
 offers with the most funds locked. To push out a real offer, somebody must open 100 offers of
 its kind that each lock at least as much. At most one such reading runs at each provider, and
-its answer is used for 2 seconds. Helius is read in pages (`getProgramAccountsV2`), so the
+its answer is used for 2 seconds, or longer when the reading was long. Helius is read in pages (`getProgramAccountsV2`), so the
 memory needed does not grow with the number of offers. If a reading takes long, visitors get
-the last list, at most 10 minutes old. After 5 minutes it fails. The witness has no pages. Its
-answer may have 16 MB, which is about 40,000 open offers. Above that the list uses the first
-provider alone and says that one server did not answer. At the deposits of December 2026,
+the last list, at most about 15 minutes old, and keep it if the new reading fails. Without
+such a list, for example after a restart, the search can fail until the reading ends. After 5
+minutes a reading fails. The witness has no pages. Its answer may have 16 MB, which is about
+40,000 open offers. Above that the list uses the first provider alone and says that one server
+did not answer. The public server allows 100 MB in 30 seconds and payments need it too, so
+the witness list is read again only after one second for each MB. At the deposits of December 2026,
 40,000 offers tie up about 57 SOL, and about 26 of them never come back. Loan links, "My
 loans", repayments and claims do not use this list.
 
