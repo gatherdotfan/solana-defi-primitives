@@ -1,6 +1,7 @@
-import type { Loan } from "./loan-wire";
+import { makerLocks, type Loan } from "./loan-wire";
 
 export const offerOrder = {
+  largest: "Most funds locked",
   shortest: "Shortest time to repay",
   longest: "Longest time to repay",
   cheapest: "Lowest interest",
@@ -52,10 +53,17 @@ export function sortLoans(
   order: LoanOrder,
 ) {
   const over = (l: Loan) => l.phase !== "Open" && l.phase !== "Active";
+  // Only for this order, 1 SOL counts as 100 USDC. The page knows no price, but this
+  // is close enough to put tiny junk offers last, whatever their coin is.
+  const locked = (l: Loan) => {
+    const { coin, amount } = makerLocks(l.terms);
+    return coin ? amount * 10n : amount;
+  };
   const time = (l: Loan) => (over(l) ? -l.ended : l.deadline);
   return [...loans].sort((a, b) => {
     let first = 0;
-    if (order === "shortest")
+    if (order === "largest") first = compare(locked(b), locked(a));
+    else if (order === "shortest")
       first = compare(a.terms.duration, b.terms.duration);
     else if (order === "longest")
       first = compare(b.terms.duration, a.terms.duration);

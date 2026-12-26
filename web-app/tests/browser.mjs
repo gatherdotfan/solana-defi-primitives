@@ -107,6 +107,7 @@ async function open(t, net, agreed = TERMS_VERSION) {
     // One simulated journey spans many wallets, pages and deadlines.
     rateLimit: 2000,
     globalRateLimit: 2000,
+    offerCacheMs: 0,
     fetchImpl: net.fetchImpl,
   });
   // Set Host and Origin to the loopback test origin for the proxy checks.
@@ -1264,8 +1265,11 @@ test("open offers: filter, order, loading, errors and incomplete servers", async
       await rows(p),
       loans.map((l) => l.key),
     );
-  assert.equal(await order.inputValue(), "shortest");
+  assert.equal(await order.inputValue(), "largest");
   assert.equal(await filter.inputValue(), "all");
+  // 10.1 SOL, 505 USDC, 3 SOL, 240 USDC, then the smallest.
+  await shows(d, c, a, b, e);
+  await order.selectOption("shortest");
   await shows(e, b, a, d, c);
   const row = (loan) =>
     p.locator('.loan-row[href="/loans/' + loan.key + '"]').innerText();
@@ -2721,6 +2725,7 @@ test("a first server that shows a false loan gets no signature", async (t) => {
     prompts,
     shot,
     switchTo,
+    visible,
     visit,
   } = await open(t, net);
   const offer = await net.offer(primary, 1n, borrowSol);
@@ -2753,6 +2758,24 @@ test("a first server that shows a false loan gets no signature", async (t) => {
   await shot("servers-disagree");
   assert.equal(await prompts(), 0);
   assert.equal(net.sends, 0);
+
+  // Deposits and fees that are too low are not shown either.
+  net.lies.clear();
+  const third = await net.offer(primary, 3n, borrowSol);
+  const costs = async () => {
+    await openLoan(third.key, partner);
+    await press("Lend 2 SOL");
+    await visible("#review");
+    const shown = await p.locator("#review-costs").innerText();
+    await click("#review button[value=cancel]");
+    await expectText("#status", "Cancelled.");
+    return shown;
+  };
+  const honest = await costs();
+  net.fail.costs = true;
+  assert.equal(await costs(), honest);
+  net.fail.costs = false;
+  await openLoan(loan.key, partner);
 
   // With the true loan the same claim goes on to its review.
   net.lies.clear();

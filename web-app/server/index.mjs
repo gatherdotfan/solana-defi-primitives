@@ -263,6 +263,7 @@ const WITNESS = new Set([
   "isBlockhashValid",
   "getSignatureStatuses",
   "getProgramAccounts",
+  "getMinimumBalanceForRentExemption",
 ]);
 const witnessRead = (method, params) =>
   WITNESS.has(method) &&
@@ -277,6 +278,41 @@ const MIME = {
   ".png": "image/png",
   ".woff2": "font/woff2",
 };
+
+// Anybody can open as many offers as they have SOL for. The search for all of them is
+// therefore answered from one short list for all visitors: of each kind (who made the
+// offer, which coin is lent) those with the most funds locked. To push out a real
+// offer, somebody must open 100 offers of its kind that each lock as much.
+const OFFER_BYTES = 16_000_000; // about 40,000 offers, for a provider without pages
+const OFFERS_OF_A_PAGE = 2000;
+const OFFERS_OF_A_KIND = 100; // the same number is in src/loan-data.ts
+const allOffers = (method, params) =>
+  method === "getProgramAccounts" && params[1].filters[1].memcmp.offset === 0;
+export function topOffers(rows) {
+  if (!Array.isArray(rows)) throw new Error("Invalid offer list");
+  const kinds = new Map();
+  const seen = new Set();
+  for (const row of rows) {
+    const [text, encoding] = row?.account?.data ?? [];
+    if (typeof text !== "string" || encoding !== "base64") continue;
+    const data = Buffer.from(text, "base64");
+    // Only open offers, and each one once.
+    if (data.length !== 129 || data[0] !== 1 || seen.has(row.pubkey)) continue;
+    if (data[1] > 1 || data[2] > 1) continue; // there are only four kinds
+    seen.add(row.pubkey);
+    // A borrower locks the collateral, a lender the principal and 1%.
+    const locked = data.readBigUInt64LE(data[1] ? 3 : 11);
+    const kind = data[1] + "," + data[2];
+    if (!kinds.has(kind)) kinds.set(kind, []);
+    kinds.get(kind).push({ row, locked });
+  }
+  return [...kinds.values()].flatMap((list) =>
+    list
+      .sort((a, b) => (a.locked < b.locked ? 1 : a.locked > b.locked ? -1 : 0))
+      .slice(0, OFFERS_OF_A_KIND)
+      .map(({ row }) => row),
+  );
+}
 
 export function createRateLimiter({
   limit = 180,
@@ -311,7 +347,7 @@ async function boundedJson(response, limit) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.length;
-      if (bytes > limit) throw new Error("Response too large");
+      if (bytes > limit) throw new RangeError("Response too large");
       parts.push(value);
     }
   } finally {
@@ -331,6 +367,8 @@ export function createAppServer({
   maxResponseBytes = 2_000_000,
   maxConcurrentRpc = 32,
   globalRateLimit = 1200,
+  offerCacheMs = 2000,
+  offerPatienceMs = 2000, // less than the browser waits, see src/loan-data.ts
 } = {}) {
   for (const value of [
     rateLimit,
@@ -400,6 +438,119 @@ export function createAppServer({
         readiness = undefined;
       });
     return readiness;
+  }
+  // Asks one of the two providers. Upstream headers and errors can contain a
+  // provider URL or key and are never forwarded.
+  async function ask(verify, { id, method, params }, signal, limit) {
+    const response = await fetchImpl(verify ? witness : upstream, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      signal,
+      redirect: "error",
+    });
+    if (!response.ok) return { status: response.status === 429 ? 429 : 502 };
+    const data = await boundedJson(response, limit);
+    if (data.error) return { code: data.error.code };
+    if (
+      data?.jsonrpc !== "2.0" ||
+      data.id !== id ||
+      !Object.hasOwn(data, "result")
+    )
+      throw new Error("Invalid RPC response");
+    return { result: data.result };
+  }
+  // Reads all open offers of one provider and keeps only the best of each kind.
+  async function readOffers(verify, [program, options]) {
+    if (verify || !witness) {
+      const answer = await ask(
+        verify,
+        { id: 1, method: "getProgramAccounts", params: [program, options] },
+        AbortSignal.timeout(20_000),
+        OFFER_BYTES,
+      ).catch((error) => ({
+        status: 503,
+        rest: error instanceof RangeError ? OFFER_BYTES / 1000 : 0,
+      }));
+      if (!("result" in answer)) return answer;
+      // The public server allows 100 MB in 30 seconds, and payments need it too. So
+      // rest one second for each MB. An offer has about 400 bytes.
+      return {
+        result: topOffers(answer.result),
+        rest: Math.min(answer.result.length * 0.4, OFFER_BYTES / 1000),
+      };
+    }
+    // Helius gives the same search in pages, so the memory needed does not grow
+    // with the number of offers.
+    const whole = AbortSignal.timeout(300_000);
+    let best = [];
+    let next;
+    do {
+      const answer = await ask(
+        verify,
+        {
+          id: 1,
+          method: "getProgramAccountsV2",
+          params: [
+            program,
+            {
+              ...options,
+              limit: OFFERS_OF_A_PAGE,
+              ...(next ? { paginationKey: next } : {}),
+            },
+          ],
+        },
+        AbortSignal.any([whole, AbortSignal.timeout(20_000)]),
+        maxResponseBytes,
+      );
+      if (!("result" in answer)) return answer;
+      const { accounts, paginationKey } = answer.result;
+      if (!Array.isArray(accounts) || (next && paginationKey === next))
+        throw new Error("Invalid offer page");
+      best = topOffers([...best, ...accounts]);
+      next = paginationKey;
+    } while (next);
+    return { result: best };
+  }
+  // One reading for all visitors at each provider. Its answer is used again for a
+  // moment, also when it failed. If a very long list takes longer, visitors get the
+  // last one in the meantime, and keep it if the new reading fails.
+  const offerLists = new Map();
+  const later = (ms, value) =>
+    new Promise((resolve) => setTimeout(() => resolve(value()), ms).unref());
+  function offers(verify, params) {
+    if (!offerLists.has(verify))
+      offerLists.set(verify, { until: 0, read: 0, took: 0 });
+    const list = offerLists.get(verify);
+    const start = Date.now();
+    if (!list.running && start >= list.until)
+      list.running = readOffers(verify, params)
+        .catch(() => ({ status: 503 }))
+        .then((answer) => {
+          const now = Date.now();
+          const took = now - start;
+          const rest = Math.max(offerCacheMs, answer.rest ?? 0);
+          list.running = undefined;
+          if (
+            !answer.result &&
+            list.answer?.result &&
+            now - list.read < 600_000 &&
+            Math.max(took, list.took) > offerPatienceMs
+          ) {
+            list.until = now + rest;
+            return list.answer;
+          }
+          // After a long reading, rest for about as long.
+          list.until = now + Math.max(rest, took - 5000);
+          list.answer = answer;
+          list.read = now;
+          list.took = took;
+          return answer;
+        });
+    if (!list.running) return list.answer;
+    return list.answer?.result && start - list.read < 600_000
+      ? Promise.race([list.running, later(offerPatienceMs, () => list.answer)])
+      : Promise.race([list.running, later(20_000, () => ({ status: 503 }))]);
   }
   const rateAllowed = createRateLimiter({ limit: rateLimit });
   const globalAllowed = createRateLimiter({ limit: globalRateLimit });
@@ -512,54 +663,49 @@ export function createAppServer({
           return reply(400, { error: "Unsupported parameters" });
         if (verify && !witnessRead(body.method, body.params))
           return reply(400, { error: "Unsupported verification request" });
-        // Refused requests never use up what all visitors share.
-        if (activeRpc >= maxConcurrentRpc || !globalAllowed("all")) {
+        // Refused requests never use up what all visitors share. Waiting for the
+        // shared offer list takes no place from somebody who wants to repay.
+        const shared = allOffers(body.method, body.params);
+        if (
+          (!shared && activeRpc >= maxConcurrentRpc) ||
+          !globalAllowed("all")
+        ) {
           res.setHeader("Retry-After", "1");
           return reply(503, { error: "Service busy; retry shortly" });
         }
-        activeRpc++;
-        admitted = true;
+        if (!shared) {
+          activeRpc++;
+          admitted = true;
+        }
         await ready();
         if (disconnected.signal.aborted) return;
-        const response = await fetchImpl(verify ? witness : upstream, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: body.id,
-            method: body.method,
-            params: body.params,
-          }),
-          signal: AbortSignal.any([
-            AbortSignal.timeout(20_000),
-            disconnected.signal,
-          ]),
-          redirect: "error",
-        });
-        if (!response.ok)
-          return reply(response.status === 429 ? 429 : 502, {
-            error: "Devnet RPC unavailable",
-          });
-        // Never forward upstream headers/errors containing a provider URL or API key.
-        const data = await boundedJson(response, maxResponseBytes);
-        if (data.error)
+        const answer = shared
+          ? await offers(verify, body.params)
+          : await ask(
+              verify,
+              body,
+              AbortSignal.any([
+                AbortSignal.timeout(20_000),
+                disconnected.signal,
+              ]),
+              maxResponseBytes,
+            );
+        if (answer.status)
+          return reply(answer.status, { error: "Devnet RPC unavailable" });
+        if (!("result" in answer))
           return reply(200, {
             jsonrpc: "2.0",
             id: body.id,
             error: {
-              code: Number.isInteger(data.error.code)
-                ? data.error.code
-                : -32000,
+              code: Number.isInteger(answer.code) ? answer.code : -32000,
               message: "Devnet RPC rejected the request",
             },
           });
-        if (
-          data?.jsonrpc !== "2.0" ||
-          data.id !== body.id ||
-          !Object.hasOwn(data, "result")
-        )
-          throw new Error("Invalid RPC response");
-        return reply(200, { jsonrpc: "2.0", id: body.id, result: data.result });
+        return reply(200, {
+          jsonrpc: "2.0",
+          id: body.id,
+          result: answer.result,
+        });
       }
       if (!["GET", "HEAD"].includes(req.method))
         return reply(405, { error: "Method not allowed" });

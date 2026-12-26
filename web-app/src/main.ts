@@ -19,7 +19,7 @@ import {
 } from "./wallet-session";
 import { isAddress } from "@solana/kit";
 import { explorer } from "./solana";
-import { DevnetRpc, UnsuccessfulTransaction } from "./rpc";
+import { atLeastFee, DevnetRpc, UnsuccessfulTransaction } from "./rpc";
 import {
   availableWallets,
   ambiguousWalletNames,
@@ -945,7 +945,7 @@ async function transact(
       transactionVersion(signer),
     );
     checkContext(version);
-    const fee =
+    const reported =
       simulated.fee ??
       (
         await rpc.call<{ value: number | null }>("getFeeForMessage", [
@@ -953,8 +953,9 @@ async function transact(
           { commitment: "confirmed" },
         ])
       ).value;
-    if (fee == null)
+    if (reported == null)
       throw Error("Network fee unavailable. Refresh and review again.");
+    const fee = atLeastFee(prepared.transaction, reported);
     checkContext(version);
     // Bind this review to one simulated message. Never rebuild a different
     // transaction after approval, even to replace an expired blockhash.
