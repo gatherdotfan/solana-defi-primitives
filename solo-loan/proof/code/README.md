@@ -1,6 +1,6 @@
 # The proof about the program itself
 
-Solo Loan v2 is a small Solana program: a loan between two people, SOL against USDC. This folder proves, in Lean 4, that its real Rust code does what
+Solo Loan v2 is a small Solana program: a loan between two people, of USDC with SOL as collateral or of SOL with USDC as collateral. This folder proves, in Lean 4, that its real Rust code does what
 [DESIGN-V2.md](../../DESIGN-V2.md) says, for all eight calls: create, accept, repay, cancel, claim, pay out SOL, pay out USDC, refund.
 
 The Rust files `logic.rs` and `actions.rs` are translated to Lean by the tools Charon and Aeneas, unchanged (`extract.sh`, result in `Core/`). `lib.rs`, the thin layer
