@@ -469,6 +469,7 @@ test("home page, navigation, wallet choice and Phantom account changes", async (
     "Secure by design",
     "An outside audit is still to come.",
     "Open source",
+    "Offers stay open.",
     "Loans are the first of our DeFi primitives.",
   ])
     await expectText("#home-panel", words);
