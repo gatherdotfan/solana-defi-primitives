@@ -1,4 +1,4 @@
-# Solo Loan v2: developer guide
+# Solo Loan: developer guide
 
 This guide is for engineers of apps, wallets, multisigs and other programs. It shows how to create,
 accept, repay, claim and pay out a loan, from an app or from your own program by CPI.
@@ -34,7 +34,8 @@ Contents
 On mainnet the program will be made immutable at launch. After that, nobody can change it. On devnet it
 stays upgradable while it is being tested: it can change there at any time.
 
-Check the mainnet program yourself: `solana program show PROGRAM` must print `Authority: none`. Then dump it
+Check the mainnet program yourself: `solana program show PROGRAM` must print `Authority: none`. (The command
+needs a key file, but no SOL: `solana-keygen new` makes one.) Then dump it
 with `solana program dump PROGRAM file.so`. The first bytes, as many as the published size, must have the
 published SHA-256, and only zeros may follow. Do not cut off all zeros at the end: the program file itself
 ends with some.
@@ -258,7 +259,7 @@ to know this instruction cannot run it.
 
 ### 1 cancel
 
-Withdraws an open offer. Moves no money.
+Withdraws an open offer. Moves no funds.
 
 | # | Account | Marks |
 |---|---|---|
@@ -292,7 +293,7 @@ The borrower is the maker if side = 0, and the taker if side = 1.
 
 ### 3 repay
 
-The payer sends exactly `R` into the loan. Moves no other money.
+The payer sends exactly `R` into the loan. Moves no other funds.
 
 | # | Account | Marks |
 |---|---|---|
@@ -313,7 +314,7 @@ The collateral goes to the **borrower**, whoever pays.
 
 ### 4 claim
 
-Ends an unpaid loan. Moves no money.
+Ends an unpaid loan. Moves no funds.
 
 | # | Account | Marks |
 |---|---|---|
@@ -530,7 +531,7 @@ fn is_paid(loan: &Loan, coin: u8) -> bool {
   same call that sends them.
 * **Refused transactions** change nothing, but they still cost the network fee.
 * **Paying fees for others.** A key that signs only to pay the network fee can also be named as maker, taker
-  or payer in the same transaction. Then it pays with its own money. A fee service must check every
+  or payer in the same transaction. Then it pays with its own funds. A fee service must check every
   instruction that names its key, and refuse those it does not expect.
 * **What is left in the wallet.** A wallet that pays SOL should end with exactly nothing, or with at
   least the network's minimum for an empty wallet. Otherwise the network can refuse the transaction. Do not
@@ -627,7 +628,7 @@ fn make_offer(maker: Address, id: u64, terms: &[u8; 30]) -> [Instruction; 2] {
 6. Send accept with the terms that the taker saw.
 7. If the call fails with 105, read `L` again before you tell the taker anything. If `L` names the taker as
    borrower or lender, its **own** earlier accept has landed: the loan is running and the deadline counts.
-   Only otherwise was somebody faster, and the taker keeps its money.
+   Only otherwise was somebody faster, and the taker keeps its funds.
 8. Do not let the taker accept a second offer while the first accept can still land. Otherwise the taker
    may end up in both.
 
@@ -718,7 +719,7 @@ Only the lender can claim. If the lender never claims and nobody repays, the loa
 
 **To replace an offer**, put the cancel and the new create into one transaction, with a new id. So the
 two offers are never open together. The old side is still inside the old loan at that moment. So the
-maker needs enough money for the new side, or a payout of the old loan between cancel and create. Add only
+maker needs enough funds for the new side, or a payout of the old loan between cancel and create. Add only
 the payout that the new offer needs. If this transaction fails, send cancel alone at once.
 
 ```rust
@@ -735,7 +736,7 @@ fn cancel_or_claim(action: u8, who: Address, l: Address) -> Instruction {
 
 ### Pay out and refund
 
-Anyone can send these. Nobody can change where the money goes.
+Anyone can send these. Nobody can change where the funds go.
 
 1. Read `L`. The phase must be 3, 4 or 5. Find both receivers with section 6.
 2. If the USDC receiver's ATA is missing, create it in the same transaction. Do this also when no USDC
@@ -903,7 +904,7 @@ to leave the PDA. Then let somebody else send the deposit to `L` first, before c
 
 `U` must also exist before create. The app can create it in an instruction before yours.
 
-### When to book which money
+### When to book which funds
 
 Your code does not run at every moment that matters. A stranger can accept your offer, repay your loan
 or trigger your payout. So keep a list of your loans, and book from the **phase and the terms**. Never
@@ -919,17 +920,17 @@ Book each part **once per loan address**. An address is never used twice, so thi
 | You repay | with your repay | `R` |
 | What the end gives you | when the phase is 3, 4 or 5 **and** that coin is paid out | section 6 |
 
-**The borrower receives money at two moments.** `P` arrives at accept. The collateral comes back after
+**The borrower receives funds at two moments.** `P` arrives at accept. The collateral comes back after
 the end. If your program made the offer, `P` arrives inside a stranger's transaction, and your code is
 not called. So keep a separate mark for "principal booked".
 
-"Paid out" means `sol_owed` = 0 for SOL and `usdc_paid` = 1 for USDC. Before that, the money is not in
+"Paid out" means `sol_owed` = 0 for SOL and `usdc_paid` = 1 for USDC. Before that, the funds are not in
 your account yet. Do not wait for the payout to the other side, or for the refund.
 
 ```rust
 // Sample, compiled and run. Anyone may call this, as often as they like. `loan` was read with
 // read_loan, and its address is in your list. `me` is your PDA. `Entry` is your own record of
-// one loan: two marks for the end, one for the principal, and `add` to book free money.
+// one loan: two marks for the end, one for the principal, and `add` to book free funds.
 fn settle(entry: &mut Entry, loan: &Loan, me: &Address) {
     let running_or_ended = matches!(loan.phase, 2 | 3 | 4);
     if running_or_ended && loan.borrower == *me && !entry.principal_booked {
@@ -954,12 +955,12 @@ fn settle(entry: &mut Entry, loan: &Loan, me: &Address) {
 
 More rules for the books:
 
-* The amount of the refund is recorded nowhere. Treat it as extra money. It can include a deposit for `U`
+* The amount of the refund is recorded nowhere. Treat it as extra funds. It can include a deposit for `U`
   that somebody else paid.
 * Maker and taker may be the same. If your program keeps a list of loans, it must refuse to accept its
   own offer.
 * The borrower cannot end an overdue loan without repaying it, and the lender may never claim. So never
-  wait for the end of a loan to free other money.
+  wait for the end of a loan to free other funds.
 
 ### What cannot be caught
 
@@ -1047,7 +1048,7 @@ failed, because their small numbers overlap.
 |---|---|---|---|
 | custom 0 | System | create at an address that was used before | choose a new id. First check whether your own create has landed |
 | custom 0 | Associated Token | the USDC account was given to another owner, so it cannot be created | see section 11 |
-| custom 1 | System or Token | not enough SOL or USDC, or the delegate's allowance is too small | add money, or change the allowance |
+| custom 1 | System or Token | not enough SOL or USDC, or the delegate's allowance is too small | add funds, or change the allowance |
 | custom 3 | Token | the source account holds another token | use a USDC account of the right mint |
 | custom 4 | Token | the signer may not spend from the source account | use its own account or get an allowance |
 | custom 17 | Token | the source, the receiver or `U` is frozen | see section 11 |
@@ -1080,7 +1081,7 @@ The program cannot prevent these things. Your app should warn about them.
 USDC inside a frozen `U` cannot be paid out until it is unfrozen, also after a cancel. The refund waits
 with it. The SOL side is not affected.
 
-Anyone can send USDC to `U`. So somebody could try to provoke a freeze with bad money. Check `U` before
+Anyone can send USDC to `U`. So somebody could try to provoke a freeze with tainted funds. Check `U` before
 an accept. In a classic token account, the byte at offset 108 is 2 when the account is frozen.
 
 **An outage of the Token program.** While it does not work, no USDC can move. This has the same effect as a
@@ -1090,7 +1091,7 @@ claim still work. The USDC comes out when the Token program works again.
 **A USDC account that was given away.** The owner of a token account can hand it to another owner. Its
 address stays the same. The program then refuses to pay USDC to it. The payout waits, possibly for ever,
 until the account belongs to the receiver again. The refund of the maker waits too. The other side's
-money does not. If no USDC is inside, nothing waits: send the USDC payout without creating the account, then
+funds do not. If no USDC is inside, nothing waits: send the USDC payout without creating the account, then
 the refund. Check this before create and accept.
 
 **Coins sent by mistake.**
@@ -1185,7 +1186,7 @@ rest elsewhere. A receipt proves only what happened inside this program.
 - [ ] For a repay without a signing user, the address of `L` and the terms come from your own storage.
 - [ ] The USDC source is checked in every action that the PDA signs. Not everybody can start a repayment.
 - [ ] `P` is booked once, in phase 2, 3 or 4. The end is booked once per coin, after its payout.
-- [ ] Nothing is booked from a change of balance. The refund counts as extra money.
+- [ ] Nothing is booked from a change of balance. The refund counts as extra funds.
 - [ ] Your program refuses its own offers if it keeps a list of loans.
 - [ ] No function depends on a payout by CPI, or on the end of an overdue loan.
 - [ ] At most three programs stand above the loan program.

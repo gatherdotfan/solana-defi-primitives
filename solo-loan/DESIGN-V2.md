@@ -1,6 +1,7 @@
-# Solo Loan v2: design
+# Solo Loan: design
 
-Status: final. The program in `program` follows this text.
+Status: final. The program in [program](program) follows this text. It is the second version of Solo Loan, so some
+files say "v2". For an introduction, read the [front page](../README.md) first.
 Goal: **ultra minimal, very safe, and usable by other protocols**.
 The program will be made immutable, so nothing can be added or fixed later.
 
@@ -31,10 +32,10 @@ get a warning in the app, never a rule in the program.
 
 ## Main idea
 
-Money of a party leaves a loan in two places only: `accept` (principal and fee) and `pay out`.
-Cancel, repay and claim only decide who receives what is inside; cancel and claim move no money and
+Funds of a party leave a loan in two places only: `accept` (principal and fee) and `pay out`.
+Cancel, repay and claim only decide who receives what is inside; cancel and claim move no funds and
 leave sol_owed as it is. `refund` returns only the deposit.
-Each pay out and each refund pays exactly one person, so nobody's wallet can hold up another's money.
+Each pay out and each refund pays exactly one person, so nobody's wallet can hold up another's funds.
 
 ## Accounts
 
@@ -102,11 +103,11 @@ They then move only what was sent by mistake in the meantime, or what a fall of 
 always to the same people; with nothing to move they do nothing. A USDC payout without U fails. The
 usual end is one transaction with USDC, SOL, refund; if it fails, each is sent alone.
 
-**One rule for all outgoing money** (P, fee, payouts): USDC goes to the ATA of the stored key, or
+**One rule for all outgoing funds** (P, fee, payouts): USDC goes to the ATA of the stored key, or
 of the treasury, and that account must still belong to that key. SOL goes to the stored key
 itself, or the treasury, as a direct credit.
 
-**Incoming money:** SOL comes from the signer's own System account without data. USDC comes from any
+**Incoming funds:** SOL comes from the signer's own System account without data. USDC comes from any
 token account the signer may spend from, with that signer as authority. L's seeds are used only to
 create L, to move USDC out of U and to close U. The source can never be U: only L may spend from it.
 
@@ -182,8 +183,8 @@ programs and of the network pass through unchanged. Which of several errors come
   3. Create the treasury's USDC account, keep some SOL in the treasury, and take SOL and USDC out of it once.
   4. Deploy, but do not announce the address yet. Dump the program from mainnet: its first bytes, as many as the
      tested file has, must have the hash of the tested file. After them only zeros may follow.
-  5. With small amounts of your own, run one real loan in each of the four shapes to the end; at least one is
-     repaid and at least one is claimed. Also cancel one offer. The fees must arrive in the treasury.
+  5. With small amounts of your own, run one real loan of each of the four kinds to the end: offered by the
+     borrower or by the lender, with SOL or with USDC borrowed. At least one is repaid and at least one is claimed. Also cancel one offer. The fees must arrive in the treasury.
   6. Make the program immutable. `solana program show` must print `Authority: none`. Dump it again and
      compare the hash again. Only then announce the address, the hash and the size of the file.
   7. The key file of the program address has no power over the program or the loans after that. Decide
@@ -194,8 +195,8 @@ programs and of the network pass through unchanged. Which of several errors come
 1. Until both sides are paid, SOL in L >= sol_owed + the rent minimum at create, and USDC in U >= the
    USDC held (table below). After that, a refund never takes L below the rent minimum of that moment.
 2. L is never closed and none of its terms ever change. An address belongs to one offer for ever.
-3. Money leaves a wallet only with the signature of its owner or an approved delegate, and a loan only
-   to the parties and the treasury, each owed amount once. Besides that only the deposit, stray money
+3. Funds leave a wallet only with the signature of its owner or an approved delegate, and a loan only
+   to the parties and the treasury, each owed amount once. Besides that only the deposit, stray funds
    and freed rent leave, to the receivers named above.
 4. The three final phases are never left.
 5. Repay and claim use no account of the other party. Until the deadline only a full repayment can end
@@ -237,14 +238,14 @@ Always 0 once usdc_paid is set.
 * Anyone can repay an active loan and trigger payouts at any moment. Read the loan when you use it,
   and book what you receive from the phase and the terms, never from the change of your balance
   around a payout. Each part is booked once per loan address:
-  * **The borrower receives money twice.** P arrives at accept, for a borrower's offer inside a
+  * **The borrower receives funds twice.** P arrives at accept, for a borrower's offer inside a
     stranger's transaction, so your own code does not run then. Book P when you see phase 2, 3 or 4,
     never in 5, and separately from what the end gives you.
   * What the end gives you: book it when the phase is final **and** that coin is paid out (sol_owed = 0,
-    or usdc_paid = 1). Before that the money is not in your account yet.
+    or usdc_paid = 1). Before that the funds are not in your account yet.
   * The maker's storage deposit for L leaves the maker's wallet on top of its side. A program can send
     the rent for 129 bytes to L before create, so that only its side is taken from it. The refund's
-    amount is recorded nowhere: treat it as extra money. It includes the deposit of U, also when
+    amount is recorded nowhere: treat it as extra funds. It includes the deposit of U, also when
     somebody else paid for U. After a rent rise it can be smaller or 0.
 * A program that repays without a signing user must compare the address of L and the terms with what it stored
   itself. Two loans can have equal terms.
@@ -255,12 +256,12 @@ Always 0 once usdc_paid is set.
   its own payments: revoke it first.
 * Maker and taker may be the same. A program that keeps a list of its loans must refuse its own offer.
 * An overdue loan stays Active until somebody repays it or the lender claims. The borrower cannot end
-  it without repaying, so a program must not wait for its end to free other money.
+  it without repaying, so a program must not wait for its end to free other funds.
 * A signed but unused create, accept or repay can land for that one address as long as its transaction is valid:
   briefly for a normal one, without end for a durable nonce or a multisig proposal. Retry a create with the same
   id until it has landed or can no longer land. Replace an offer with cancel and the new create in one
   transaction, with a new id: the old one can never be used again. The old side comes back only with
-  the payout, so the maker needs the money twice or puts the payout between the two. Do not accept a second offer while the first accept can still land.
+  the payout, so the maker needs the funds twice or puts the payout between the two. Do not accept a second offer while the first accept can still land.
 * Multisigs and time locks: propose repay, claim and cancel alone; whoever executes an accept adds
   CreateIdempotent as an instruction before it. Approve a repayment early enough for the time lock. An approved
   create or accept does not expire, also not after a refused execution. The maker of a borrower's USDC offer can
@@ -320,8 +321,8 @@ Always 0 once usdc_paid is set.
   wallet is empty, very small SOL loans are refused until somebody sends it a little SOL. The treasury's
   owner can cause both on purpose. Running loans, payouts and cancel are never affected.
 * If the network ever sets the price of storage to exactly 0, make and accept no offers: the record of an offer
-  made at that price can disappear, and its money can then be taken, also after the price has risen again. The
-  money in offers made before is safe; only their receipts can disappear.
+  made at that price can disappear, and its funds can then be taken, also after the price has risen again. The
+  funds in offers made before are safe; only their receipts can disappear.
 * The program needs the System, Token and associated token programs. The network can replace them, and this
   program cannot be adapted. If a new version worked differently, USDC in open loans could be stuck, and loans
   could perhaps no longer be repaid.

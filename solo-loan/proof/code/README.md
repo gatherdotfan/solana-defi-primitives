@@ -1,6 +1,6 @@
 # The proof about the program itself
 
-Solo Loan v2 is a small Solana program: a loan between two people, of USDC with SOL as collateral or of SOL with USDC as collateral. This folder proves, in Lean 4, that its real Rust code does what
+Solo Loan is a small Solana program: a loan between two people, of USDC with SOL as collateral or of SOL with USDC as collateral. This folder proves, in Lean 4, that its real Rust code does what
 [DESIGN-V2.md](../../DESIGN-V2.md) says, for all eight calls: create, accept, repay, cancel, claim, pay out SOL, pay out USDC, refund.
 
 The Rust files `logic.rs` and `actions.rs` are translated to Lean by the tools Charon and Aeneas, unchanged (`extract.sh`, result in `Core/`). `lib.rs`, the thin layer
@@ -54,28 +54,32 @@ of borrowers and of lenders, SOL or USDC lent, repaid, defaulted and cancelled, 
   it can only freeze.
 * **The program starts fresh**: at the first moment no loan address is in use. True for a new program address. Not true for one where another version made loans before.
 * **The program never changes.** True once it is immutable.
+* **All SOL together, and all USDC together, stay below 2^64 of their smallest units** (`Fits` in `Solana.lean`). All SOL is about 6 * 10^17 lamports, and the Token program keeps the supply of a coin in 64 bits.
 * **The treasury** is an ordinary wallet or the vault of another program: not a loan and not the USDC account of one. The address for mainnet is not chosen yet.
 
 ## What is not covered
 
 * The compiler. The proof is about the Rust source, not about the bytes that run on the network. The release build must keep `overflow-checks = true`, which `check.sh` tests.
 * The tools Charon and Aeneas, and Lean itself with its three standard axioms.
-* When a call succeeds, it is assumed that it was made properly (`Live`): the right accounts marked writable, both programs in the list, enough compute units, not too deep below other programs, and the network
-  feature `create_account_allow_prefund` is on (only `create` needs it). A payer of USDC
+* The theorems that a call works assume that it is made properly (`Live`): the right accounts marked writable, both programs in the list, enough compute units, at most three programs above this one, and the network
+  feature `create_account_allow_prefund` on (only `create` needs it). If another program makes the call, nobody who receives SOL may be an executable account; sent directly, that works too. A payer of USDC
   is an ordinary wallet; for a multisig account of the Token program it is not proved that his call works.
 * If the USDC account of a party is frozen, closed or given away, or Circle freezes the loan's account, that USDC waits there until it works again. The program cannot change this. The SOL side is not affected.
-* If the rent of the network rises during a loan, L can lack the difference for a payout. Anybody can send it.
+* If the rent of the network rises during a loan, the loan account can lack the difference for a SOL payout. Anybody can send it.
 * If the maker pays from the USDC account of somebody who allowed it (a delegate), the USDC theorems for persons (`OwnMoney`) do not speak about that loan. Theorems 1 and 3 do.
 * Prices, the choice of the terms, the app, and whether a person signs what he wants to sign.
 
 ## How to run it
 
-Once, on a Mac with Apple Silicon: `proof/setup.sh` installs the tools into `artifacts/refine`. Then, from the folder `solo-loan`:
+On a Mac with Apple Silicon, from the folder `solo-loan`. The first two lines are needed only once; they install the tools into `artifacts/refine` (about 10 GB).
 
 ```sh
-proof/code/check.sh PROGRAM_FOLDER              # the folder with Cargo.toml and src/
-OUT=/some/empty/folder proof/code/check.sh PROGRAM_FOLDER      # the same, compiled files elsewhere
+elan default leanprover/lean4:v4.36.0
+proof/setup.sh
+proof/code/check.sh program
 ```
+
+`program` is the folder with `Cargo.toml` and `src/`. `OUT=/some/empty/folder proof/code/check.sh program` puts the compiled files elsewhere. If the setup stops halfway, delete `artifacts/refine` and start it again.
 
 It refuses to run if `logic.rs`, `actions.rs` or `lib.rs` is not exactly the source that was translated and read. It compiles everything from nothing, a few seconds a file; refuses `sorry`, new axioms and files
 that are not in its list; and prints the axioms of each main theorem. The last line must be `code: ok`. The theorems about the rules alone are checked by `../spec/check.sh`.
