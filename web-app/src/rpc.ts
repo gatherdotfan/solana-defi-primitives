@@ -42,6 +42,7 @@ type PreparedLifetime = {
   lastValidBlockHeight: number;
   lifetime: VerifiedLifetime;
 };
+const PRIORITY_FEE = 1000;
 const natural = (n: unknown): n is number =>
   Number.isSafeInteger(n) && Number(n) >= 0;
 export class BrowsingOnly extends Error {
@@ -55,6 +56,18 @@ const unavailable = () =>
   new Error(
     "Independent devnet verification is unavailable right now. Check again later. Do not repeat a pending payment.",
   );
+
+// The network takes 5,000 lamports for each signature, and what a version 1 message
+// offers on top. One server alone can never show less than that.
+export function atLeastFee(transaction: Transaction, reported: number) {
+  const message = getCompiledTransactionMessageDecoder().decode(
+    transaction.messageBytes,
+  );
+  const least =
+    message.header.numSignerAccounts * 5000 +
+    (message.version === 1 ? PRIORITY_FEE : 0);
+  return Math.max(least, reported);
+}
 
 export class DevnetRpc {
   // A lagging RPC replica must not replace a confirmed result with older data.
@@ -192,10 +205,27 @@ export class DevnetRpc {
       ])
     ).value;
   }
-  async reserve(size: number) {
+  private readonly rents = new Map<number, Promise<bigint>>();
+  private async rent(size: number) {
     return safeLamports(
       await this.call<number>("getMinimumBalanceForRentExemption", [size]),
     );
+  }
+  // The deposit for an account. The higher answer counts, so that one server alone
+  // can never show a deposit that is too low. A page does not have to be `sure`, and
+  // must not wait for the second server.
+  async reserve(size: number, sure = true) {
+    const { witness } = this;
+    if (!witness || !sure) return this.rent(size);
+    let second = witness.rents.get(size);
+    if (!second) {
+      // The network changes this value very rarely. Ask once for each size.
+      second = witness.rent(size);
+      witness.rents.set(size, second);
+      second.catch(() => witness.rents.delete(size));
+    }
+    const [mine, theirs] = await Promise.all([this.rent(size), second]);
+    return mine > theirs ? mine : theirs;
   }
   async prepare(
     payer: Address,
@@ -245,7 +275,7 @@ export class DevnetRpc {
           {
             computeUnitLimit: 1_400_000,
             loadedAccountsDataSizeLimit: 67_108_864,
-            priorityFeeLamports: 1000n,
+            priorityFeeLamports: BigInt(PRIORITY_FEE),
           },
           v1,
         ),
@@ -268,7 +298,7 @@ export class DevnetRpc {
               67_108_864,
               estimate.loadedAccountsDataSize + 4096,
             ),
-            priorityFeeLamports: 1000n,
+            priorityFeeLamports: BigInt(PRIORITY_FEE),
           },
           v1,
         ),

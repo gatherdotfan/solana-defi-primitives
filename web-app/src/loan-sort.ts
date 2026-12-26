@@ -1,6 +1,7 @@
-import type { Loan } from "./loan-wire";
+import { makerLocks, type Loan } from "./loan-wire";
 
 export const offerOrder = {
+  largest: "Most funds locked",
   shortest: "Shortest time to repay",
   longest: "Longest time to repay",
   cheapest: "Lowest interest",
@@ -52,10 +53,24 @@ export function sortLoans(
   order: LoanOrder,
 ) {
   const over = (l: Loan) => l.phase !== "Open" && l.phase !== "Active";
+  // SOL and USDC have no common price here. So the largest of both come first, then
+  // the second largest of both, and so on.
+  const place = new Map<Loan, number>();
+  if (order === "largest")
+    for (const coin of [0, 1])
+      loans
+        .filter((l) => makerLocks(l.terms).coin === coin)
+        .sort(
+          (a, b) =>
+            compare(makerLocks(b.terms).amount, makerLocks(a.terms).amount) ||
+            compare(a.address, b.address),
+        )
+        .forEach((l, i) => place.set(l, 2 * i + coin));
   const time = (l: Loan) => (over(l) ? -l.ended : l.deadline);
   return [...loans].sort((a, b) => {
     let first = 0;
-    if (order === "shortest")
+    if (order === "largest") first = place.get(a)! - place.get(b)!;
+    else if (order === "shortest")
       first = compare(a.terms.duration, b.terms.duration);
     else if (order === "longest")
       first = compare(b.terms.duration, a.terms.duration);

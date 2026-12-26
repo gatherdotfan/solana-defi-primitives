@@ -14,7 +14,7 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import { createAppServer, createRateLimiter } from "./index.mjs";
+import { topOffers, createAppServer, createRateLimiter } from "./index.mjs";
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 async function fixture(t, options = {}) {
   const dist = await mkdtemp(join(tmpdir(), "solo-loan-server-"));
@@ -517,7 +517,7 @@ test("the witness never simulates, sends or searches another program", async (t)
     ["sendTransaction", ["AQID", { encoding: "base64" }]],
     ["simulateTransaction", ["AQID", options]],
     ["getMultipleAccounts", [Array(5).fill(someWallet), options]],
-    ["getMinimumBalanceForRentExemption", [129]],
+    ["getMinimumBalanceForRentExemption", ["129"]],
     ["getFeeForMessage", ["AQID", { commitment: "confirmed" }]],
     [
       "getProgramAccounts",
@@ -927,6 +927,172 @@ test("a request without a free place does not use the shared budget", async (t) 
   release();
   assert.equal((await first).status, 200);
   assert.equal((await f.rpc()).status, 200);
+});
+
+// ---------------------------------------- the shared list of open offers
+let made = 0;
+function offer(side, coin, locked, edit = () => {}) {
+  const data = Buffer.alloc(129);
+  data[0] = 1;
+  data[1] = side;
+  data[2] = coin;
+  data.writeBigUInt64LE(BigInt(locked), side ? 3 : 11);
+  // The other amount is a mere promise and must not help.
+  data.writeBigUInt64LE(2n ** 64n - 1n, side ? 11 : 3);
+  edit(data);
+  return {
+    pubkey: "offer" + ++made,
+    account: {
+      lamports: 1788720,
+      data: [data.toString("base64"), "base64"],
+      owner: loanProgram,
+      executable: false,
+      rentEpoch: 18446744073709552000,
+      space: 129,
+    },
+  };
+}
+const allOpen = [
+  loanProgram,
+  {
+    encoding: "base64",
+    commitment: "confirmed",
+    filters: [{ dataSize: 129 }, { memcmp: { offset: 0, bytes: "2" } }],
+  },
+];
+const kinds = [
+  [0, 0],
+  [0, 1],
+  [1, 0],
+  [1, 1],
+];
+// A server whose providers answer the search for all offers with `search`.
+const market = (t, search, options = {}) =>
+  fixture(t, {
+    rpcUrl: "https://devnet.helius-rpc.com/",
+    rateLimit: 10_000,
+    globalRateLimit: 10_000,
+    fetchImpl: async (url, init) => {
+      const { id, method } = JSON.parse(init.body);
+      if (method === "getGenesisHash")
+        return Response.json({ jsonrpc: "2.0", id, result: genesis });
+      if (method !== "getProgramAccounts")
+        return Response.json({ jsonrpc: "2.0", id, result: 7 });
+      return search(id, url.hostname);
+    },
+    ...options,
+  });
+
+test("the offer list keeps the most funds locked of each kind", () => {
+  const real = kinds.map(([s, c]) => offer(s, c, 5000));
+  const junk = kinds.flatMap(([s, c]) =>
+    Array.from({ length: 150 }, (_, i) => offer(s, c, i)),
+  );
+  const strange = [
+    null,
+    {},
+    { pubkey: "x", account: null },
+    { pubkey: "x", account: { data: ["AQ==", "base64"] } },
+    { pubkey: "x", account: { data: [7, "base64"] } },
+    offer(0, 0, 2n ** 60n, (d) => (d[0] = 2)),
+  ];
+  const list = topOffers([...junk, ...strange, ...real]);
+  assert.equal(list.length, 400);
+  assert.deepEqual(
+    [0, 100, 200, 300].map((i) => list[i]).sort(),
+    [...real].sort(),
+  );
+  const locked = ({ account }) =>
+    Buffer.from(account.data[0], "base64").readBigUInt64LE(11);
+  // 5000, then 149 down to 51.
+  assert.deepEqual(list.slice(0, 100).map(locked), [
+    5000n,
+    ...Array.from({ length: 99 }, (_, i) => BigInt(149 - i)),
+  ]);
+  for (const answer of [null, {}, 123, "x"])
+    assert.throws(() => topOffers(answer), /Invalid offer list/);
+});
+
+test("very many junk offers do not hide the offers on either server", async (t) => {
+  const real = kinds.map(([s, c]) => offer(s, c, 10n ** 9n));
+  const junk = Array.from({ length: 12_000 }, (_, i) =>
+    offer(...kinds[i % 4], 1),
+  );
+  const rows = [...junk, ...real];
+  assert(JSON.stringify(rows).length > 4_000_000, "more than the old limit");
+  const f = await market(t, (id) =>
+    Response.json({ jsonrpc: "2.0", id, result: rows }),
+  );
+  for (const path of ["/rpc", "/witness"]) {
+    const answer = await poster(f, path)("getProgramAccounts", allOpen);
+    assert.equal(answer.status, 200);
+    const { result } = await answer.json();
+    assert.equal(result.length, 400);
+    const keys = result.map((r) => r.pubkey);
+    for (const { pubkey } of real) assert(keys.includes(pubkey), path);
+  }
+});
+
+test("all visitors share one search, which takes no place from other requests", async (t) => {
+  const asked = [];
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const f = await market(
+    t,
+    async (id, host) => {
+      asked.push(host);
+      await held;
+      return Response.json({ jsonrpc: "2.0", id, result: [offer(0, 0, 1)] });
+    },
+    { maxConcurrentRpc: 1, offerCacheMs: 60_000 },
+  );
+  const search = (path) => poster(f, path)("getProgramAccounts", allOpen);
+  const waiting = Array.from({ length: 20 }, (_, i) =>
+    search(i % 2 ? "/rpc" : "/witness"),
+  );
+  while (asked.length < 2) await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await f.rpc()).status, 200);
+  release();
+  for (const answer of await Promise.all(waiting)) {
+    assert.equal(answer.status, 200);
+    assert.equal((await answer.json()).result.length, 1);
+  }
+  assert.equal((await search("/rpc")).status, 200);
+  assert.deepEqual(asked.sort(), [
+    "api.devnet.solana.com",
+    "devnet.helius-rpc.com",
+  ]);
+});
+
+test("a failed search for offers is asked again after a moment", async (t) => {
+  const answers = [
+    () => new Response("", { status: 429 }),
+    () => new Response("", { status: 500 }),
+    (id) => Response.json({ jsonrpc: "2.0", id, error: { code: -5 } }),
+    (id) => Response.json({ jsonrpc: "2.0", id, result: null }),
+    () => {
+      throw Error("private provider failure");
+    },
+    (id) => Response.json({ jsonrpc: "2.0", id, result: [] }),
+  ];
+  const f = await market(t, (id) => answers.shift()(id), { offerCacheMs: 0 });
+  const search = () => poster(f, "/rpc")("getProgramAccounts", allOpen);
+  const seen = [];
+  while (answers.length) {
+    const answer = await search();
+    const text = await answer.text();
+    assert(!text.includes("private"));
+    seen.push([answer.status, text.includes('"error"')]);
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  assert.deepEqual(seen, [
+    [429, true],
+    [502, true],
+    [200, true],
+    [503, true],
+    [503, true],
+    [200, false],
+  ]);
 });
 
 test("target health checks bypass Host only for exact liveness", async (t) => {

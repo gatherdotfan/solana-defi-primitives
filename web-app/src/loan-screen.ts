@@ -562,7 +562,14 @@ export function loanRow(
 }
 function list(
   s: Screen,
-  { loans, now, rent, complete, differ }: Awaited<ReturnType<typeof discover>>,
+  {
+    loans,
+    now,
+    rent,
+    complete,
+    cut,
+    differ,
+  }: Awaited<ReturnType<typeof discover>>,
   mine: boolean,
 ) {
   const box = el("loan-list");
@@ -572,6 +579,10 @@ function list(
   if (!complete)
     el("loan-intro").append(
       " One server did not answer. Some loans can be missing or shown in an old state. Refresh to check again.",
+    );
+  if (cut)
+    el("loan-intro").append(
+      " There are very many offers. Of each kind, only those with the most funds locked are listed.",
     );
   if (differ)
     el("loan-intro").append(

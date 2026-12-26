@@ -87,6 +87,8 @@ export function eligible(l: Loan, wallet: Address, now: bigint): Op[] {
 
 // Search results of one server can be old or incomplete. Ask both, take every
 // address that either one knows, then read the accounts themselves.
+// The same number is in server/index.mjs.
+const OFFERS_OF_A_KIND = 100;
 type Found = { rows?: [Address, Account][]; error?: unknown };
 async function search(rpc: DevnetRpc, filters: unknown[]) {
   const ask = async (server: DevnetRpc): Promise<Found> => {
@@ -140,7 +142,7 @@ export async function discover(rpc: DevnetRpc, wallet?: Address) {
     batches.push(keys.slice(i, i + 20));
   const [now, rent, ...accounts] = await Promise.all([
     rpc.account(clock).then(decodeClock),
-    wallet ? rpc.reserve(LOAN_SIZE) : 0n,
+    wallet ? rpc.reserve(LOAN_SIZE, false) : 0n,
     ...batches.map((batch) => rpc.accounts(batch)),
   ]);
   const current = live ? accounts.flat() : [...known.values()];
@@ -156,12 +158,17 @@ export async function discover(rpc: DevnetRpc, wallet?: Address) {
         ? l.maker === wallet || l.borrower === wallet || l.lender === wallet
         : l.phase === "Open"),
   ) as Loan[];
+  // The app server sends only the largest offers of each kind.
+  const kinds = new Map<string, number>();
+  for (const { terms: t } of wallet ? [] : loans)
+    kinds.set(t.side + t.coin, (kinds.get(t.side + t.coin) ?? 0) + 1);
   // rent: what a finished receipt keeps. complete: every server has answered.
   return {
     now,
     loans,
     rent,
     complete: found.every((f) => f.complete),
+    cut: [...kinds.values()].some((n) => n >= OFFERS_OF_A_KIND),
     // The second server knows another state of a loan of this wallet.
     differ:
       !!wallet &&
@@ -263,36 +270,46 @@ async function secondLoan(witness: DevnetRpc, shown: Shown) {
 export async function confirmLoan(rpc: DevnetRpc, shown: Shown, pause = 1500) {
   // A standalone client may plan without a second server. The app never does.
   if (!rpc.witness) return;
+  const { witness } = rpc;
+  await agree(
+    "this loan",
+    async () => (await secondLoan(witness, shown)).same,
+    pause,
+  );
+}
+async function agree(what: string, same: () => Promise<boolean>, pause = 1500) {
   // One server can be a moment behind the other.
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await wait(pause);
-    if ((await secondLoan(rpc.witness, shown)).same) return;
+    if (await same()) return;
   }
-  throw Error(DISAGREE + "this loan" + NOT_SENT);
+  throw Error(DISAGREE + what + NOT_SENT);
 }
+// SOL that is already in an account makes its deposit cheaper. The second server
+// must know that SOL as well.
+type UsdcState = TokenState & { lamports?: bigint };
 async function sameUsdc(
   witness: DevnetRpc,
   owners: Address[],
-  shown: TokenState[],
+  shown: UsdcState[],
 ) {
   const second = await witness.accounts(await Promise.all(owners.map(ata)));
   return shown.every(
-    (s, i) => s.status === tokenState(second[i], owners[i]).status,
+    (s, i) =>
+      s.status === tokenState(second[i], owners[i]).status &&
+      (s.lamports ?? 0n) <= safeLamports(second[i]?.lamports ?? 0),
   );
 }
 // A false state of a USDC account would hide a warning or show a false one.
 export async function confirmUsdc(
   rpc: DevnetRpc,
   owners: Address[],
-  shown: TokenState[],
+  shown: UsdcState[],
   pause = 1500,
 ) {
   if (!rpc.witness) return;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await wait(pause);
-    if (await sameUsdc(rpc.witness, owners, shown)) return;
-  }
-  throw Error(DISAGREE + "a USDC account" + NOT_SENT);
+  const { witness } = rpc;
+  await agree("a USDC account", () => sameUsdc(witness, owners, shown), pause);
 }
 // For the page. It is shown in any case, but with a warning if the second server
 // differs or is silent. The later clock counts, so that no deadline looks too far.
@@ -369,6 +386,7 @@ export async function outstanding(
   rpc: DevnetRpc,
   l: Loan,
   custody: Custody,
+  sure = false,
 ): Promise<Outstanding> {
   const items: Payout[] = [];
   const blocked: Outstanding["blocked"] = {};
@@ -376,8 +394,8 @@ export async function outstanding(
   const usdc = endOf(l, USDC_COIN);
   const sol = endOf(l, SOL_COIN);
   const [rent, empty, accounts] = await Promise.all([
-    rpc.reserve(LOAN_SIZE),
-    l.solOwed ? rpc.reserve(0) : 0n,
+    rpc.reserve(LOAN_SIZE, sure),
+    l.solOwed ? rpc.reserve(0, sure) : 0n,
     rpc.accounts([await ata(usdc.to), sol.to]),
   ]);
   check(accounts.length === 2, "Payout status unavailable.");
@@ -402,7 +420,7 @@ export async function outstanding(
       if (target.status === "missing") {
         createFor = usdc.to;
         createCost =
-          (await rpc.reserve(TOKEN_SIZE)) -
+          (await rpc.reserve(TOKEN_SIZE, sure)) -
           safeLamports(accounts[0]?.lamports ?? 0);
       } else
         blocked.payUsdc =
@@ -532,6 +550,12 @@ export async function planLoan(
     usable(mine, "Your");
     check(!trouble(custody), "Loan address unusable. Review a new offer.");
     const present = safeLamports(existing?.lamports ?? 0);
+    const { witness } = rpc;
+    if (present && witness)
+      await agree("the address of this offer", async () => {
+        const [second] = await witness.accounts([L]);
+        return present <= safeLamports(second?.lamports ?? 0);
+      });
     if (reserve > present) rent += stateRent = reserve - present;
     await addAta(L, custody.lamports);
     instructions.push(await createOffer(target));
@@ -644,6 +668,7 @@ export async function planLoan(
         rpc,
         loan,
         custody,
+        true,
       );
       if (receiver) await confirmUsdc(rpc, [receiver.to], [receiver.state]);
       payouts = items.filter(

@@ -649,7 +649,7 @@ export function devnet() {
           result = { value: params[0].map(read) };
           break;
         case "getMinimumBalanceForRentExemption":
-          result = Number(rent(params[0]));
+          result = !witness && net.fail.costs ? 0 : Number(rent(params[0]));
           break;
         case "getProgramAccounts": {
           net.searches++;
@@ -706,7 +706,7 @@ export function devnet() {
           result = 100;
           break;
         case "getFeeForMessage":
-          result = { value: 5000 };
+          result = { value: net.fail.costs ? 0 : 5000 };
           break;
         case "simulateTransaction":
         case "sendTransaction": {
@@ -724,7 +724,7 @@ export function devnet() {
               value: {
                 err: net.fail.simulation ?? err,
                 logs: [],
-                fee: net.fail.fee ? null : wire[0] * 5000,
+                fee: net.fail.fee ? null : net.fail.costs ? 0 : wire[0] * 5000,
               },
             };
             break;

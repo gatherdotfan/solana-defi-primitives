@@ -12,7 +12,7 @@ import {
   type Instruction,
 } from "@solana/kit";
 import { GENESIS, MAX_U64, SYSTEM } from "../src/solana";
-import { BrowsingOnly, DevnetRpc, type Account } from "../src/rpc";
+import { atLeastFee, BrowsingOnly, DevnetRpc, type Account } from "../src/rpc";
 import {
   LOAN,
   TREASURY,
@@ -2000,7 +2000,8 @@ test("a very long offer list does not read every account again, my loans always 
   }
   const reads = () =>
     net.calls.filter((c) => c.method === "getMultipleAccounts").length;
-  assert.equal((await discover(net.rpc())).loans.length, 101);
+  const all = await discover(net.rpc());
+  assert.deepEqual([all.loans.length, all.cut], [101, true]);
   assert.equal(reads(), 0);
   assert.equal((await discover(net.rpc(), MAKER)).loans.length, 101);
   assert.equal(reads(), 6);
@@ -2151,7 +2152,8 @@ test("every loan request of the app passes the allowlist of the real server", as
       }),
   );
   const rpc = new DevnetRpc("/rpc", new DevnetRpc("/witness"));
-  assert.equal((await discover(rpc)).loans.length, 26);
+  const few = await discover(rpc);
+  assert.deepEqual([few.loans.length, few.cut], [26, false]);
   // One search per server: a refused one would be hidden by the other.
   const searches = () =>
     net.calls.filter((c) => c.method === "getProgramAccounts").length;
@@ -2434,6 +2436,81 @@ test("my loans says when the servers know different states", async () => {
   assert.equal((await discover(rpc, MAKER)).differ, true);
   // An open offer may be gone at any moment. That is no reason for a warning.
   assert.equal((await discover(rpc)).differ, false);
+});
+
+test("one server cannot show a deposit that is too low", async () => {
+  const honest = await pair(LEND_USDC, "Open");
+  const offer = target(LEND_USDC);
+  const fresh = (net: Devnet) => {
+    net.accounts.delete(LEND_USDC.L);
+    net.accounts.delete(LEND_USDC.U);
+    net.accounts.delete(MAKER_USDC);
+    net.accounts.set(MAKER_USDC, usdc(MAKER, 10n ** 12n));
+  };
+  fresh(honest.net);
+  fresh(honest.honest);
+  const { net, rpc } = honest;
+  const plan = await planLoan(rpc, "create", MAKER, offer);
+  assert.equal(plan.rent, LOAN_RENT + USDC_RENT);
+  const answer = net.answer.bind(net);
+  // Too low, and too high: the higher answer is shown.
+  for (const [value, rent] of [
+    [0, plan.rent],
+    [1, plan.rent],
+    [9_000_000, 18_000_000n],
+  ] as const) {
+    net.answer = (method, params) =>
+      method === "getMinimumBalanceForRentExemption"
+        ? value
+        : answer(method, params);
+    assert.equal((await planLoan(rpc, "create", MAKER, offer)).rent, rent);
+  }
+  net.answer = answer;
+  // SOL that only the first server sees at the two new addresses.
+  for (const [key, reason] of [
+    [LEND_USDC.L, /different states of the address of this offer/],
+    [LEND_USDC.U, /different states of a USDC account/],
+  ] as const) {
+    net.accounts.set(key, raw(Buffer.alloc(0), SYSTEM, 1_000_000n));
+    await assert.rejects(planLoan(rpc, "create", MAKER, offer), reason);
+    // It is really there.
+    honest.honest.accounts.set(key, net.accounts.get(key)!);
+    assert.equal(
+      (await planLoan(rpc, "create", MAKER, offer)).rent,
+      plan.rent - 1_000_000n,
+    );
+    net.accounts.delete(key);
+    honest.honest.accounts.delete(key);
+  }
+  // The second server is asked once for each size, and again if it failed.
+  const asks = () =>
+    honest.honest.calls.filter(
+      (c) => c.method === "getMinimumBalanceForRentExemption",
+    ).length;
+  assert.equal(asks(), 2);
+  const again = net.rpc(honest.honest);
+  const second = honest.honest.answer.bind(honest.honest);
+  honest.honest.answer = (method, params) => {
+    if (method === "getMinimumBalanceForRentExemption") throw Error("silent");
+    return second(method, params);
+  };
+  await assert.rejects(planLoan(again, "create", MAKER, offer), /silent/);
+  honest.honest.answer = second;
+  assert.equal((await planLoan(again, "create", MAKER, offer)).rent, plan.rent);
+});
+
+test("the network fee is never shown below what the message costs", async () => {
+  const { rpc, loan } = await world(LEND_USDC, "Open");
+  const plan = await planLoan(rpc, "accept", TAKER, loan);
+  for (const [version, least] of [
+    [0, 5000],
+    [1, 6000],
+  ] as const) {
+    const { transaction } = (await simulateLoan(rpc, plan, version)).prepared;
+    assert.equal(atLeastFee(transaction, 0), least);
+    assert.equal(atLeastFee(transaction, least), least);
+    assert.equal(atLeastFee(transaction, 7000), 7000);
+  }
 });
 
 // ------------------------------------------------------------ simulation and errors
@@ -3046,6 +3123,27 @@ test("offers sort by time and exact interest with a stable address tie-break", a
   const before = [...source];
   const order = (o: LoanOrder) =>
     sortLoans(source, NOW, o).map((l) => l.address);
+  // The most funds locked first. SOL and USDC take turns.
+  const solOffer = (address: Address, principal: bigint) =>
+    sample({ address }, { coin: 0, principal });
+  const mixed = [
+    nothing,
+    a,
+    await solOffer(TAKER_USDC, 5n),
+    d,
+    await solOffer(MAKER_USDC, 7n),
+    await solOffer(OTHER_USDC, 6n),
+  ];
+  const [sol, usd] = [0, 1].map((coin) =>
+    mixed
+      .filter((l) => l.terms.coin === coin)
+      .sort((x, y) => Number(y.terms.principal - x.terms.principal)),
+  );
+  assert.deepEqual([sol.length, usd.length].sort(), [3, 3]);
+  assert.deepEqual(
+    sortLoans(mixed, NOW, "largest").map((l) => l.address),
+    [0, 1, 2].flatMap((i) => [sol[i].address, usd[i].address]),
+  );
   // OTHER sorts before TAKER, MINT before FEES.
   assert.deepEqual(order("shortest"), [MAKER, OTHER, TAKER, MINT, FEES]);
   assert.deepEqual(order("longest"), [MINT, FEES, OTHER, TAKER, MAKER]);

@@ -41,9 +41,10 @@ both. A payout must not be larger than the witness knows or smaller than what th
 owes, and the clock of the first provider must not be more than a minute ahead. If not, nothing
 is signed. The loan page makes the same comparison. It shows a warning if the providers differ
 or the witness is silent, and it counts down with the later of the two clocks. "My loans" shows
-a warning if the witness knows another state of a loan. Not compared are the wallet balances and
-own USDC account of the visitor, the deposits, the list of open offers, the clock of the lists,
-and a loan in "My loans" that only the first provider returns. Open the loan to compare it.
+a warning if the witness knows another state of a loan. The deposits and the network fee of the review are never lower than what the witness and the
+message itself say. Not compared are the wallet balances and own USDC account of the visitor,
+the deposit that an ended loan gives back, the list of open offers, the clock of the lists, and a
+loan in "My loans" that only the first provider returns. Open the loan to compare it.
 
 Loans are always read directly from devnet. There is no database. One
 provider alone can miss some loans, so the browser sends each loan search to both
@@ -53,6 +54,14 @@ shows the search result as it is, and only the loan page reads the live account.
 search fails, or `/witness` needs more than 2.5 seconds longer, the list uses the other
 answer and says that some loans can be missing. Without a Helius `RPC_URL`, `/witness` is off and only `/rpc`
 is searched.
+
+Anybody can open junk offers. So the server answers the search for open offers from one short
+list for all visitors: of each of the four kinds (borrower or lender, SOL or USDC) the 100 offers
+with the most funds locked. To push out a real offer, somebody must lock more funds than it does.
+At most one such search runs at each provider, and its answer is used for 2 seconds. It may have
+16 MB, which is about 40,000 open offers. Making that many ties up about 150 SOL in deposits, and
+about half of it never comes back. Above that, or above a lower limit of the provider, the list
+of open offers fails. Loan links, "My loans", repayments and claims do not use it.
 
 The server allows only searches of the program
 `8aDAy3oHo9E6DEqE2iLKgdVH8eFRd1qfnzZYXYTiHo6K` for open offers or for the loans of
@@ -132,6 +141,8 @@ release:
 - [ ] A provider key that serves only this website and nothing else.
 - [ ] A hard spending limit at the provider, and an alert well before it is reached.
 - [ ] An alert when the server refuses many requests or `/readyz` fails.
+- [ ] An alert when there are more than 10,000 open offers, and a check of how many accounts the
+      chosen providers return in one search.
 - [ ] A test with many requests from many addresses. A visitor must still be able to repay.
 
 ## Releases
