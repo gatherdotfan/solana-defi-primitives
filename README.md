@@ -21,14 +21,11 @@ they are finished.
 
 ## How a loan works
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> Open: offer
-    Open --> Active: accept
-    Open --> Cancelled: cancel
-    Active --> Repaid: repay
-    Active --> Defaulted: claim, from the deadline on
+```text
+Offer open ----accept----> Loan running ----repay----> Repaid
+    |                           |
+    |                           +-----claim (from the deadline on)----> Defaulted
+    +------cancel----> Cancelled
 ```
 
 1. **Offer.** A borrower or a lender sets the amounts and the time to repay, and locks their
@@ -84,8 +81,9 @@ You do not have to trust us. These checks need no wallet and no funds, and each 
 | Does the built program behave, also when attacked? | [Tests](#5-run-the-tests)                             | Rust, Solana tools, Python 3                        |
 
 We ran all of them on a Mac with Apple Silicon. Checks 2, 3 and 5 are not tied to one system, but we
-have not tried them on Linux yet. On our Mac, check 3 took about
-3 minutes, check 4 about 4 minutes and check 5 about 8 minutes, downloads included.
+have not tried them on Linux yet. On our Mac, the proofs took about
+3 minutes (check 3) and 4 minutes (check 4), and the tests about 8 minutes, plus the time to download
+and install the tools.
 
 Start with a copy of the repository:
 
