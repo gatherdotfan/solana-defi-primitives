@@ -353,6 +353,18 @@ header {
   margin-top: 12px;
   color: var(--muted);
 }
+.program {
+  margin-top: 48px;
+}
+.program h3::before {
+  content: none;
+}
+.program .text {
+  display: flex;
+  width: fit-content;
+  margin-top: 10px;
+  font-size: 15px;
+}
 .facts {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -379,9 +391,6 @@ header {
   padding: 16px 24px;
   border-radius: 14px;
   background: var(--soft);
-}
-.check-program .text {
-  font-size: 15px;
 }
 .loan-bar,
 .loan-bar nav,
