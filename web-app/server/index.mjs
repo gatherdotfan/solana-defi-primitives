@@ -282,19 +282,23 @@ const MIME = {
 // Anybody can open as many offers as they have SOL for. The search for all of them is
 // therefore answered from one short list for all visitors: of each kind (who made the
 // offer, which coin is lent) those with the most funds locked. To push out a real
-// offer, somebody must lock more funds than it does.
-const OFFER_BYTES = 16_000_000; // about 40,000 offers
+// offer, somebody must open 100 offers of its kind that each lock as much.
+const OFFER_BYTES = 16_000_000; // about 40,000 offers, for a provider without pages
+const OFFERS_OF_A_PAGE = 2000;
 const OFFERS_OF_A_KIND = 100; // the same number is in src/loan-data.ts
 const allOffers = (method, params) =>
   method === "getProgramAccounts" && params[1].filters[1].memcmp.offset === 0;
 export function topOffers(rows) {
   if (!Array.isArray(rows)) throw new Error("Invalid offer list");
   const kinds = new Map();
+  const seen = new Set();
   for (const row of rows) {
     const [text, encoding] = row?.account?.data ?? [];
     if (typeof text !== "string" || encoding !== "base64") continue;
     const data = Buffer.from(text, "base64");
-    if (data.length !== 129 || data[0] !== 1) continue;
+    // Only open offers, and each one once.
+    if (data.length !== 129 || data[0] !== 1 || seen.has(row.pubkey)) continue;
+    seen.add(row.pubkey);
     // A borrower locks the collateral, a lender the principal and 1%.
     const locked = data.readBigUInt64LE(data[1] ? 3 : 11);
     const kind = data[1] + "," + data[2];
@@ -363,6 +367,7 @@ export function createAppServer({
   maxConcurrentRpc = 32,
   globalRateLimit = 1200,
   offerCacheMs = 2000,
+  offerPatienceMs = 3000,
 } = {}) {
   for (const value of [
     rateLimit,
@@ -454,26 +459,75 @@ export function createAppServer({
       throw new Error("Invalid RPC response");
     return { result: data.result };
   }
-  // At most one search for all offers runs at each provider, and its answer is
-  // used again for a moment, also when it failed.
+  // Reads all open offers of one provider and keeps only the best of each kind.
+  async function readOffers(verify, [program, options]) {
+    if (verify || !witness) {
+      const answer = await ask(
+        verify,
+        { id: 1, method: "getProgramAccounts", params: [program, options] },
+        AbortSignal.timeout(20_000),
+        OFFER_BYTES,
+      );
+      return "result" in answer ? { result: topOffers(answer.result) } : answer;
+    }
+    // Helius gives the same search in pages, so the memory needed does not grow
+    // with the number of offers.
+    const whole = AbortSignal.timeout(300_000);
+    let best = [];
+    let next;
+    do {
+      const answer = await ask(
+        verify,
+        {
+          id: 1,
+          method: "getProgramAccountsV2",
+          params: [
+            program,
+            {
+              ...options,
+              limit: OFFERS_OF_A_PAGE,
+              ...(next ? { paginationKey: next } : {}),
+            },
+          ],
+        },
+        AbortSignal.any([whole, AbortSignal.timeout(20_000)]),
+        maxResponseBytes,
+      );
+      if (!("result" in answer)) return answer;
+      const { accounts, paginationKey } = answer.result;
+      if (!Array.isArray(accounts) || (next && paginationKey === next))
+        throw new Error("Invalid offer page");
+      best = topOffers([...best, ...accounts]);
+      next = paginationKey;
+    } while (next);
+    return { result: best };
+  }
+  // One reading for all visitors at each provider. Its answer is used again for a
+  // moment, also when it failed. If a very long list takes longer, visitors get the
+  // last one in the meantime.
   const offerLists = new Map();
-  function offers(verify, { method, params }) {
-    const kept = offerLists.get(verify);
-    if (kept && (kept.running || Date.now() < kept.until)) return kept.answer;
-    const list = { running: true, until: 0 };
-    list.answer = ask(
-      verify,
-      { id: 1, method, params },
-      AbortSignal.timeout(20_000),
-      OFFER_BYTES,
-    )
-      .then((a) => ("result" in a ? { result: topOffers(a.result) } : a))
-      .finally(() => {
-        list.running = false;
-        list.until = Date.now() + offerCacheMs;
-      });
-    offerLists.set(verify, list);
-    return list.answer;
+  const later = (ms, value) =>
+    new Promise((resolve) => setTimeout(() => resolve(value()), ms).unref());
+  function offers(verify, params) {
+    if (!offerLists.has(verify)) offerLists.set(verify, { until: 0, read: 0 });
+    const list = offerLists.get(verify);
+    const start = Date.now();
+    if (!list.running && start >= list.until)
+      list.running = readOffers(verify, params)
+        .catch(() => ({ status: 503 }))
+        .then((answer) => {
+          list.running = undefined;
+          list.answer = answer;
+          list.read = Date.now();
+          // After a long reading, rest for about as long.
+          list.until =
+            list.read + Math.max(offerCacheMs, list.read - start - 5000);
+          return answer;
+        });
+    if (!list.running) return list.answer;
+    return list.answer?.result && start - list.read < 600_000
+      ? Promise.race([list.running, later(offerPatienceMs, () => list.answer)])
+      : Promise.race([list.running, later(20_000, () => ({ status: 503 }))]);
   }
   const rateAllowed = createRateLimiter({ limit: rateLimit });
   const globalAllowed = createRateLimiter({ limit: globalRateLimit });
@@ -603,7 +657,7 @@ export function createAppServer({
         await ready();
         if (disconnected.signal.aborted) return;
         const answer = shared
-          ? await offers(verify, body)
+          ? await offers(verify, body.params)
           : await ask(
               verify,
               body,

@@ -311,6 +311,17 @@ class Devnet {
         return (params[0] + 128) * 6960;
       case "getProgramAccounts":
         return this.search ? this.search(params) : this.find(params);
+      case "getProgramAccountsV2": {
+        const { limit, paginationKey, ...options } = params[1];
+        assert.equal(limit, 2000);
+        const all = this.find([params[0], options]);
+        const at = Number(paginationKey ?? 0);
+        return {
+          accounts: all.slice(at, at + 10),
+          paginationKey: at + 10 < all.length ? String(at + 10) : null,
+          count: 10,
+        };
+      }
       case "getLatestBlockhash":
         return {
           context,
@@ -2156,10 +2167,11 @@ test("every loan request of the app passes the allowlist of the real server", as
   assert.deepEqual([few.loans.length, few.cut], [26, false]);
   // One search per server: a refused one would be hidden by the other.
   const searches = () =>
-    net.calls.filter((c) => c.method === "getProgramAccounts").length;
-  assert.equal(searches(), 2);
+    net.calls.filter((c) => c.method.startsWith("getProgramAccounts")).length;
+  // Three pages of the first server and one search of the second.
+  assert.equal(searches(), 4);
   assert.equal((await discover(rpc, MAKER)).loans.length, 27);
-  assert.equal(searches(), 6);
+  assert.equal(searches(), 8);
   const { loan } = await readLoan(rpc, LEND_USDC.L);
   const plan = await planLoan(rpc, "accept", TAKER, loan);
   assert.equal((await simulateLoan(rpc, plan, 0)).simulated.err, null);
@@ -2466,22 +2478,27 @@ test("one server cannot show a deposit that is too low", async () => {
     assert.equal((await planLoan(rpc, "create", MAKER, offer)).rent, rent);
   }
   net.answer = answer;
-  // SOL that only the first server sees at the two new addresses.
-  for (const [key, reason] of [
-    [LEND_USDC.L, /different states of the address of this offer/],
-    [LEND_USDC.U, /different states of a USDC account/],
-  ] as const) {
-    net.accounts.set(key, raw(Buffer.alloc(0), SYSTEM, 1_000_000n));
-    await assert.rejects(planLoan(rpc, "create", MAKER, offer), reason);
-    // It is really there.
-    honest.honest.accounts.set(key, net.accounts.get(key)!);
-    assert.equal(
-      (await planLoan(rpc, "create", MAKER, offer)).rent,
-      plan.rent - 1_000_000n,
-    );
+  // SOL at the two new addresses makes the deposit cheaper. Only what both servers
+  // know counts, and a difference never stops the action: anybody can send dust.
+  const known = (net: Devnet, key: Address, lamports: bigint) =>
+    net.accounts.set(key, raw(Buffer.alloc(0), SYSTEM, lamports));
+  const now = async () => (await planLoan(rpc, "create", MAKER, offer)).rent;
+  for (const key of [LEND_USDC.L, LEND_USDC.U]) {
+    known(net, key, 1_000_000n);
+    assert.equal(await now(), plan.rent);
+    known(honest.honest, key, 400_000n);
+    assert.equal(await now(), plan.rent - 400_000n);
+    known(honest.honest, key, 5_000_000n);
+    assert.equal(await now(), plan.rent - 1_000_000n);
     net.accounts.delete(key);
+    assert.equal(await now(), plan.rent);
     honest.honest.accounts.delete(key);
   }
+  // Somebody made the USDC account of the loan already. It needs no deposit.
+  for (const n of [net, honest.honest])
+    n.accounts.set(LEND_USDC.U, usdc(LEND_USDC.L, 0n));
+  assert.equal(await now(), LOAN_RENT);
+  for (const n of [net, honest.honest]) n.accounts.delete(LEND_USDC.U);
   // The second server is asked once for each size, and again if it failed.
   const asks = () =>
     honest.honest.calls.filter(
@@ -2497,6 +2514,14 @@ test("one server cannot show a deposit that is too low", async () => {
   await assert.rejects(planLoan(again, "create", MAKER, offer), /silent/);
   honest.honest.answer = second;
   assert.equal((await planLoan(again, "create", MAKER, offer)).rent, plan.rent);
+});
+
+test("dust on a USDC account that exists delays no repayment", async () => {
+  const { rpc, net, loan } = await pair(LEND_SOL, "Active");
+  net.accounts.get(TAKER_USDC)!.lamports += 1;
+  const start = Date.now();
+  assert.equal((await planLoan(rpc, "repay", OTHER, loan)).rent, 0n);
+  assert(Date.now() - start < 1000);
 });
 
 test("the network fee is never shown below what the message costs", async () => {

@@ -426,7 +426,12 @@ for (const path of ["/rpc", "/witness"])
           return Response.json({
             jsonrpc: "2.0",
             id: body.id,
-            result: body.method === "getGenesisHash" ? genesis : [],
+            result:
+              body.method === "getGenesisHash"
+                ? genesis
+                : body.method.endsWith("V2")
+                  ? { accounts: [], paginationKey: null }
+                  : [],
           });
         },
       });
@@ -452,13 +457,15 @@ for (const path of ["/rpc", "/witness"])
       ]);
       for (const params of accepted)
         assert.equal((await post("getProgramAccounts", params)).status, 200);
-      // Forwarded unchanged, and only to the operator of this path.
+      // Forwarded unchanged, and only to the operator of this path. Helius is
+      // asked for all offers in pages.
+      const first = path === "/rpc";
       assert.deepEqual(
         forwarded,
-        accepted.map((params) => [
-          path === "/rpc" ? "devnet.helius-rpc.com" : "api.devnet.solana.com",
-          "getProgramAccounts",
-          params,
+        accepted.map(([program, options], i) => [
+          first ? "devnet.helius-rpc.com" : "api.devnet.solana.com",
+          "getProgramAccounts" + (first && !i ? "V2" : ""),
+          [program, first && !i ? { ...options, limit: 2000 } : options],
         ]),
       );
     },
@@ -546,6 +553,11 @@ test("the witness never simulates, sends or searches another program", async (t)
   );
   assert.equal(
     (await post("getAccountInfo", [loanProgram, options])).status,
+    200,
+  );
+  // The deposit of a loan, to show the higher answer of both servers.
+  assert.equal(
+    (await post("getMinimumBalanceForRentExemption", [129])).status,
     200,
   );
 });
@@ -973,12 +985,12 @@ const market = (t, search, options = {}) =>
     rateLimit: 10_000,
     globalRateLimit: 10_000,
     fetchImpl: async (url, init) => {
-      const { id, method } = JSON.parse(init.body);
+      const { id, method, params } = JSON.parse(init.body);
       if (method === "getGenesisHash")
         return Response.json({ jsonrpc: "2.0", id, result: genesis });
-      if (method !== "getProgramAccounts")
+      if (!method.startsWith("getProgramAccounts"))
         return Response.json({ jsonrpc: "2.0", id, result: 7 });
-      return search(id, url.hostname);
+      return search(id, url.hostname, params[1]);
     },
     ...options,
   });
@@ -996,7 +1008,8 @@ test("the offer list keeps the most funds locked of each kind", () => {
     { pubkey: "x", account: { data: [7, "base64"] } },
     offer(0, 0, 2n ** 60n, (d) => (d[0] = 2)),
   ];
-  const list = topOffers([...junk, ...strange, ...real]);
+  // Each offer counts once, also when a provider sends it twice.
+  const list = topOffers([...junk, ...strange, ...real, ...real]);
   assert.equal(list.length, 400);
   assert.deepEqual(
     [0, 100, 200, 300].map((i) => list[i]).sort(),
@@ -1020,9 +1033,22 @@ test("very many junk offers do not hide the offers on either server", async (t) 
   );
   const rows = [...junk, ...real];
   assert(JSON.stringify(rows).length > 4_000_000, "more than the old limit");
-  const f = await market(t, (id) =>
-    Response.json({ jsonrpc: "2.0", id, result: rows }),
-  );
+  // The real offers are the last ones, on the last page.
+  const asked = [];
+  const f = await market(t, (id, host, { limit, paginationKey: key }) => {
+    if (host === "api.devnet.solana.com") {
+      assert.equal(limit ?? key, undefined);
+      return Response.json({ jsonrpc: "2.0", id, result: rows });
+    }
+    const at = Number(key ?? 0);
+    asked.push([limit, at]);
+    const next = at + limit < rows.length ? String(at + limit) : null;
+    return Response.json({
+      jsonrpc: "2.0",
+      id,
+      result: { accounts: rows.slice(at, at + limit), paginationKey: next },
+    });
+  });
   for (const path of ["/rpc", "/witness"]) {
     const answer = await poster(f, path)("getProgramAccounts", allOpen);
     assert.equal(answer.status, 200);
@@ -1030,6 +1056,63 @@ test("very many junk offers do not hide the offers on either server", async (t) 
     assert.equal(result.length, 400);
     const keys = result.map((r) => r.pubkey);
     for (const { pubkey } of real) assert(keys.includes(pubkey), path);
+    assert.equal(new Set(keys).size, 400);
+  }
+  assert.deepEqual(
+    asked,
+    [0, 2000, 4000, 6000, 8000, 10_000, 12_000].map((at) => [2000, at]),
+  );
+});
+
+const page = (id, accounts, paginationKey = null) =>
+  Response.json({ jsonrpc: "2.0", id, result: { accounts, paginationKey } });
+
+test("a long reading gives visitors the last list in the meantime", async (t) => {
+  let release;
+  let held;
+  let turn = 0;
+  const f = await market(
+    t,
+    async (id) => {
+      const mine = ++turn;
+      await held;
+      return page(id, [offer(0, 0, mine)]);
+    },
+    { offerCacheMs: 0, offerPatienceMs: 30 },
+  );
+  const locked = async () => {
+    const answer = await poster(f, "/rpc")("getProgramAccounts", allOpen);
+    const [{ account }] = (await answer.json()).result;
+    return Number(Buffer.from(account.data[0], "base64").readBigUInt64LE(11));
+  };
+  assert.equal(await locked(), 1);
+  await new Promise((r) => setTimeout(r, 2));
+  held = new Promise((resolve) => (release = resolve));
+  assert.deepEqual(await Promise.all([locked(), locked()]), [1, 1]);
+  assert.equal(turn, 2);
+  release();
+  // The waiting answer, or a newer one.
+  assert((await locked()) >= 2);
+});
+
+test("a broken page is a failure, never a short list", async (t) => {
+  const row = offer(0, 0, 5);
+  const bad = {
+    "the same page again": (id) => page(id, [row], "again"),
+    "no accounts": (id, key) => page(id, key ? null : [row], "a"),
+    "an error": (id, key) =>
+      key
+        ? Response.json({ jsonrpc: "2.0", id, error: { code: 1 } })
+        : page(id, [row], "a"),
+    "too many requests": (id, key) =>
+      key ? new Response("", { status: 429 }) : page(id, [row], "a"),
+  };
+  for (const [name, answer] of Object.entries(bad)) {
+    const f = await market(t, (id, _host, options) =>
+      answer(id, options.paginationKey),
+    );
+    const response = await poster(f, "/rpc")("getProgramAccounts", allOpen);
+    assert(!("result" in (await response.json())), name);
   }
 });
 
@@ -1042,26 +1125,63 @@ test("all visitors share one search, which takes no place from other requests", 
     async (id, host) => {
       asked.push(host);
       await held;
-      return Response.json({ jsonrpc: "2.0", id, result: [offer(0, 0, 1)] });
+      return host === "devnet.helius-rpc.com"
+        ? page(id, [offer(0, 0, 1)])
+        : Response.json({ jsonrpc: "2.0", id, result: [offer(0, 0, 1)] });
     },
     { maxConcurrentRpc: 1, offerCacheMs: 60_000 },
   );
-  const search = (path) => poster(f, path)("getProgramAccounts", allOpen);
+  const search = (path, id = 1) =>
+    f.request(path, {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "getProgramAccounts",
+        params: allOpen,
+      }),
+    });
   const waiting = Array.from({ length: 20 }, (_, i) =>
-    search(i % 2 ? "/rpc" : "/witness"),
+    search(i % 2 ? "/rpc" : "/witness", i),
   );
   while (asked.length < 2) await new Promise((r) => setTimeout(r, 5));
   assert.equal((await f.rpc()).status, 200);
   release();
-  for (const answer of await Promise.all(waiting)) {
+  for (const [i, answer] of (await Promise.all(waiting)).entries()) {
     assert.equal(answer.status, 200);
-    assert.equal((await answer.json()).result.length, 1);
+    const { id, result } = await answer.json();
+    assert.deepEqual([id, result.length], [i, 1]);
   }
   assert.equal((await search("/rpc")).status, 200);
   assert.deepEqual(asked.sort(), [
     "api.devnet.solana.com",
     "devnet.helius-rpc.com",
   ]);
+});
+
+test("only the offer list may be long, and no provider call can hang for ever", async (t) => {
+  const signals = [];
+  const f = await fixture(t, {
+    rpcUrl: "https://devnet.helius-rpc.com/",
+    fetchImpl: async (_url, init) => {
+      const { id, method } = JSON.parse(init.body);
+      signals.push(init.signal);
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: method === "getGenesisHash" ? genesis : "x".repeat(2_000_001),
+      });
+    },
+  });
+  assert.equal((await f.rpc()).status, 503);
+  for (const path of ["/rpc", "/witness"])
+    await poster(f, path)("getProgramAccounts", allOpen);
+  assert(signals.length >= 4);
+  for (const signal of signals) assert(signal instanceof AbortSignal);
 });
 
 test("a failed search for offers is asked again after a moment", async (t) => {
@@ -1073,7 +1193,7 @@ test("a failed search for offers is asked again after a moment", async (t) => {
     () => {
       throw Error("private provider failure");
     },
-    (id) => Response.json({ jsonrpc: "2.0", id, result: [] }),
+    (id) => page(id, []),
   ];
   const f = await market(t, (id) => answers.shift()(id), { offerCacheMs: 0 });
   const search = () => poster(f, "/rpc")("getProgramAccounts", allOpen);

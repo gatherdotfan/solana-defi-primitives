@@ -630,6 +630,7 @@ export function devnet() {
         });
       };
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const offers = ([, options]) => !options.filters[1].memcmp.offset;
       let result;
       switch (method) {
         case "getGenesisHash":
@@ -651,7 +652,10 @@ export function devnet() {
         case "getMinimumBalanceForRentExemption":
           result = !witness && net.fail.costs ? 0 : Number(rent(params[0]));
           break;
+        // Only the first provider knows pages. They are very small here.
+        case "getProgramAccountsV2":
         case "getProgramAccounts": {
+          assert.equal(method.endsWith("V2"), !witness && offers(params));
           net.searches++;
           const [owner, { filters }] = params;
           if (net.fail.search === true || net.fail.search === server)
@@ -682,6 +686,13 @@ export function devnet() {
                 ),
             )
             .map(([pubkey, a]) => ({ pubkey, account: json(a) }));
+          if (method.endsWith("V2")) {
+            const at = Number(params[1].paginationKey ?? 0);
+            result = {
+              accounts: result.slice(at, at + 3),
+              paginationKey: at + 3 < result.length ? String(at + 3) : null,
+            };
+          }
           break;
         }
         case "getSignaturesForAddress":

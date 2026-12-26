@@ -285,26 +285,31 @@ async function agree(what: string, same: () => Promise<boolean>, pause = 1500) {
   }
   throw Error(DISAGREE + what + NOT_SENT);
 }
-// SOL that is already in an account makes its deposit cheaper. The second server
-// must know that SOL as well.
-type UsdcState = TokenState & { lamports?: bigint };
 async function sameUsdc(
   witness: DevnetRpc,
   owners: Address[],
-  shown: UsdcState[],
+  shown: TokenState[],
 ) {
   const second = await witness.accounts(await Promise.all(owners.map(ata)));
   return shown.every(
-    (s, i) =>
-      s.status === tokenState(second[i], owners[i]).status &&
-      (s.lamports ?? 0n) <= safeLamports(second[i]?.lamports ?? 0),
+    (s, i) => s.status === tokenState(second[i], owners[i]).status,
   );
+}
+// SOL that is already at an address makes its deposit cheaper. Only what both
+// servers know counts, so that no deposit looks too low.
+async function present(rpc: DevnetRpc, keys: Address[], shown: bigint[]) {
+  if (!rpc.witness || !shown.some(Boolean)) return shown;
+  const second = await rpc.witness.accounts(keys);
+  return shown.map((mine, i) => {
+    const theirs = safeLamports(second[i]?.lamports ?? 0);
+    return mine < theirs ? mine : theirs;
+  });
 }
 // A false state of a USDC account would hide a warning or show a false one.
 export async function confirmUsdc(
   rpc: DevnetRpc,
   owners: Address[],
-  shown: UsdcState[],
+  shown: TokenState[],
   pause = 1500,
 ) {
   if (!rpc.witness) return;
@@ -521,7 +526,15 @@ export async function planLoan(
       lamports: safeLamports(accounts[i + 1]?.lamports ?? 0),
     }));
     await confirmUsdc(rpc, owners, states);
-    return states;
+    // Only a missing account needs a deposit.
+    const inside = await present(
+      rpc,
+      keys,
+      states.map((s) => (s.status === "missing" ? s.lamports : 0n)),
+    );
+    return states.map((s, i) =>
+      s.status === "missing" ? { ...s, lamports: inside[i] } : s,
+    );
   };
   const addAta = async (owner: Address, lamports: bigint) => {
     const topUp = (await rpc.reserve(TOKEN_SIZE)) - lamports;
@@ -549,14 +562,12 @@ export async function planLoan(
     );
     usable(mine, "Your");
     check(!trouble(custody), "Loan address unusable. Review a new offer.");
-    const present = safeLamports(existing?.lamports ?? 0);
-    const { witness } = rpc;
-    if (present && witness)
-      await agree("the address of this offer", async () => {
-        const [second] = await witness.accounts([L]);
-        return present <= safeLamports(second?.lamports ?? 0);
-      });
-    if (reserve > present) rent += stateRent = reserve - present;
+    const [inside] = await present(
+      rpc,
+      [L],
+      [safeLamports(existing?.lamports ?? 0)],
+    );
+    if (reserve > inside) rent += stateRent = reserve - inside;
     await addAta(L, custody.lamports);
     instructions.push(await createOffer(target));
   } else {
