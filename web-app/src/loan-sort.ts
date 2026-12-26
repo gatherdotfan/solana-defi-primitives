@@ -53,23 +53,16 @@ export function sortLoans(
   order: LoanOrder,
 ) {
   const over = (l: Loan) => l.phase !== "Open" && l.phase !== "Active";
-  // SOL and USDC have no common price here. So the largest of both come first, then
-  // the second largest of both, and so on.
-  const place = new Map<Loan, number>();
-  if (order === "largest")
-    for (const coin of [0, 1])
-      loans
-        .filter((l) => makerLocks(l.terms).coin === coin)
-        .sort(
-          (a, b) =>
-            compare(makerLocks(b.terms).amount, makerLocks(a.terms).amount) ||
-            compare(a.address, b.address),
-        )
-        .forEach((l, i) => place.set(l, 2 * i + coin));
+  // Only for this order, 1 SOL counts as 100 USDC. The page knows no price, but this
+  // is close enough to put tiny junk offers last, whatever their coin is.
+  const locked = (l: Loan) => {
+    const { coin, amount } = makerLocks(l.terms);
+    return coin ? amount * 10n : amount;
+  };
   const time = (l: Loan) => (over(l) ? -l.ended : l.deadline);
   return [...loans].sort((a, b) => {
     let first = 0;
-    if (order === "largest") first = place.get(a)! - place.get(b)!;
+    if (order === "largest") first = compare(locked(b), locked(a));
     else if (order === "shortest")
       first = compare(a.terms.duration, b.terms.duration);
     else if (order === "longest")

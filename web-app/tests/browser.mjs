@@ -1267,7 +1267,7 @@ test("open offers: filter, order, loading, errors and incomplete servers", async
     );
   assert.equal(await order.inputValue(), "largest");
   assert.equal(await filter.inputValue(), "all");
-  // SOL and USDC take turns: 10.1 SOL, 505 USDC, 3 SOL, 240 USDC, then the rest.
+  // 10.1 SOL, 505 USDC, 3 SOL, 240 USDC, then the smallest.
   await shows(d, c, a, b, e);
   await order.selectOption("shortest");
   await shows(e, b, a, d, c);

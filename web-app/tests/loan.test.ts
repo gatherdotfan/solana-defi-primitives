@@ -3148,27 +3148,30 @@ test("offers sort by time and exact interest with a stable address tie-break", a
   const before = [...source];
   const order = (o: LoanOrder) =>
     sortLoans(source, NOW, o).map((l) => l.address);
-  // The most funds locked first. SOL and USDC take turns.
-  const solOffer = (address: Address, principal: bigint) =>
-    sample({ address }, { coin: 0, principal });
+  // The most funds locked first. Junk comes last, also when all of it is in one coin
+  // and all real offers are in the other.
+  const lends = (address: Address, coin: 0 | 1, principal: bigint) =>
+    sample({ address }, { coin, principal });
   const mixed = [
-    nothing,
-    a,
-    await solOffer(TAKER_USDC, 5n),
-    d,
-    await solOffer(MAKER_USDC, 7n),
-    await solOffer(OTHER_USDC, 6n),
+    await lends(FEES, 0, 1n),
+    await lends(TAKER_USDC, 1, 90n * 10n ** 6n),
+    await lends(MINT, 0, 2n),
+    await lends(MAKER_USDC, 1, 500n * 10n ** 6n),
+    await lends(OTHER, 0, 10n ** 9n),
+    await lends(OTHER_USDC, 1, 1n),
+    await lends(MAKER, 1, 110n * 10n ** 6n),
   ];
-  const [sol, usd] = [0, 1].map((coin) =>
-    mixed
-      .filter((l) => l.terms.coin === coin)
-      .sort((x, y) => Number(y.terms.principal - x.terms.principal)),
-  );
-  assert.deepEqual([sol.length, usd.length].sort(), [3, 3]);
   assert.deepEqual(
     sortLoans(mixed, NOW, "largest").map((l) => l.address),
-    [0, 1, 2].flatMap((i) => [sol[i].address, usd[i].address]),
+    [MAKER_USDC, MAKER, OTHER, TAKER_USDC, OTHER_USDC, MINT, FEES],
   );
+  // What a borrower promises to pay back does not count, only the collateral.
+  const promise = { ...LEND_USDC.terms, side: "borrower" as const };
+  const poor = await sample(
+    { address: TAKER },
+    { ...promise, principal: 10n ** 15n, collateral: 1n },
+  );
+  assert.equal(sortLoans([poor, ...mixed], NOW, "largest").at(-1), poor);
   // OTHER sorts before TAKER, MINT before FEES.
   assert.deepEqual(order("shortest"), [MAKER, OTHER, TAKER, MINT, FEES]);
   assert.deepEqual(order("longest"), [MINT, FEES, OTHER, TAKER, MAKER]);
